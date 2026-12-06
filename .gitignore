@@ -1,0 +1,22 @@
+# Runtime secrets and local configuration
+.env
+.env.*
+!.env.example
+*.key
+
+# SQLite databases and journals
+*.db
+*.db-shm
+*.db-wal
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Runtime assets stored on the persistent disk
+animation_assets/
+document_assets/
+gallery_originals/
+security_quarantine/
