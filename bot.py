@@ -1976,6 +1976,7 @@ def sync_parse_docx(byte_array):
     return file_text
 
 async def finalize_quiz(uid, context, target_message):
+    global needs_save
     st = creation.get(uid)
     if not st:
         return
@@ -2082,7 +2083,6 @@ async def finalize_quiz(uid, context, target_message):
             )
         except Exception as e:
             logger.error(f"Admin quiz notify error: {e}")
-    global needs_save
     needs_save = True
     creation.pop(uid, None)
     quiz = quizzes[quiz_id]
