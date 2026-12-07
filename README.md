@@ -1,30 +1,29 @@
- Horticulture Master Prime v34
+# Horticulture Master Prime Bot v36 — Supabase edition
 
-Readable single-file Telegram bot source with an embedded Telegram Mini App HTTP backend.
+## What changed
+- The bot can use Supabase PostgreSQL through `DATABASE_URL`.
+- SQLite remains available for local development when `DATABASE_URL` is not set.
+- Bot database access and the Telegram Mini App API use the same PostgreSQL connection adapter.
+- Existing quiz, user, group, session, poll, premium and system records are retained when imported into Supabase.
+- The Render persistent disk remains necessary for media, generated documents, gallery files and the AI encryption key.
 
-## Repository contents
+## One-time data migration
+1. Open the Supabase project → **SQL Editor** → **New query**.
+2. Run the supplied `supabase_migration.sql` file from the separate migration package. It contains the schema and the records from the supplied SQLite database.
+3. Confirm the query succeeds. The import uses conflict-safe inserts; it does not overwrite rows already present with the same primary keys.
+4. Keep the original SQLite database as a backup until the bot has been verified against Supabase.
 
-- `bot.py` — bot and Mini App backend in one Python file.
-- `requirements.txt` — Python dependencies.
-- `render.yaml` — Render deployment blueprint; process starts with `python bot.py`.
-- `branding_assets/` — supplied QR and branding images used by document customization.
+**Privacy:** the data-import SQL contains Telegram user IDs, names/usernames and quiz data. Keep it private. Do not commit that data file to GitHub or share it publicly.
 
-## GitHub and deployment
+## Render configuration
+1. In Render → your service → **Environment**, set `DATABASE_URL` to the Supabase PostgreSQL connection URI.
+2. Prefer the Supabase **Session Pooler** URI if Render cannot connect to the direct database host; use the connection details supplied by your Supabase project.
+3. Keep `BOT_TOKEN`, `GEMINI_API_KEY`, `MINI_APP_URL` and `RENDER_DISK_PATH=/var/data` configured as before.
+4. Deploy the branch after the migration SQL has completed successfully.
+5. Check Render logs, then test `/start`, existing quizzes, profiles, reports and Mini App mock-test endpoints.
 
-1. Upload this folder's contents to a new GitHub repository.
-2. In Render, create a Blueprint from that repository and attach a persistent disk at `/var/data`.
-3. Set `BOT_TOKEN`, `MINI_APP_URL` (an HTTPS URL for this service), and `RENDER_DISK_PATH=/var/data` in Render's environment settings.
-4. Configure the Telegram Mini App domain to match the HTTPS host.
-5. Keep generated databases, encryption keys, and runtime folders out of Git. `.gitignore` excludes them.
-
-Do not commit bot tokens, AI provider credentials, the database, or the AI encryption key. Provider credentials are configured through the admin private chat in the bot.
-
-## Included functionality
-
-The source carries forward the v32 bot code and adds additive v33 database tables, Telegram `initData` authentication, a responsive Mini App shell, gallery metadata and image access filters, consent-aware gallery drafts, and a server-timed mock-test attempt flow with answer persistence and server-side scoring.
-
-## Limitations
-
-This is a development build, not a complete implementation of every requested v33/v34 feature. Full gallery administration and Telegram publication/scheduling, the complete CBT authoring and reporting suite, and digital certificate generation/verification remain unfinished. Review and test before production deployment.
-
-Python could not be run in the authoring environment, so no compile or workflow checks are claimed for this package.
+## Important
+- Never put `DATABASE_URL`, bot tokens or API keys in source code or Git.
+- Do not delete the original SQLite backup until the Supabase-backed deployment has been tested.
+- The repository intentionally excludes the SQLite database; the private data import is provided separately.
+- Supabase stores relational data. The Render disk is still used for uploaded/generated files.
