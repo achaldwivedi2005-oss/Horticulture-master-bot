@@ -174,6 +174,98 @@ if not os.path.exists(DB_FILE) and os.path.exists(LEGACY_DB_FILE):
     # Reuse an existing v30 database in place instead of starting a blank database.
     DB_FILE = LEGACY_DB_FILE
 os.makedirs(os.path.dirname(os.path.abspath(DB_FILE)), exist_ok=True)
+
+# PostgreSQL/Supabase support. SQLite remains available for local development.
+DATABASE_URL = (os.getenv("DATABASE_URL") or os.getenv("SUPABASE_DB_URL") or "").strip()
+USE_POSTGRES = bool(DATABASE_URL)
+
+class _PostgresCursor:
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def execute(self, statement, params=None):
+        sql = str(statement).strip()
+        if sql.upper().startswith("PRAGMA "):
+            self._cursor.execute("SELECT 1")
+            return self
+        sql = re.sub(r"\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b", "BIGSERIAL PRIMARY KEY", sql, flags=re.I)
+        sql = re.sub(r"\bBEGIN\s+TRANSACTION\b", "BEGIN", sql, flags=re.I)
+        if re.match(r"\s*INSERT\s+OR\s+IGNORE\s+INTO\b", sql, flags=re.I):
+            sql = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", sql, count=1, flags=re.I)
+            sql = sql.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+        else:
+            match = re.match(r"\s*INSERT\s+OR\s+REPLACE\s+INTO\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]+)\)(.*)", sql, flags=re.I | re.S)
+            if match:
+                table = match.group(1)
+                columns = [item.strip().strip('"').strip(chr(96)) for item in match.group(2).split(",")]
+                pk_map = {"users":"uid","quizzes":"quiz_id","groups":"gid","active_sessions":"sid","active_polls":"poll_id","premium":"uid","system":"key"}
+                pk = pk_map.get(table)
+                if not pk or pk not in columns:
+                    raise RuntimeError("Unsupported INSERT OR REPLACE table in PostgreSQL adapter: " + table)
+                updates = [col for col in columns if col != pk]
+                suffix = match.group(3).strip().rstrip(";")
+                sql = f"INSERT INTO {table} ({', '.join(columns)}){suffix} ON CONFLICT ({pk}) DO UPDATE SET " + ", ".join(f"{col}=EXCLUDED.{col}" for col in updates)
+        sql = re.sub(r"\b(FROM|INTO|UPDATE|JOIN|TABLE IF NOT EXISTS)\s+groups\b", r'\1 "groups"', sql, flags=re.I)
+        sql = sql.replace("?", "%s")
+        self._cursor.execute(sql, params or ())
+        return self
+
+    def __getattr__(self, name):
+        return getattr(self._cursor, name)
+
+
+class _PostgresConnection:
+    def __init__(self, connection):
+        self._connection = connection
+
+    def cursor(self):
+        return _PostgresCursor(self._connection.cursor())
+
+    def execute(self, statement, params=None):
+        cur = self.cursor()
+        cur.execute(statement, params)
+        return cur
+
+    def commit(self):
+        return self._connection.commit()
+
+    def close(self):
+        return self._connection.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            if exc_type is None:
+                self._connection.commit()
+            else:
+                self._connection.rollback()
+        finally:
+            self._connection.close()
+        return False
+
+    def __getattr__(self, name):
+        return getattr(self._connection, name)
+
+
+def connect_database(db_path=None, timeout=20.0):
+    if USE_POSTGRES:
+        try:
+            import psycopg2
+            from psycopg2.extras import DictCursor
+        except ImportError as exc:
+            raise RuntimeError("Supabase mode requires psycopg2-binary. Install requirements.txt.") from exc
+        conn = psycopg2.connect(
+            DATABASE_URL,
+            connect_timeout=max(5, int(timeout)),
+            sslmode="require",
+            cursor_factory=DictCursor,
+            application_name="horticulture-master-prime",
+        )
+        return _PostgresConnection(conn)
+    return sqlite3.connect(db_path or DB_FILE, timeout=timeout)
+
 ANIMATION_ASSET_DIR = os.path.join(RENDER_DISK_PATH, "animation_assets")
 os.makedirs(ANIMATION_ASSET_DIR, exist_ok=True)
 AI_KEY_ENCRYPTION_FILE = os.path.join(RENDER_DISK_PATH, "ai_key_encryption.key")
@@ -413,7 +505,7 @@ async def answer_with_ai(update, prompt):
 
 async def init_db():
     async with db_lock:
-        conn = sqlite3.connect(DB_FILE, timeout=20.0)
+        conn = connect_database(DB_FILE, timeout=20.0)
         c = conn.cursor()
         c.execute("PRAGMA journal_mode=WAL;")
         c.execute("CREATE TABLE IF NOT EXISTS users (uid TEXT PRIMARY KEY, data TEXT)")
@@ -445,7 +537,7 @@ async def load_all_data():
     global quizzes, saved_groups, users_data, banned_users, approved_users, system_data, group_sessions, active_polls, premium_members, needs_save
     await init_db()
     async with db_lock:
-        conn = sqlite3.connect(DB_FILE, timeout=20.0)
+        conn = connect_database(DB_FILE, timeout=20.0)
         c = conn.cursor()
         c.execute("PRAGMA journal_mode=WAL;")
 
@@ -545,7 +637,7 @@ async def save_db_sync():
     global needs_save
     async with db_lock:
         try:
-            conn = sqlite3.connect(DB_FILE, timeout=20.0)
+            conn = connect_database(DB_FILE, timeout=20.0)
             c = conn.cursor()
             c.execute("PRAGMA journal_mode=WAL;")
             c.execute("BEGIN TRANSACTION")
@@ -576,7 +668,7 @@ async def save_db_sync():
 async def force_remove_session_db(sid):
     async with db_lock:
         try:
-            conn = sqlite3.connect(DB_FILE, timeout=20.0)
+            conn = connect_database(DB_FILE, timeout=20.0)
             c = conn.cursor()
             c.execute("PRAGMA journal_mode=WAL;")
             c.execute("DELETE FROM active_sessions WHERE sid = ?", (str(sid),))
@@ -8576,8 +8668,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(size) or b"{}")
 
     def _db(self):
-        db = sqlite3.connect(self.db_path, timeout=5)
-        db.row_factory = sqlite3.Row
+        db = connect_database(self.db_path, timeout=5)
+        if not USE_POSTGRES:
+            db.row_factory = sqlite3.Row
         return db
 
     def _user(self):
