@@ -133,6 +133,9 @@ logging.basicConfig(
     level=logging.INFO,
 )
 logger = logging.getLogger("HorticultureMasterPrime")
+# Telegram HTTP requests include the bot token in their URL; never log those URLs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 # =========================================================
 # 🔑 CREDENTIALS & CONFIG
