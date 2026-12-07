@@ -1,0 +1,8917 @@
+#!/usr/bin/env python3
+"""
+🌿 HORTICULTURE MASTER PRIME BOT v36.0
+Major upgrades:
+- Referral / Affiliate system (/invite + start=ref_XXXX + coins reward)
+- Force channel join (English) before anything else
+- YouTube completely removed
+- Boss / ACCESS DENIED mode removed
+- Admin contact: @Akash_dwivedii
+- Richer MS Word reports + detailed chat leaderboard (Top 10 / Top 20 / All)
+- Bot added to group/channel → instant admin notification
+- AI Quiz Creator (Gemini) – Admin only
+- Privacy features (/privacy, /deletedata)
+- Coins system, referral leaderboard, welcome messages, many admin controls
+- Extra unique features (daily bonus, anti-spam, group privacy toggles, etc.)
+- /guestaccess on|off|status (admin guest private-chat switch)
+- Sample-based default quiz report card, with report customization retained
+- Green answer-key recognition and exports for Word/PDF question banks
+- Multi-question DOCX/PDF imports, including optional embedded question images
+- Per-quiz attempt history, detailed XLSX exports, and profile report cards
+- Question-tag editing and configurable Admin Main Menu / Other buttons
+"""
+
+import os
+import re
+import json
+import time
+import asyncio
+import random
+import math
+import copy
+import socket
+import struct
+import hashlib
+import logging
+import datetime
+import unicodedata
+import sqlite3
+import shutil
+import zipfile
+import urllib.request
+import urllib.error
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+from io import BytesIO
+from collections import deque
+
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatMemberUpdated, ChatMember, WebAppInfo, InputFile
+from telegram.error import BadRequest, RetryAfter, Forbidden, NetworkError
+from telegram.ext import (
+    Application, CommandHandler, MessageHandler, CallbackQueryHandler,
+    PollAnswerHandler, ContextTypes, filters, TypeHandler, ApplicationHandlerStop,
+    ChatMemberHandler
+)
+from telegram.request import HTTPXRequest
+
+# =========================================================
+# 📦 EXTERNAL DEPENDENCIES
+# =========================================================
+try:
+    from PIL import Image, ImageDraw, ImageFont
+    HAS_PIL = True
+except ImportError:
+    HAS_PIL = False
+
+try:
+    import pytesseract
+    HAS_OCR = HAS_PIL
+except ImportError:
+    HAS_OCR = False
+
+try:
+    import PyPDF2
+    HAS_PDF = True
+except ImportError:
+    HAS_PDF = False
+
+try:
+    import docx
+    HAS_DOCX = True
+except ImportError:
+    HAS_DOCX = False
+
+try:
+    import reportlab
+    HAS_REPORTLAB = True
+except ImportError:
+    HAS_REPORTLAB = False
+
+try:
+    import fitz  # PyMuPDF: preserves text colours when importing PDF answer keys.
+    HAS_FITZ = True
+except ImportError:
+    HAS_FITZ = False
+
+try:
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.chart import BarChart, Reference
+    HAS_OPENPYXL = True
+except ImportError:
+    Workbook = None
+    BarChart = Reference = None
+    HAS_OPENPYXL = False
+
+try:
+    import clamd
+    HAS_CLAMD = True
+except ImportError:
+    HAS_CLAMD = False
+
+try:
+    import google.generativeai as genai
+    HAS_GEMINI = True
+except ImportError:
+    HAS_GEMINI = False
+
+try:
+    from cryptography.fernet import Fernet, InvalidToken
+    HAS_CRYPTO = True
+except ImportError:
+    Fernet = None
+    InvalidToken = Exception
+    HAS_CRYPTO = False
+
+# =========================================================
+# 🌿 HORTICULTURE MASTER PRIME BOT v36.0
+# =========================================================
+
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO,
+)
+logger = logging.getLogger("HorticultureMasterPrime")
+
+# =========================================================
+# 🔑 CREDENTIALS & CONFIG
+# =========================================================
+
+ADMIN_ID = 5183668353
+ADMIN_USERNAME = "Akash_dwivedii"          # official admin handle
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+MINI_APP_URL = os.getenv("MINI_APP_URL", "").strip()
+
+CHANNEL_USERNAME = "@Horticulturemaster"
+GROUP_USERNAME = "@horticulturmasterquiz"
+CHANNEL_LINK = "https://t.me/Horticulturemaster"
+GROUP_LINK = "https://t.me/horticulturmasterquiz"
+WHATSAPP_LINK = "https://chat.whatsapp.com/KLNOleZhkCv1AzzI6nhDg0?s=cl&p=a&ilr=0&amv=1"
+GOOGLE_SITES = "https://sites.google.com/view/horticulture-master/home/icar-pg/previous-year-question_1"
+
+# Referral reward
+REFERRAL_REWARD_COINS = 50
+REFERRAL_MIN_QUIZ_TO_REWARD = 1   # friend must play at least 1 quiz
+EXTEND_TIME_COST = 10             # coins to extend live question
+EXTEND_TIME_SECONDS = 20
+STARS_PRIME_COST = 100            # Telegram Stars for 1 month Prime
+STARS_GUEST_QUIZ_COST = 100       # Stars for guest to run a quiz
+
+# =========================================================
+# 💾 DATABASE & GLOBAL STATE
+# =========================================================
+
+RENDER_DISK_PATH = os.getenv("RENDER_DISK_PATH", "/var/data")
+if not os.path.isdir(RENDER_DISK_PATH):
+    # Local development remains self-contained; mount a Render persistent disk here.
+    RENDER_DISK_PATH = os.getenv("DATA_DIR", os.path.dirname(os.path.abspath(__file__)))
+os.makedirs(RENDER_DISK_PATH, exist_ok=True)
+DB_FILE = os.getenv("DATABASE_PATH", os.path.join(RENDER_DISK_PATH, "horticulture_bot.db"))
+LEGACY_DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "horticulture_bot.db")
+if not os.path.exists(DB_FILE) and os.path.exists(LEGACY_DB_FILE):
+    # Reuse an existing v30 database in place instead of starting a blank database.
+    DB_FILE = LEGACY_DB_FILE
+os.makedirs(os.path.dirname(os.path.abspath(DB_FILE)), exist_ok=True)
+ANIMATION_ASSET_DIR = os.path.join(RENDER_DISK_PATH, "animation_assets")
+os.makedirs(ANIMATION_ASSET_DIR, exist_ok=True)
+AI_KEY_ENCRYPTION_FILE = os.path.join(RENDER_DISK_PATH, "ai_key_encryption.key")
+BRANDING_BUNDLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "branding_assets")
+QUESTION_UPLOAD_LIMIT = 3
+QUESTION_UPLOAD_WINDOW_SECONDS = 60
+QUESTION_UPLOAD_MAX_BYTES = 15 * 1024 * 1024
+question_upload_attempts = {}
+
+AI_PROVIDER_PRESETS = {
+    "openai": {"label": "OpenAI", "type": "openai", "base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini"},
+    "gemini": {"label": "Google Gemini", "type": "gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta", "model": "gemini-2.5-flash"},
+    "claude": {"label": "Anthropic Claude", "type": "anthropic", "base_url": "https://api.anthropic.com", "model": "claude-3-5-haiku-latest"},
+    "grok": {"label": "xAI Grok", "type": "openai", "base_url": "https://api.x.ai/v1", "model": "grok-3-mini"},
+    "groq": {"label": "Groq / hosted open models", "type": "openai", "base_url": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile"},
+    "openrouter": {"label": "OpenRouter / free models", "type": "openai", "base_url": "https://openrouter.ai/api/v1", "model": ""},
+    "mistral": {"label": "Mistral", "type": "openai", "base_url": "https://api.mistral.ai/openai/v1", "model": "mistral-small-latest"},
+    "custom": {"label": "Custom (Manus / Meta / Musa compatible API)", "type": "openai", "base_url": "", "model": ""},
+}
+
+MAX_QUESTIONS = 1000
+SPEED_BONUS_TIME = 5.0
+HISTORY_PAGE_SIZE = 10
+IST_TZ = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+
+creation = {}
+group_sessions = {}
+quizzes = {}
+saved_groups = {}
+users_data = {}
+banned_users = []
+approved_users = []
+premium_members = {}
+system_data = {
+    "service_mode": "public",
+    "quiz_days": [],
+    "auto_schedules": [],
+    "premium_required": True,
+    "guest_access_enabled": True,  # /guestaccess on|off — private chat guest switch
+    "qr_file_id": None,
+    "gemini_api_key": GEMINI_API_KEY,
+    "feat_channel_force": True,
+    "feat_revision_mode": True,
+    "feat_ms_word_reports": True,
+    "feat_auto_scheduler": True,
+    "feat_broadcast": True,
+    "feat_speed_bonus": True,
+    "feat_referral": True,
+    "feat_ai_quiz": True,
+    "feat_privacy": True,
+    "feat_group_welcome": True,
+    "feat_extend_time": True,          # users can spend coins to +20s
+    "feat_stars_prime": True,          # buy Prime with Telegram Stars
+    "feat_guest_stars_quiz": True,     # guest can run quiz after 100 Stars
+    "feat_guest_one_free": True,
+    "feat_quiz_admin_approval": True,
+    "feat_daily_challenge": True,
+    "feat_practice_mode": True,
+    "feat_revision_pack": True,
+    "feat_bookmarks": True,
+    "feat_share_groups": True,     # share/run quiz in groups
+    "feat_share_channel": True,    # forward reports to channel
+    "feat_create_quiz": True,
+    "feat_rank": True,
+    "feat_profile": True,
+    "feat_college": True,
+    "feat_stars_packages": True,
+    "group_welcome_text": "🌿 Welcome to the group! Use /start in private chat with the bot to access full features.",
+    "channel_welcome_text": "📢 Thanks for joining our channel!",
+    "default_leaderboard_mode": "top10",
+    "gemini_api_keys": [],  # backup keys list
+    "daily_challenge_quiz_id": None,
+    "quiz_of_day": None,
+    "public_menu_buttons": ["daily_challenge", "question_of_day", "question_search", "practice_mode", "show_rank", "show_profile", "student_report_card", "show_invite", "buy_prime_stars", "stars_packages", "public_menu", "channel_link", "group_link", "admin_contact", "private_locked", "mainmenu"],
+    "feat_question_of_day": True,
+    "feat_ai_tutor": True,
+    "ai_assistant": {"active_provider": "", "providers": {}, "public_enabled": False},
+    "security_enabled": False,
+    "security_mode": "monitor_only",
+    "security_group_id": None,
+    "security_activation_message": "🛡️ Horticulture Master Prime security monitoring is enabled. Scanner availability is shown in the admin dashboard.",
+    "security_deactivation_message": "🛡️ Horticulture Master Prime security monitoring is disabled.",
+    "security_stats": {"scanned": 0, "detected": 0, "failed": 0, "quarantined": 0},
+    "security_logs": [],
+    "security_quarantine": [],
+    "quiz_splits": {},
+    "pending_split_runs": [],
+    "feat_gamification": True,
+    "achievement_status": {"first_quiz": True, "100_questions": True, "500_questions": True, "perfect_score": True, "seven_day_streak": True, "thirty_day_streak": True, "quiz_master": True, "prime_scholar": True, "topper": True},
+    "level_thresholds": {"Scholar": 100, "Expert": 500, "Master": 1500, "Prime Legend": 3000},
+}
+active_polls = {}
+needs_save = False
+bot_message_tracker = {}
+bot_username = None          # filled on startup
+
+db_lock = asyncio.Lock()
+
+def get_ai_encryption_box():
+    if not HAS_CRYPTO:
+        raise RuntimeError("Install cryptography to store provider keys securely.")
+    os.makedirs(os.path.dirname(AI_KEY_ENCRYPTION_FILE), exist_ok=True)
+    if not os.path.isfile(AI_KEY_ENCRYPTION_FILE):
+        key = Fernet.generate_key()
+        try:
+            fd = os.open(AI_KEY_ENCRYPTION_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            with os.fdopen(fd, "wb") as key_file:
+                key_file.write(key)
+    with open(AI_KEY_ENCRYPTION_FILE, "rb") as key_file:
+        return Fernet(key_file.read().strip())
+
+def encrypt_ai_key(value):
+    return get_ai_encryption_box().encrypt(value.encode("utf-8")).decode("ascii")
+
+def decrypt_ai_key(value):
+    if not value:
+        return ""
+    try:
+        return get_ai_encryption_box().decrypt(value.encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError, OSError):
+        return ""
+
+def ai_assistant_settings():
+    settings = system_data.setdefault("ai_assistant", {})
+    settings.setdefault("active_provider", "")
+    settings.setdefault("providers", {})
+    settings.setdefault("public_enabled", False)
+    for provider, preset in AI_PROVIDER_PRESETS.items():
+        cfg = settings["providers"].setdefault(provider, {})
+        cfg.setdefault("base_url", preset["base_url"])
+        cfg.setdefault("model", preset["model"])
+        cfg.setdefault("encrypted_key", "")
+    return settings
+
+def ai_provider_config(provider=None):
+    settings = ai_assistant_settings()
+    provider = provider or settings.get("active_provider")
+    if provider not in AI_PROVIDER_PRESETS:
+        return None
+    cfg = settings["providers"][provider]
+    return {**AI_PROVIDER_PRESETS[provider], **cfg, "provider": provider}
+
+def ai_provider_key(provider):
+    cfg = ai_provider_config(provider)
+    return decrypt_ai_key(cfg.get("encrypted_key", "")) if cfg else ""
+
+def seed_bundled_branding_assets():
+    """Copy the four supplied originals to persistent storage once, then keep SQLite paths."""
+    if system_data.get("branding_assets_seeded"):
+        return
+    assets = get_document_settings()["assets"]
+    supplied = {
+        "whatsapp_qr": "whatsapp_qr.png",
+        "question_signature": "question_bank_signature.png",
+        "report_branding": "report_branding.png",
+        "verified_signature": "verified_signature.png",
+    }
+    target_dir = os.path.join(RENDER_DISK_PATH, "document_assets")
+    os.makedirs(target_dir, exist_ok=True)
+    for slot, filename in supplied.items():
+        source = os.path.join(BRANDING_BUNDLE_DIR, filename)
+        if assets.get(slot) or not os.path.isfile(source):
+            continue
+        target = os.path.join(target_dir, filename)
+        if not os.path.isfile(target):
+            shutil.copyfile(source, target)
+        assets[slot] = target
+    system_data["branding_assets_seeded"] = True
+
+def _post_json(url, payload, headers):
+    request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=45) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"Provider returned HTTP {exc.code}.") from None
+    except urllib.error.URLError:
+        raise RuntimeError("Could not connect to the selected AI provider.") from None
+
+def sync_call_ai_provider(provider, prompt):
+    cfg = ai_provider_config(provider)
+    if not cfg:
+        raise RuntimeError("Select an AI provider first.")
+    api_key = decrypt_ai_key(cfg.get("encrypted_key", ""))
+    if not api_key:
+        raise RuntimeError("No API key is set for the selected provider.")
+    base_url = str(cfg.get("base_url", "")).rstrip("/")
+    model = str(cfg.get("model", "")).strip()
+    if not model:
+        raise RuntimeError("Set a model name for the selected provider.")
+    system_prompt = "You are Horticulture Master Assistant, a careful horticulture study assistant. Answer clearly. If uncertain, say so."
+    if cfg["type"] == "gemini":
+        url = f"{base_url}/models/{urllib.parse.quote(model, safe='')}:generateContent?key={urllib.parse.quote(api_key)}"
+        data = _post_json(url, {"systemInstruction": {"parts": [{"text": system_prompt}]}, "contents": [{"role": "user", "parts": [{"text": prompt}]}]}, {"Content-Type": "application/json"})
+        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        answer = "\n".join(str(part.get("text", "")) for part in parts if part.get("text"))
+    elif cfg["type"] == "anthropic":
+        data = _post_json(f"{base_url}/v1/messages", {"model": model, "max_tokens": 900, "system": system_prompt, "messages": [{"role": "user", "content": prompt}]}, {"Content-Type": "application/json", "x-api-key": api_key, "anthropic-version": "2023-06-01"})
+        answer = "\n".join(str(block.get("text", "")) for block in data.get("content", []) if block.get("type") == "text")
+    else:
+        if not base_url.startswith("https://"):
+            raise RuntimeError("Set a secure HTTPS API base URL for this provider.")
+        data = _post_json(f"{base_url}/chat/completions", {"model": model, "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}], "temperature": 0.3}, {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"})
+        answer = str(data.get("choices", [{}])[0].get("message", {}).get("content", ""))
+    answer = answer.strip()
+    if not answer:
+        raise RuntimeError("Provider returned an empty answer.")
+    return answer[:3900]
+
+async def answer_with_ai(update, prompt):
+    global needs_save
+    uid = update.effective_user.id
+    provider = ai_assistant_settings().get("active_provider")
+    if not provider:
+        await update.effective_message.reply_text("Horticulture Master Assistant is not configured yet.")
+        return
+    user = ensure_user(uid, update.effective_user.full_name, update.effective_user.username)
+    today = datetime.datetime.now(IST_TZ).date().isoformat()
+    usage = user.setdefault("assistant_usage", {"date": today, "count": 0})
+    if usage.get("date") != today:
+        usage.update({"date": today, "count": 0})
+    if uid != ADMIN_ID and int(usage.get("count", 0)) >= 5:
+        await update.effective_message.reply_text("Daily assistant limit reached (5 questions). Try again tomorrow.")
+        return
+    usage["count"] = int(usage.get("count", 0)) + 1
+    needs_save = True
+    await update.effective_message.reply_text("🌿 Horticulture Master Assistant is thinking…")
+    try:
+        answer = await asyncio.to_thread(sync_call_ai_provider, provider, prompt)
+        await update.effective_message.reply_text(answer)
+    except Exception as exc:
+        logger.warning("Assistant request failed (%s)", exc.__class__.__name__)
+        await update.effective_message.reply_text(str(exc)[:250])
+
+async def init_db():
+    async with db_lock:
+        conn = sqlite3.connect(DB_FILE, timeout=20.0)
+        c = conn.cursor()
+        c.execute("PRAGMA journal_mode=WAL;")
+        c.execute("CREATE TABLE IF NOT EXISTS users (uid TEXT PRIMARY KEY, data TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS quizzes (quiz_id TEXT PRIMARY KEY, data TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS groups (gid TEXT PRIMARY KEY, data TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS system (key TEXT PRIMARY KEY, data TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS active_sessions (sid TEXT PRIMARY KEY, data TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS active_polls (poll_id TEXT PRIMARY KEY, data TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS premium (uid TEXT PRIMARY KEY, data TEXT)")
+        # Additive v33 schema; no existing tables are renamed, dropped, or reset.
+        c.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
+        c.execute("CREATE TABLE IF NOT EXISTS gallery_categories (category_id TEXT PRIMARY KEY, data TEXT NOT NULL)")
+        c.execute("CREATE TABLE IF NOT EXISTS gallery_entries (entry_id TEXT PRIMARY KEY, owner_uid TEXT, visibility TEXT NOT NULL DEFAULT 'UNPUBLISHED', status TEXT NOT NULL DEFAULT 'draft', original_path TEXT, framed_path TEXT, data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
+        c.execute("CREATE TABLE IF NOT EXISTS gallery_audit (audit_id INTEGER PRIMARY KEY AUTOINCREMENT, entry_id TEXT, actor_uid TEXT NOT NULL, action TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)")
+        c.execute("CREATE TABLE IF NOT EXISTS gallery_publications (publication_id TEXT PRIMARY KEY, entry_id TEXT NOT NULL, destination TEXT NOT NULL, chat_id TEXT, message_id INTEGER, scheduled_at TEXT, status TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL)")
+        c.execute("CREATE TABLE IF NOT EXISTS gallery_consents (consent_id TEXT PRIMARY KEY, entry_id TEXT NOT NULL, subject_uid TEXT NOT NULL, consent_status TEXT NOT NULL, recorded_at TEXT NOT NULL, revoked_at TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS mock_tests (test_id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'draft', starts_at TEXT, data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
+        c.execute("CREATE TABLE IF NOT EXISTS mock_attempts (attempt_id TEXT PRIMARY KEY, test_id TEXT NOT NULL, uid TEXT NOT NULL, started_at TEXT NOT NULL, deadline_at TEXT NOT NULL, submitted_at TEXT, status TEXT NOT NULL, answers_json TEXT NOT NULL, result_json TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS certificates (certificate_id TEXT PRIMARY KEY, uid TEXT NOT NULL, test_id TEXT, status TEXT NOT NULL DEFAULT 'pending', data TEXT NOT NULL, pdf_path TEXT, png_path TEXT, issued_at TEXT)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_gallery_visibility_status ON gallery_entries(visibility, status)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_mock_attempt_user_test ON mock_attempts(uid, test_id)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_mock_attempt_deadline ON mock_attempts(status, deadline_at)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_certificates_uid ON certificates(uid, status)")
+        c.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (33, ?)", (datetime.datetime.now(IST_TZ).isoformat(),))
+        conn.commit()
+        conn.close()
+
+async def load_all_data():
+    global quizzes, saved_groups, users_data, banned_users, approved_users, system_data, group_sessions, active_polls, premium_members, needs_save
+    await init_db()
+    async with db_lock:
+        conn = sqlite3.connect(DB_FILE, timeout=20.0)
+        c = conn.cursor()
+        c.execute("PRAGMA journal_mode=WAL;")
+
+        c.execute("SELECT * FROM users")
+        for row in c.fetchall():
+            users_data[row[0]] = json.loads(row[1])
+        c.execute("SELECT * FROM quizzes")
+        for row in c.fetchall():
+            quizzes[row[0]] = json.loads(row[1])
+        c.execute("SELECT * FROM groups")
+        for row in c.fetchall():
+            saved_groups[row[0]] = json.loads(row[1])
+        c.execute("SELECT * FROM active_sessions")
+        for row in c.fetchall():
+            group_sessions[row[0]] = json.loads(row[1])
+        c.execute("SELECT * FROM active_polls")
+        for row in c.fetchall():
+            active_polls[row[0]] = json.loads(row[1])
+        c.execute("SELECT * FROM premium")
+        for row in c.fetchall():
+            premium_members[row[0]] = json.loads(row[1])
+
+        c.execute("SELECT * FROM system")
+        for row in c.fetchall():
+            key = row[0]
+            data = json.loads(row[1])
+            if key == "banned":
+                banned_users = data
+            elif key == "approved":
+                approved_users = data
+            elif key == "system_data":
+                system_data = data
+
+        # ensure all keys exist
+        defaults = {
+            "quiz_days": [], "auto_schedules": [], "premium_required": True,
+            "guest_access_enabled": True,
+            "qr_file_id": None, "gemini_api_key": GEMINI_API_KEY,
+            "feat_channel_force": True, "feat_revision_mode": True,
+            "feat_ms_word_reports": True, "feat_auto_scheduler": True,
+            "feat_broadcast": True, "feat_speed_bonus": True,
+            "feat_referral": True, "feat_ai_quiz": True, "feat_privacy": True,
+            "feat_group_welcome": True, "feat_extend_time": True,
+            "feat_stars_prime": True, "feat_guest_stars_quiz": True,
+            "feat_guest_one_free": True,
+            "feat_quiz_admin_approval": True,
+            "feat_daily_challenge": True,
+            "feat_practice_mode": True,
+            "feat_revision_pack": True,
+            "feat_bookmarks": True,
+            "feat_share_groups": True,
+            "feat_share_channel": True,
+            "feat_create_quiz": True,
+            "feat_rank": True,
+            "feat_profile": True,
+            "feat_college": True,
+            "feat_stars_packages": True,
+            "gemini_api_keys": [],
+            "daily_challenge_quiz_id": None,
+            "quiz_of_day": None,
+            "public_menu_buttons": ["daily_challenge", "question_of_day", "question_search", "practice_mode", "show_rank", "show_profile", "student_report_card", "show_invite", "buy_prime_stars", "stars_packages", "public_menu", "channel_link", "group_link", "admin_contact", "private_locked", "mainmenu"],
+            "feat_question_of_day": True,
+            "feat_ai_tutor": True,
+            "ai_assistant": {"active_provider": "", "providers": {}, "public_enabled": False},
+            "security_enabled": False, "security_mode": "monitor_only", "security_group_id": None,
+            "security_activation_message": "🛡️ Horticulture Master Prime security monitoring is enabled. Scanner availability is shown in the admin dashboard.",
+            "security_deactivation_message": "🛡️ Horticulture Master Prime security monitoring is disabled.",
+            "security_stats": {"scanned": 0, "detected": 0, "failed": 0, "quarantined": 0},
+            "security_logs": [], "security_quarantine": [],
+            "quiz_splits": {},
+            "pending_split_runs": [],
+            "feat_gamification": True,
+            "achievement_status": {"first_quiz": True, "100_questions": True, "500_questions": True, "perfect_score": True, "seven_day_streak": True, "thirty_day_streak": True, "quiz_master": True, "prime_scholar": True, "topper": True},
+            "level_thresholds": {"Scholar": 100, "Expert": 500, "Master": 1500, "Prime Legend": 3000},
+            "group_welcome_text": "🌿 Welcome! Start the bot in private for full features.",
+            "channel_welcome_text": "📢 Thanks for joining!",
+            "default_leaderboard_mode": "top10"
+        }
+        for k, v in defaults.items():
+            if k not in system_data:
+                system_data[k] = v
+        # Migrate any legacy Gemini key into the encrypted provider store.
+        legacy_gemini_key = system_data.get("gemini_api_key") or GEMINI_API_KEY
+        gemini_cfg = ai_assistant_settings()["providers"]["gemini"]
+        if legacy_gemini_key and not gemini_cfg.get("encrypted_key"):
+            try:
+                gemini_cfg["encrypted_key"] = encrypt_ai_key(legacy_gemini_key)
+            except Exception as exc:
+                logger.error("Could not migrate legacy Gemini key (%s)", exc.__class__.__name__)
+        # Never write provider secrets back into SQLite as plaintext.
+        system_data["gemini_api_key"] = ""
+        system_data["gemini_api_keys"] = []
+        needs_save = True
+        conn.close()
+
+async def save_db_sync():
+    global needs_save
+    async with db_lock:
+        try:
+            conn = sqlite3.connect(DB_FILE, timeout=20.0)
+            c = conn.cursor()
+            c.execute("PRAGMA journal_mode=WAL;")
+            c.execute("BEGIN TRANSACTION")
+
+            for k, v in users_data.items():
+                c.execute("INSERT OR REPLACE INTO users (uid, data) VALUES (?, ?)", (str(k), json.dumps(v)))
+            for k, v in quizzes.items():
+                c.execute("INSERT OR REPLACE INTO quizzes (quiz_id, data) VALUES (?, ?)", (str(k), json.dumps(v)))
+            for k, v in saved_groups.items():
+                c.execute("INSERT OR REPLACE INTO groups (gid, data) VALUES (?, ?)", (str(k), json.dumps(v)))
+            for k, v in group_sessions.items():
+                session_copy = v.copy()
+                session_copy.pop("timer_task", None)
+                c.execute("INSERT OR REPLACE INTO active_sessions (sid, data) VALUES (?, ?)", (str(k), json.dumps(session_copy)))
+            for k, v in active_polls.items():
+                c.execute("INSERT OR REPLACE INTO active_polls (poll_id, data) VALUES (?, ?)", (str(k), json.dumps(v)))
+            for k, v in premium_members.items():
+                c.execute("INSERT OR REPLACE INTO premium (uid, data) VALUES (?, ?)", (str(k), json.dumps(v)))
+
+            c.execute("INSERT OR REPLACE INTO system (key, data) VALUES (?, ?)", ("banned", json.dumps(banned_users)))
+            c.execute("INSERT OR REPLACE INTO system (key, data) VALUES (?, ?)", ("approved", json.dumps(approved_users)))
+            c.execute("INSERT OR REPLACE INTO system (key, data) VALUES (?, ?)", ("system_data", json.dumps(system_data)))
+            c.execute("COMMIT")
+            conn.close()
+        except Exception as e:
+            logger.error(f"Database Save Error: {e}")
+
+async def force_remove_session_db(sid):
+    async with db_lock:
+        try:
+            conn = sqlite3.connect(DB_FILE, timeout=20.0)
+            c = conn.cursor()
+            c.execute("PRAGMA journal_mode=WAL;")
+            c.execute("DELETE FROM active_sessions WHERE sid = ?", (str(sid),))
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            logger.error(f"Force DB Remove Error: {e}")
+
+async def auto_save_loop():
+    global needs_save
+    while True:
+        try:
+            await asyncio.sleep(15)
+            if needs_save:
+                await save_db_sync()
+                needs_save = False
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            logger.error(f"Auto save error: {e}")
+
+async def cleanup_stale_sessions():
+    global needs_save
+    while True:
+        await asyncio.sleep(3600)
+        try:
+            current_time = time.time()
+            to_delete_creation = [uid for uid, st in creation.items() if current_time - st.get("start_time", current_time) > 7200]
+            for uid in to_delete_creation:
+                creation.pop(uid, None)
+            to_delete_sessions = []
+            for sid, sess in group_sessions.items():
+                if not sess.get("running") and sess.get("state") == "lobby":
+                    if current_time - sess.get("question_start", current_time) > 14400:
+                        to_delete_sessions.append(sid)
+            for sid in to_delete_sessions:
+                group_sessions.pop(sid, None)
+                needs_save = True
+        except Exception as e:
+            logger.error(f"Cleanup error: {e}")
+
+async def resume_active_quizzes(context):
+    global needs_save
+    for sid, session in list(group_sessions.items()):
+        if session.get("running"):
+            logger.info(f"Resuming interrupted quiz {sid}")
+            q_start = session.get("question_start", time.time())
+            time_passed = time.time() - q_start
+            quiz = quizzes.get(session.get("quiz_id"))
+            if not quiz:
+                group_sessions.pop(sid, None)
+                continue
+            idx = session.get("index", 0)
+            if idx < len(session.get("questions", [])):
+                q = session["questions"][idx]
+                q_timer = get_question_timer(quiz, idx, q)
+                remaining = max(0, q_timer - time_passed)
+                session["timer_task"] = asyncio.create_task(group_timer(sid, context, remaining))
+            else:
+                await finish_group(sid, context)
+            await asyncio.sleep(2)
+    needs_save = True
+
+# =========================================================
+# 🛡️ ACCESS, PREMIUM, CHANNEL, REFERRAL HELPERS
+# =========================================================
+
+async def is_channel_member(context, user_id):
+    try:
+        member = await context.bot.get_chat_member(chat_id=CHANNEL_USERNAME, user_id=user_id)
+        return member.status in ("member", "administrator", "creator")
+    except Exception:
+        return False
+
+async def is_required_group_member(context, user_id):
+    try:
+        member = await context.bot.get_chat_member(chat_id=GROUP_USERNAME, user_id=user_id)
+        return member.status in ("member", "administrator", "creator")
+    except Exception:
+        return False
+
+async def is_premium(uid):
+    uid_str = str(uid)
+    return uid_str in premium_members and premium_members[uid_str].get("status") == "active"
+
+async def is_banned(uid):
+    return uid in banned_users
+
+def ensure_user(uid, name="", username=""):
+    global needs_save
+    uid_str = str(uid)
+    if uid_str not in users_data:
+        users_data[uid_str] = {
+            "name": name or "Unknown",
+            "username": username,
+            "xp": 0, "played": 0, "streak": 0, "last_play_date": "",
+            "correct_answers": 0, "wrong_answers": 0, "fast_answers": 0,
+            "is_blocked": False, "topic_stats": {},
+            "monthly_xp": 0, "monthly_played": 0, "last_month": "",
+            "is_premium": False,
+            "coins": 0,
+            "referred_by": None,
+            "referral_rewarded": False,
+            "referrals_count": 0,
+            "daily_bonus_date": "",
+            "privacy_accepted": False,
+            "guest_live_played": 0,
+            "stars_prime": False,
+            "college": "",
+            "bookmarks": [],
+            "wrong_bank": [],
+            "soft_bans": {},
+            "questions_solved": 0, "achievements": [], "quiz_history": []
+        }
+        needs_save = True
+    else:
+        # migrate old users
+        u = users_data[uid_str]
+        if "coins" not in u:
+            u["coins"] = 0
+        if "referred_by" not in u:
+            u["referred_by"] = None
+        if "referral_rewarded" not in u:
+            u["referral_rewarded"] = False
+        if "referrals_count" not in u:
+            u["referrals_count"] = 0
+        if "daily_bonus_date" not in u:
+            u["daily_bonus_date"] = ""
+        if "privacy_accepted" not in u:
+            u["privacy_accepted"] = False
+        if "guest_live_played" not in u:
+            u["guest_live_played"] = 0
+        if "stars_prime" not in u:
+            u["stars_prime"] = False
+        if "college" not in u:
+            u["college"] = ""
+        if "bookmarks" not in u:
+            u["bookmarks"] = []
+        if "wrong_bank" not in u:
+            u["wrong_bank"] = []
+        if "soft_bans" not in u:
+            u["soft_bans"] = {}
+        u.setdefault("questions_solved", 0)
+        u.setdefault("achievements", [])
+        u.setdefault("quiz_history", [])
+        u.setdefault("last_play_date", "")
+        u.setdefault("streak", 0)
+    return users_data[uid_str]
+
+
+async def guestaccess_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Admin only: /guestaccess on | off | status"""
+    global needs_save
+    uid = update.effective_user.id
+    if uid != ADMIN_ID:
+        await update.effective_message.reply_text("❌ Admin only.")
+        return
+    args = [a.lower() for a in (context.args or [])]
+    if not args or args[0] in ("status", "state"):
+        st = "🟢 ON" if system_data.get("guest_access_enabled", True) else "🔴 OFF"
+        await update.effective_message.reply_text(
+            f"👤 *Guest access (private chat):* {st}\n\n"
+            f"`/guestaccess on` — allow guests\n"
+            f"`/guestaccess off` — only Prime / approved / Admin",
+            parse_mode="Markdown",
+        )
+        return
+    if args[0] in ("on", "enable", "1", "true"):
+        system_data["guest_access_enabled"] = True
+        needs_save = True
+        await update.effective_message.reply_text("✅ Guest access *ON* — non-Prime users can use private chat (limited).", parse_mode="Markdown")
+        return
+    if args[0] in ("off", "disable", "0", "false"):
+        system_data["guest_access_enabled"] = False
+        needs_save = True
+        await update.effective_message.reply_text("🔒 Guest access *OFF* — only Admin / Prime / approved in private chat.", parse_mode="Markdown")
+        return
+    await update.effective_message.reply_text("Usage: `/guestaccess on` | `off` | `status`", parse_mode="Markdown")
+
+
+async def access_middleware(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Lightweight middleware – force channel + guest access switch. No Boss Mode."""
+    global needs_save
+    if not update.effective_user:
+        return
+
+    uid = update.effective_user.id
+    uid_str = str(uid)
+    ensure_user(uid, update.effective_user.full_name, update.effective_user.username)
+
+    if users_data[uid_str].get("is_blocked") or await is_banned(uid):
+        raise ApplicationHandlerStop()
+
+    # Admin / premium / approved always pass
+    if uid == ADMIN_ID or uid in approved_users or await is_premium(uid):
+        return
+
+    # Groups, polls always pass
+    if update.effective_chat and update.effective_chat.type in ["group", "supergroup", "channel"]:
+        return
+    if update.poll or update.poll_answer:
+        return
+
+    # Private non-premium users
+    if update.effective_chat and update.effective_chat.type == "private":
+        text = (update.message.text or "") if update.message else ""
+        # Always allow these even when guest access is OFF
+        if text.startswith(("/start", "/invite", "/profile", "/quizhistory", "/privacy", "/deletedata", "/clear", "/guestaccess")):
+            return
+        st = creation.get(uid)
+        if st and st.get("mode") == "wait_payment_screenshot":
+            return
+
+        # Guest access switch (admin /guestaccess off)
+        if not system_data.get("guest_access_enabled", True):
+            if update.callback_query:
+                try:
+                    await update.callback_query.answer("Guest access is paused by Admin.", show_alert=True)
+                except Exception:
+                    pass
+            try:
+                await context.bot.send_message(
+                    update.effective_chat.id,
+                    "🔒 *Guest access is currently OFF.*\n\n"
+                    "Only *Prime / approved* users can use private chat right now.\n"
+                    f"Contact Admin: @{ADMIN_USERNAME}",
+                    parse_mode="Markdown",
+                )
+            except Exception:
+                pass
+            raise ApplicationHandlerStop()
+
+        # Premium required path (when guest access is ON but premium_required)
+        if update.callback_query:
+            await update.callback_query.answer()
+            await context.bot.send_message(
+                update.effective_chat.id,
+                "⚠️ Please join *Prime Membership* or contact Admin for full access.\n\nAdmin: @" + ADMIN_USERNAME,
+                parse_mode="Markdown"
+            )
+            raise ApplicationHandlerStop()
+        if update.message:
+            await update.message.reply_text(
+                "⚠️ Full features require *Prime Membership*.\nSend /start to see options or contact Admin @" + ADMIN_USERNAME,
+                parse_mode="Markdown"
+            )
+            raise ApplicationHandlerStop()
+
+def track_msg(uid, msg_id):
+    if uid not in bot_message_tracker:
+        bot_message_tracker[uid] = deque(maxlen=100)
+    bot_message_tracker[uid].append(msg_id)
+
+# =========================================================
+# ⚙️ UTILITIES
+# =========================================================
+
+TIMER_REGEX = re.compile(r"(?im)^(?:timer|time|duration)\s*[:\-]\s*(\d+)")
+EXP_REGEX = re.compile(r"(?im)^(?:explanation|exp|solution)\s*[:\-]?\s*(.*)", re.DOTALL)
+ANS_REGEX = re.compile(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*[:\-]?\s*[\(]?([a-e1-5])[\)]?(?:\s|$)")
+OPT_MARKER_REGEX = re.compile(r"(?im)^options\s*[:\-]?\s*")
+OPT_MATCH_REGEX = re.compile(r"(?im)^([^a-zA-Z0-9\(\)]*)[\(]?([a-e1-5])[\)\.\-:]+\s+")
+
+def format_schedule_time(text):
+    text = str(text).strip()
+    if text.upper() in ["OFF", "SKIP", "NOT SET", "NO", "NONE"]:
+        return "Off"
+    match_full = re.search(r"(\d{1,2}/\d{1,2}/\d{4})\s+(\d{1,2})\s*[:\.]\s*(\d{2})\s*(AM|PM)?", text, re.IGNORECASE)
+    if match_full:
+        date_str = match_full.group(1)
+        h, m, ampm = int(match_full.group(2)), int(match_full.group(3)), (match_full.group(4) or "").upper()
+        if h == 0: h = 12
+        if h > 12: h -= 12
+        return f"{date_str} {h:02d}:{m:02d} {ampm}"
+    match = re.search(r"(\d{1,2})\s*[:\.]\s*(\d{2})\s*(AM|PM)?", text, re.IGNORECASE)
+    if match:
+        h, m, ampm = int(match.group(1)), int(match.group(2)), (match.group(3) or "").upper()
+        if not ampm:
+            if h >= 24: h = 0
+            if h == 0: ampm, h = "AM", 12
+            elif h == 12: ampm = "PM"
+            elif h > 12: h -= 12; ampm = "PM"
+            else: ampm = "AM"
+        else:
+            if h == 0: h = 12
+            if h > 12: h -= 12
+        return f"{h:02d}:{m:02d} {ampm}"
+    match_short = re.search(r"(\d{1,2})\s*(AM|PM)", text, re.IGNORECASE)
+    if match_short:
+        h, ampm = int(match_short.group(1)), match_short.group(2).upper()
+        if h == 0: h = 12
+        if h > 12: h -= 12
+        return f"{h:02d}:00 {ampm}"
+    return text.title()
+
+
+async def light_anim(context, chat_id, frames, delay=0.45):
+    """Simple sequential edit animation. Returns final message or None."""
+    if not frames:
+        return None
+    try:
+        msg = await context.bot.send_message(chat_id, frames[0], parse_mode="Markdown")
+        for frame in frames[1:]:
+            await asyncio.sleep(delay)
+            try:
+                await context.bot.edit_message_text(chat_id=chat_id, message_id=msg.message_id, text=frame, parse_mode="Markdown")
+            except Exception:
+                pass
+        return msg
+    except Exception:
+        return None
+
+def format_time(seconds):
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    m = int(seconds // 60)
+    s = seconds % 60
+    return f"{m}m" if s == 0 else f"{m}m {s:.1f}s"
+
+def ai_manager_keyboard():
+    settings = ai_assistant_settings()
+    rows = []
+    for provider, preset in AI_PROVIDER_PRESETS.items():
+        cfg = settings["providers"][provider]
+        ready = bool(cfg.get("encrypted_key"))
+        active = settings.get("active_provider") == provider
+        rows.append([InlineKeyboardButton(
+            f"{'🟢' if active else '⚪'} {preset['label']} · {'key set' if ready else 'no key'}",
+            callback_data=f"ai_provider|{provider}")])
+    public = settings.get("public_enabled", False)
+    rows.extend([
+        [InlineKeyboardButton(f"🌐 Public Assistant: {'ON' if public else 'OFF'}", callback_data="ai_public_toggle")],
+        [InlineKeyboardButton("🔙 Admin Control", callback_data="admin_control")],
+    ])
+    return InlineKeyboardMarkup(rows)
+
+def ai_provider_keyboard(provider):
+    cfg = ai_provider_config(provider)
+    if not cfg:
+        return ai_manager_keyboard()
+    key_state = "configured" if cfg.get("encrypted_key") else "not configured"
+    buttons = [
+        [InlineKeyboardButton("🔐 Set / Replace API Key", callback_data=f"ai_key|{provider}")],
+        [InlineKeyboardButton("🗑 Remove API Key", callback_data=f"ai_key_delete|{provider}")],
+        [InlineKeyboardButton(f"🧠 Model: {cfg.get('model') or 'not set'}", callback_data=f"ai_model|{provider}")],
+        [InlineKeyboardButton(f"🔗 API endpoint: {cfg.get('base_url') or 'not set'}", callback_data=f"ai_base|{provider}")],
+        [InlineKeyboardButton("✅ Make Active Provider", callback_data=f"ai_activate|{provider}")],
+        [InlineKeyboardButton("🔙 Provider List", callback_data="ai_manager")],
+    ]
+    return key_state, InlineKeyboardMarkup(buttons)
+
+ADMIN_MENU_CHOICES = [
+    ("daily_challenge", "📅 Daily Challenge"), ("practice_mode", "🎯 Practice Mode"),
+    ("question_of_day", "📅 Question of the Day"), ("question_search", "🔍 Search Questions"),
+    ("revision_pack", "♻️ Fix My Mistakes"), ("weak_topics", "📉 Weak Topics"),
+    ("newquiz", "➕ Create Quiz"), ("myquizzes", "📚 My Quizzes"),
+    ("categories", "📂 Categories"), ("autoschedule_start", "📅 Schedule Quiz"),
+    ("show_rank", "🏆 Rank"), ("referral_lb", "🎁 Invite / Referral LB"),
+    ("my_bookmarks", "🔖 Bookmarks"), ("set_college", "🏫 Set College"),
+    ("buy_prime_stars", "⭐ Buy Prime (Stars)"), ("stars_packages", "⭐ Stars Packages"),
+    ("broadcast_setup", "📢 Broadcast"), ("groups", "👥 Groups"),
+    ("public_menu", "🌐 Guest Menu"), ("clearchat_main", "🧹 Clean Chat"),
+    ("show_profile", "👤 Profile /stats"), ("student_report_card", "🎓 Report Card"),
+    ("my_quiz_history", "📚 My Quiz History"), ("my_quiz_export", "📊 Export XLSX"),
+    ("assistant", "🌿 Horticulture Master Assistant"),
+    ("admin_control", "🛠 Admin Control"), ("ai_quiz_start", "🤖 AI Quiz (Gemini)"),
+    ("admin_pending_quizzes", "📥 Pending Quizzes"), ("admin_group_health", "📊 Group Health"),
+    ("split_manager", "✂️ Quiz Split Manager"), ("achievement_manager", "🏅 Achievements & Levels"),
+    ("public_menu_manage", "🎨 Public Menu Buttons"), ("document_customizer", "🎨 Customize Documents & Branding"),
+    ("security_dashboard", "🛡️ Security Status"), ("ai_manager", "🤖 AI Providers & Assistant"),
+]
+
+
+def admin_menu_selection():
+    return system_data.setdefault("admin_main_menu_buttons", [key for key, _ in ADMIN_MENU_CHOICES])
+
+
+def main_menu(uid=None, is_prem=False):
+    """Full menu – buttons always visible on /start."""
+    buttons = [
+        [InlineKeyboardButton("👤 Profile", callback_data="show_profile"),
+         InlineKeyboardButton("🔗 Invite Link", callback_data="show_invite")],
+        [InlineKeyboardButton("📅 Daily Challenge", callback_data="daily_challenge"),
+         InlineKeyboardButton("🎯 Practice Mode", callback_data="practice_mode")],
+        [InlineKeyboardButton("📅 Question of the Day", callback_data="question_of_day"),
+         InlineKeyboardButton("🔍 Search Questions", callback_data="question_search")],
+        [InlineKeyboardButton("♻️ Fix My Mistakes", callback_data="revision_pack"),
+         InlineKeyboardButton("📉 Weak Topics", callback_data="weak_topics")],
+        [InlineKeyboardButton("📂 Categories", callback_data="categories"),
+         InlineKeyboardButton("📅 Schedule Quiz", callback_data="autoschedule_start")],
+        [InlineKeyboardButton("🏆 Rank", callback_data="show_rank"),
+         InlineKeyboardButton("🎁 Invite / Referral LB", callback_data="referral_lb")],
+        [InlineKeyboardButton("🔖 Bookmarks", callback_data="my_bookmarks"),
+         InlineKeyboardButton("🏫 Set College", callback_data="set_college")],
+        [InlineKeyboardButton("⭐ Buy Prime (Stars)", callback_data="buy_prime_stars"),
+         InlineKeyboardButton("⭐ Stars Packages", callback_data="stars_packages")],
+        [InlineKeyboardButton("📢 Broadcast", callback_data="broadcast_setup"),
+         InlineKeyboardButton("👥 Groups", callback_data="groups")],
+        [InlineKeyboardButton("🌐 Guest Menu", callback_data="public_menu"),
+         InlineKeyboardButton("🧹 Clean Chat", callback_data="clearchat_main")],
+        [InlineKeyboardButton("👤 Profile /stats", callback_data="show_profile"),
+         InlineKeyboardButton("🎓 Report Card", callback_data="student_report_card")]
+    ]
+    buttons.append([InlineKeyboardButton("🌿 Horticulture Master Assistant", callback_data="assistant")])
+    if uid == ADMIN_ID:
+        selected = set(admin_menu_selection())
+        catalog = {key: InlineKeyboardButton(label, callback_data=key) for key, label in ADMIN_MENU_CHOICES}
+        visible = [catalog[key] for key, _ in ADMIN_MENU_CHOICES
+                   if key in selected and key not in ("newquiz", "myquizzes")]
+        rows = [visible[i:i + 2] for i in range(0, len(visible), 2)]
+        hidden = [key for key, _ in ADMIN_MENU_CHOICES if key not in selected]
+        if hidden:
+            rows.append([InlineKeyboardButton(f"📂 Other ({len(hidden)})", callback_data="admin_other_menu")])
+        if MINI_APP_URL.startswith("https://"):
+            rows.append([InlineKeyboardButton("📱 Preview Mini App", web_app=WebAppInfo(url=MINI_APP_URL))])
+        rows.extend([
+            [InlineKeyboardButton("✍️ Create a Manual Quiz", callback_data="newquiz"),
+             InlineKeyboardButton("📚 My Quiz", callback_data="myquizzes")],
+            [InlineKeyboardButton("🎨 Customize Admin Menu", callback_data="admin_menu_manage")],
+        ])
+        return InlineKeyboardMarkup(rows)
+    if uid != ADMIN_ID:
+        visible = {key for key, _ in PUBLIC_MENU_CHOICES if key not in {"assistant", "mini_app", "newquiz", "myquizzes"}}
+        visible.update({"show_profile", "show_invite"})
+        private_callbacks = {"admin_control", "ai_quiz_start", "admin_pending_quizzes", "admin_group_health", "broadcast_setup", "assistant"}
+        filtered = []
+        for row in buttons:
+            selected = [button for button in row if getattr(button, "callback_data", None) in visible and getattr(button, "callback_data", None) not in private_callbacks]
+            if selected:
+                filtered.append(selected)
+        buttons = filtered
+        if is_prem or uid in approved_users:
+            buttons.append([InlineKeyboardButton("✍️ Create a Manual Quiz", callback_data="newquiz"),
+                            InlineKeyboardButton("📚 My Quiz", callback_data="myquizzes")])
+        if MINI_APP_URL.startswith("https://") and "mini_app" in visible:
+            buttons.append([InlineKeyboardButton("📱 Open Horticulture Mini App", web_app=WebAppInfo(url=MINI_APP_URL))])
+    if uid == ADMIN_ID:
+        if MINI_APP_URL.startswith("https://"):
+            buttons.append([InlineKeyboardButton("📱 Preview Mini App", web_app=WebAppInfo(url=MINI_APP_URL))])
+        buttons.append([InlineKeyboardButton("🛠 Admin Control", callback_data="admin_control")])
+        buttons.append([InlineKeyboardButton("🤖 AI Quiz (Gemini)", callback_data="ai_quiz_start"),
+                        InlineKeyboardButton("📥 Pending Quizzes", callback_data="admin_pending_quizzes")])
+        buttons.append([InlineKeyboardButton("📊 Group Health", callback_data="admin_group_health")])
+        buttons.append([InlineKeyboardButton("✂️ Quiz Split Manager", callback_data="split_manager")])
+        buttons.append([InlineKeyboardButton("🏅 Achievements & Levels", callback_data="achievement_manager")])
+        buttons.append([InlineKeyboardButton("🎨 Public Menu Buttons", callback_data="public_menu_manage")])
+        buttons.append([InlineKeyboardButton("🎨 Customize Documents & Branding", callback_data="document_customizer")])
+        buttons.append([InlineKeyboardButton("🛡️ Security Status", callback_data="security_dashboard")])
+        buttons.append([InlineKeyboardButton("🔒 Private Bot", callback_data="service_mode|private_bot"),
+                        InlineKeyboardButton("⭐ Private + Premium", callback_data="service_mode|private_premium"),
+                        InlineKeyboardButton("🌐 Public", callback_data="service_mode|public")])
+        buttons.append([InlineKeyboardButton("🤖 AI Providers & Assistant", callback_data="ai_manager")])
+    return InlineKeyboardMarkup(buttons)
+
+def public_menu():
+    """Guest menu exposes only buttons selected by the administrator."""
+    visible = {key for key, _ in PUBLIC_MENU_CHOICES if key not in {"assistant", "mini_app", "newquiz", "myquizzes"}}
+    # Use the same catalog and allowlist as /start so admin choices behave the
+    # same in both public entry points.
+    catalog = {key: InlineKeyboardButton(label, callback_data=key)
+               for key, label in PUBLIC_MENU_CHOICES}
+    catalog.update({
+        "channel_link": InlineKeyboardButton("📢 Channel Link", url=CHANNEL_LINK),
+        "group_link": InlineKeyboardButton("💬 Quiz Group Link", url=GROUP_LINK),
+        "admin_contact": InlineKeyboardButton("👤 Admin Contact", url=f"https://t.me/{ADMIN_USERNAME}"),
+    })
+    rows = [[catalog[key]] for key, _ in PUBLIC_MENU_CHOICES
+            if key in visible and key in catalog and key not in ("assistant", "mini_app")]
+    if ai_assistant_settings().get("public_enabled") and "assistant" in visible:
+        rows.append([InlineKeyboardButton("🌿 Horticulture Master Assistant", callback_data="assistant")])
+    if MINI_APP_URL.startswith("https://") and "mini_app" in visible:
+        rows.append([InlineKeyboardButton("📱 Horticulture Mini App", web_app=WebAppInfo(url=MINI_APP_URL))])
+    # Keep Profile and Invite Link at the bottom of the guest menu.
+    rows.append([InlineKeyboardButton("👤 Profile", callback_data="show_profile"),
+                 InlineKeyboardButton("🔗 Invite Link", callback_data="show_invite")])
+    return InlineKeyboardMarkup(rows)
+
+def split_ranges_from_sizes(total, sizes):
+    if not sizes or any(int(size) <= 0 for size in sizes) or sum(int(size) for size in sizes) != total:
+        raise ValueError("Part sizes must be positive and add up to the source question count.")
+    ranges = []
+    first = 1
+    for size in sizes:
+        last = first + int(size) - 1
+        ranges.append((first, last))
+        first = last + 1
+    return ranges
+
+def split_ranges_from_custom_ranges(raw, total):
+    ranges = []
+    for token in raw.split(","):
+        match = re.fullmatch(r"\s*(\d+)\s*[-:]\s*(\d+)\s*", token)
+        if not match:
+            raise ValueError("Use ranges such as 1-20,21-40.")
+        first, last = int(match.group(1)), int(match.group(2))
+        if first < 1 or last < first or last > total:
+            raise ValueError("Ranges must be within the quiz question numbers.")
+        ranges.append((first, last))
+    expected = 1
+    for first, last in ranges:
+        if first != expected:
+            raise ValueError("Ranges must cover the quiz in order with no gaps or overlaps.")
+        expected = last + 1
+    if expected != total + 1:
+        raise ValueError("Ranges must include every question exactly once.")
+    return ranges
+
+def save_quiz_split(source_id, ranges):
+    source = quizzes.get(source_id)
+    if not source:
+        raise ValueError("Source quiz not found.")
+    if source.get("split_parent"):
+        raise ValueError("A generated part cannot be split again.")
+    questions = source.get("questions", [])
+    if not questions or ranges[-1][1] != len(questions):
+        raise ValueError("Split ranges do not cover the complete source quiz.")
+    split_id = f"split_{int(time.time() * 1000)}"
+    part_ids = []
+    for number, (first, last) in enumerate(ranges, 1):
+        part_id = f"{split_id}_p{number}"
+        part = copy.deepcopy(source)
+        part.update({
+            "quiz_id": part_id,
+            "title": f"{source.get('title', source.get('topic', 'Quiz'))} — Part {number}/{len(ranges)}",
+            "questions": copy.deepcopy(questions[first - 1:last]),
+            "created": time.time(),
+            "leaderboard": [],
+            "split_parent": source_id,
+            "split_id": split_id,
+            "split_part": number,
+            "split_total": len(ranges),
+            "split_question_range": [first, last],
+        })
+        quizzes[part_id] = part
+        part_ids.append(part_id)
+    configs = system_data.setdefault("quiz_splits", {})
+    configs[split_id] = {"split_id": split_id, "source_quiz_id": source_id, "part_ids": part_ids,
+                         "ranges": [list(pair) for pair in ranges], "active": True,
+                         "countdown_seconds": 0, "auto_continue": False, "group_id": None,
+                         "created": time.time(), "settings_mode": "shared"}
+    return split_id
+
+def question_menu():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ OK (Done)", callback_data="done"), InlineKeyboardButton("⚡ Add More", callback_data="addmore")],
+        [InlineKeyboardButton("✏️ Edit Last", callback_data="editlast"), InlineKeyboardButton("↩️ Undo Last", callback_data="undolast")],
+        [InlineKeyboardButton("🧹 Clear Chat", callback_data="clearchat_qs"), InlineKeyboardButton("🗑️ Clear All", callback_data="clearall")]
+    ])
+
+def timer_menu():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("20 sec", callback_data="timer_20"), InlineKeyboardButton("30 sec", callback_data="timer_30")],
+        [InlineKeyboardButton("40 sec", callback_data="timer_40"), InlineKeyboardButton("45 sec", callback_data="timer_45")],
+        [InlineKeyboardButton("60 sec", callback_data="timer_60"), InlineKeyboardButton("✏️ Custom", callback_data="timer_custom")]
+    ])
+
+def marking_menu():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("➕4 / ➖1", callback_data="mark_4_-1")],
+        [InlineKeyboardButton("➕1 / ➖0.25", callback_data="mark_1_-0.25")],
+        [InlineKeyboardButton("➕1 / 0", callback_data="mark_1_0")]
+    ])
+
+def difficulty_menu():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🟢 Easy", callback_data="diff_easy")],
+        [InlineKeyboardButton("🟡 Medium", callback_data="diff_medium")],
+        [InlineKeyboardButton("🔴 Hard", callback_data="diff_hard")],
+        [InlineKeyboardButton("Mixed (default)", callback_data="diff_mixed")]
+    ])
+
+def qtype_menu():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("📝 Direct Statement", callback_data="qtype_direct")],
+        [InlineKeyboardButton("🔀 Assertion–Reason", callback_data="qtype_assertion")],
+        [InlineKeyboardButton("🔢 1 / 2 / 3 / 4 Options", callback_data="qtype_1234")],
+        [InlineKeyboardButton("Mixed / Any", callback_data="qtype_mixed")]
+    ])
+
+def shuffle_menu():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("❌ No Shuffle", callback_data="shuffle_none")],
+        [InlineKeyboardButton("🔀 Questions", callback_data="shuffle_questions")],
+        [InlineKeyboardButton("🔀 Answers", callback_data="shuffle_answers")],
+        [InlineKeyboardButton("🔀 All", callback_data="shuffle_all")]
+    ])
+
+def mode_menu():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🏆 Live Quiz", callback_data="mode_live")],
+        [InlineKeyboardButton("📝 Direct Polls", callback_data="mode_direct")]
+    ])
+
+def autodel_menu():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("1 min", callback_data="autodel_60")],
+        [InlineKeyboardButton("5 min", callback_data="autodel_300")],
+        [InlineKeyboardButton("15 min", callback_data="autodel_900")],
+        [InlineKeyboardButton("30 min", callback_data="autodel_1800")],
+        [InlineKeyboardButton("50 min", callback_data="autodel_3000")],
+        [InlineKeyboardButton("120 min", callback_data="autodel_7200")],
+        [InlineKeyboardButton("❌ Auto-Delete OFF", callback_data="autodel_0")]
+    ])
+
+def normalize(text):
+    text = unicodedata.normalize("NFKC", text or "")
+    # Word/PDF exports often insert these invisible characters before question
+    # numbers. Removing them lets bulk imports split every question correctly.
+    text = re.sub(r"[\u200b\u2060\ufeff]", "", text)
+    return re.sub(r"\r\n?", "\n", text).strip()
+
+
+def normalize_matching_question(question, options, answer_idx):
+    """Keep List I/List II material in the prompt and only answer mappings in the poll."""
+    if not re.search(r"\bmatch\b", question, re.I) or not re.search(r"list\s*i\b", question, re.I):
+        return question, options, answer_idx
+
+    mapping_pattern = re.compile(r"(?:^|[,;]\s*)[A-D]\s*[-:]\s*[1-4](?=\s*(?:[,;]|$))", re.I)
+    mapping_indices = [i for i, option in enumerate(options) if len(mapping_pattern.findall(str(option))) >= 3]
+    if len(mapping_indices) < 3:
+        return question, options, answer_idx
+
+    item_rows = []
+    header = re.search(r"list\s*i\s*(?:\||/|and|&)\s*list\s*ii", question, re.I)
+    if header:
+        tail = question[header.end():]
+        row_pattern = re.compile(
+            r"(?:^|\s)([A-D])[.)]\s*(.*?)\s+([1-4])[.)]\s*(.*?)(?=\s*[A-D][.)]\s|$)", re.I | re.S
+        )
+        for match in row_pattern.finditer(tail):
+            item_rows.append((match.group(1).upper(), match.group(2).strip(), match.group(3), match.group(4).strip()))
+        if item_rows:
+            question = question[:header.start()].rstrip(" :|\n")
+
+    if not item_rows:
+        for index, option in enumerate(options):
+            if index in mapping_indices:
+                continue
+            match = re.match(r"^\s*(.*?)\s+([1-4])[.)]\s*(.+)$", str(option), re.S)
+            if match:
+                item_rows.append((chr(65 + len(item_rows)), match.group(1).strip(), match.group(2), match.group(3).strip()))
+        if item_rows:
+            question = re.sub(r"\s*List\s*I\s*(?:\||/|and|&)\s*List\s*II\s*", "", question, flags=re.I)
+
+    if item_rows:
+        left_width = max(12, min(28, max(len(f"{letter}. {left}") for letter, left, _, _ in item_rows)))
+        rows = ["List I".ljust(left_width) + " | List II"]
+        rows.extend(f"{letter}. {left}".ljust(left_width) + f" | {number}. {right}"
+                    for letter, left, number, right in item_rows)
+        question = question.rstrip() + "\n\n" + "\n".join(rows)
+
+    compact_options = [options[index] for index in mapping_indices]
+    if answer_idx in mapping_indices:
+        answer_idx = mapping_indices.index(answer_idx)
+    elif answer_idx == -1:
+        answer_idx = -1
+    elif 0 <= answer_idx < len(compact_options):
+        # Explicit Answer: C refers to the C mapping choice even if the source
+        # accidentally put the four matching rows in the poll option list.
+        answer_idx = answer_idx
+    else:
+        answer_idx = 0
+    return question, compact_options[:4], answer_idx
+
+def parse_question(block):
+    block = normalize(block)
+    if not block:
+        return None
+    image_tokens = re.findall(r"\[\[HMP_IMAGE_(\d+)\]\]", block)
+    if image_tokens:
+        block = re.sub(r"\[\[HMP_IMAGE_\d+\]\]", "", block)
+    tag_match = re.search(r"(?im)^\s*(?:tag|exam|year)\s*:\s*(.+?)\s*$", block)
+    question_tag = tag_match.group(1).strip() if tag_match else ""
+    if tag_match:
+        block = block[:tag_match.start()] + block[tag_match.end():]
+    custom_timer = None
+    timer_match = TIMER_REGEX.search(block)
+    if timer_match:
+        custom_timer = int(timer_match.group(1))
+        block = block[:timer_match.start()] + block[timer_match.end():]
+    answer_idx = -1
+    explanation = "No explanation provided."
+    exp_match = EXP_REGEX.search(block)
+    if exp_match:
+        explanation = exp_match.group(1).strip()
+        block = block[:exp_match.start()].strip()
+    ans_match = ANS_REGEX.search(block)
+    if ans_match:
+        ans_str = ans_match.group(1).lower().strip()
+        mapping = {"a": 0, "b": 1, "c": 2, "d": 3, "e": 4, "1": 0, "2": 1, "3": 2, "4": 3, "5": 4}
+        answer_idx = mapping.get(ans_str, -1)
+        block = re.sub(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*[:\-]?\s*[\(]?[a-e1-5][\)]?(?:\s|$)", "", block).strip()
+    lines = block.split('\n')
+    block = '\n'.join([l for l in lines if not re.match(r"(?im)^(?:question\s*id.*)$", l.strip())])
+    options = []
+    q_lines = []
+    opt_marker_match = OPT_MARKER_REGEX.search(block)
+    if opt_marker_match:
+        q_part = block[:opt_marker_match.start()].strip()
+        opt_part = block[opt_marker_match.end():].strip()
+        q_lines = q_part.split('\n')
+        opt_matches = list(OPT_MATCH_REGEX.finditer(opt_part))
+        if opt_matches:
+            for i in range(len(opt_matches)):
+                start = opt_matches[i].end()
+                end = opt_matches[i + 1].start() if i + 1 < len(opt_matches) else len(opt_part)
+                opt_text = opt_part[start:end].strip()
+                prefix = opt_matches[i].group(1)
+                if "✓" in prefix or "✅" in prefix or "✔" in prefix:
+                    answer_idx = i
+                options.append(opt_text)
+        else:
+            options = [l.strip() for l in opt_part.split('\n') if l.strip()]
+    else:
+        mode = "question"
+        for line in block.split('\n'):
+            line = line.strip()
+            if not line:
+                continue
+            opt_match = re.match(r"^([^a-zA-Z0-9\(\)]*)[\(]?([a-e])[\)\.\-:]+\s+(.+)$", line, re.I)
+            num_match = re.match(r"^([^a-zA-Z0-9\(\)]*)[\(]?([1-5])[\)\.\-:]+\s+(.+)$", line, re.I)
+            if opt_match and mode in ["question", "options"]:
+                prefix = opt_match.group(1)
+                if "✓" in prefix or "✅" in prefix:
+                    answer_idx = len(options)
+                options.append(opt_match.group(3).strip())
+                mode = "options"
+            elif num_match and mode == "options":
+                prefix = num_match.group(1)
+                if "✓" in prefix or "✅" in prefix:
+                    answer_idx = len(options)
+                options.append(num_match.group(3).strip())
+            else:
+                if mode == "question":
+                    q_lines.append(line)
+                elif mode == "options" and options:
+                    options[-1] += " " + line
+        if len(options) < 2:
+            options = []
+            q_lines = []
+            mode = "question"
+            for line in block.split('\n'):
+                line = line.strip()
+                if not line:
+                    continue
+                num_match = re.match(r"^([^a-zA-Z0-9\(\)]*)[\(]?([1-5])[\)\.\-:]+\s+(.+)$", line, re.I)
+                if num_match and mode in ["question", "options"]:
+                    prefix = num_match.group(1)
+                    if "✓" in prefix or "✅" in prefix:
+                        answer_idx = len(options)
+                    options.append(num_match.group(3).strip())
+                    mode = "options"
+                else:
+                    if mode == "question":
+                        q_lines.append(line)
+                    elif mode == "options" and options:
+                        options[-1] += " " + line
+    question = "\n".join(q_lines).strip()
+    question = re.sub(r"^(?:q|question|que)?\.?\s*\d+\s*[\.\:\-\)]?\s*", "", question, flags=re.I).strip()
+    question, options, answer_idx = normalize_matching_question(question, options, answer_idx)
+    if len(options) > 10:
+        options = options[:10]
+    if not question or len(options) < 2:
+        return None
+    answer_missing = answer_idx == -1
+    if answer_idx == -1 or answer_idx >= len(options):
+        answer_idx = 0
+    result = {"question": question, "options": options, "correct": answer_idx, "explanation": explanation}
+    if question_tag:
+        result["tag"] = question_tag
+    if answer_missing:
+        result["answer_missing"] = True
+    if custom_timer:
+        result["timer"] = custom_timer
+    if image_tokens:
+        result["image_index"] = image_tokens[0]
+    return result
+
+def parse_many(text):
+    """Parse as many MCQs as possible from bulk text/file. Tries multiple split strategies."""
+    text = normalize(text)
+    if not text:
+        return []
+
+    def _parse_parts(parts):
+        out = []
+        for part in parts:
+            if not part or not str(part).strip():
+                continue
+            q = parse_question(str(part).strip())
+            if q:
+                out.append(q)
+        return out
+
+    candidates = []
+
+    # Strategy 1: Q1. / Question 1 / Que. 1. The punctuation is optional so
+    # headings such as "Q76" on their own line also start a new question.
+    parts0 = re.split(r"(?im)^\s*(?:q|question|que)\.?\s*\d{1,4}\s*[\.\:\-\)]?\s*", text)
+    candidates.append(_parse_parts(parts0))
+
+    # Strategy 2: Q1. / Question 1 / Que. 1 with conventional punctuation
+    parts1 = re.split(r"(?im)^\s*(?:q|question|que)\.?\s*\d+\s*[\.\:\-\)]\s*", text)
+    candidates.append(_parse_parts(parts1))
+
+    # Strategy 3: numbered lines 1) 1. 1:
+    parts2 = re.split(r"(?im)^\s*\d{1,3}\s*[\.\:\-\)]\s+", "\n" + text)
+    candidates.append(_parse_parts(parts2))
+
+    # Strategy 4: blank-line separated blocks
+    parts3 = re.split(r"\n\s*\n+", text)
+    if len(parts3) > 1:
+        candidates.append(_parse_parts(parts3))
+
+    # Strategy 5: "Answer:" count driven – split before each new option block start
+    # when many "Correct Answer" markers exist
+    ans_marks = list(re.finditer(
+        r"(?i)(?:correct\s*answer|answer|ans|correct\s*option)\s*[:\-]?\s*[\(]?[a-e1-5][\)]?",
+        text
+    ))
+    if len(ans_marks) >= 2:
+        chunks = []
+        # split text roughly by answer markers regions - find starts of questions
+        starts = [0]
+        for m in re.finditer(r"(?im)^\s*(?:q|question|que)?\.?\s*\d+\s*[\.\:\-\)]\s+", text):
+            starts.append(m.start())
+        starts = sorted(set(starts))
+        for i, s in enumerate(starts):
+            e = starts[i + 1] if i + 1 < len(starts) else len(text)
+            chunk = text[s:e].strip()
+            if chunk:
+                chunks.append(chunk)
+        candidates.append(_parse_parts(chunks))
+
+    # Strategy 6: whole text as one (only if small)
+    if len(text) < 2500:
+        one = parse_question(text)
+        if one:
+            candidates.append([one])
+
+    # Pick strategy that extracted the MOST valid questions
+    best = []
+    for cand in candidates:
+        if len(cand) > len(best):
+            best = cand
+
+    # Deduplicate consecutive identical questions
+    deduped = []
+    seen = set()
+    for q in best:
+        key = (q["question"][:80].lower(), tuple(o[:40].lower() for o in q["options"][:4]))
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(q)
+
+    return deduped
+
+def clean_markdown_name(name):
+    return str(name or "Unknown").replace("*", "").replace("_", "").replace("`", "").replace("[", "").replace("]", "")
+
+def escape_markdown(text):
+    text = str(text or "")
+    for ch in ("_", "*", "`", "["):
+        text = text.replace(ch, "\\" + ch)
+    return text
+
+async def register_user(update):
+    user = update.effective_user
+    if not user:
+        return
+    ensure_user(user.id, user.full_name, user.username)
+
+async def is_group_admin(context, chat_id, user_id):
+    try:
+        member = await context.bot.get_chat_member(chat_id, user_id)
+        return member.status in ("administrator", "creator")
+    except Exception:
+        return False
+
+def get_lobby_text(quiz, ready_count):
+    sub = escape_markdown(quiz.get("subject", "Uncategorized"))
+    top = escape_markdown(quiz.get("topic", "General"))
+    stime = escape_markdown(str(quiz.get("schedule_time", "Manual Start")))
+    qs = len(quiz.get("questions", []))
+    tm = quiz.get("timer", 30)
+    mc = quiz.get("mark_correct", 4)
+    mw = quiz.get("mark_wrong", -1)
+    diff = escape_markdown(str(quiz.get("difficulty", "mixed")).title())
+    qtype = escape_markdown(str(quiz.get("qtype", "mixed")).title())
+    ready_line = f"✅ Ready players: *{ready_count}*" if ready_count else "👆 Tap *I'M READY* to join"
+    return (
+        f"✨🌿 *Horticulture Master Prime* ⭐✨\n"
+        f"🔴 *LIVE QUIZ LOBBY*\n\n"
+        f"📚 *Category:* {sub}\n"
+        f"📌 *Topic:* {top}\n"
+        f"📊 *Level:* {diff} · *Type:* {qtype}\n"
+        f"🕤 *Starts:* {stime}\n"
+        f"❓ *Questions:* {qs}\n"
+        f"⏱ *Time:* {tm}s / question\n"
+        f"🎯 *Marking:* +{mc:g} / {mw:g}\n\n"
+        f"{ready_line}\n"
+        f"🔥 Get ready — Admin will start the quiz!"
+    )
+
+def get_user_rank_title(xp):
+    if xp <= 500: return "Beginner"
+    if xp <= 2000: return "Intermediate"
+    if xp <= 5000: return "Advanced"
+    if xp <= 10000: return "Expert"
+    return "Horticulture Master Prime 👑"
+
+def official_links_markup():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🌐 Google Sites", url=GOOGLE_SITES)],
+        [InlineKeyboardButton("📢 Telegram Channel", url=CHANNEL_LINK)],
+        [InlineKeyboardButton("💬 Telegram Group", url=GROUP_LINK)],
+        [InlineKeyboardButton("🟢 WhatsApp Group", url=WHATSAPP_LINK)],
+        [InlineKeyboardButton("👤 Contact Admin", url=f"https://t.me/{ADMIN_USERNAME}")]
+    ])
+
+# =========================================================
+# 🟢 COMMAND HANDLERS
+# =========================================================
+
+async def profile_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = str(update.effective_user.id)
+    name = update.effective_user.full_name
+    username = update.effective_user.username
+    user = ensure_user(update.effective_user.id, name, username)
+    user["username"] = username
+
+    current_month = datetime.datetime.now(IST_TZ).strftime("%Y-%m")
+    if user.get("last_month") != current_month:
+        user["monthly_xp"] = 0
+        user["monthly_played"] = 0
+        user["last_month"] = current_month
+        needs_save = True
+
+    xp = user.get("xp", 0)
+    streak = user.get("streak", 0)
+    coins = user.get("coins", 0)
+    name_clean = clean_markdown_name(user.get("name", name))
+    rank = get_user_rank_title(xp)
+    total_correct = user.get("correct_answers", 0)
+    total_wrong = user.get("wrong_answers", 0)
+    total_fast = user.get("fast_answers", 0)
+    total_qs = total_correct + total_wrong
+    accuracy = (total_correct / total_qs * 100) if total_qs > 0 else 0
+    is_prem = await is_premium(update.effective_user.id)
+    stars_badge = user.get("stars_prime") or (str(update.effective_user.id) in premium_members and premium_members.get(str(update.effective_user.id), {}).get("via") == "stars")
+    if is_prem and stars_badge:
+        prem_badge = " ⭐ *PRIME MEMBER* (Stars)"
+    elif is_prem:
+        prem_badge = " ⭐ *PRIME MEMBER*"
+    else:
+        prem_badge = ""
+
+    if xp <= 500:
+        next_tier, next_name = 501 - xp, "Intermediate"
+    elif xp <= 2000:
+        next_tier, next_name = 2001 - xp, "Advanced"
+    elif xp <= 5000:
+        next_tier, next_name = 5001 - xp, "Expert"
+    elif xp <= 10000:
+        next_tier, next_name = 10001 - xp, "Horticulture Master Prime 👑"
+    else:
+        next_tier, next_name = 0, "Max Level"
+
+    text = (
+        f"👤 *YOUR DETAILED PROFILE*{prem_badge}\n\n"
+        f"📛 *Name:* {name_clean}\n"
+        f"👑 *Rank:* {rank}\n"
+        f"⭐ *Student Level:* {get_user_level(xp)}\n"
+        f"🔥 *Current Streak:* {streak} Days\n"
+        f"🪙 *Coins:* {coins}\n"
+        f"👥 *Successful Referrals:* {user.get('referrals_count', 0)}\n\n"
+        f"📅 *MONTHLY STATS ({current_month})*\n"
+        f"✨ *Monthly XP:* {user.get('monthly_xp', 0):g}\n"
+        f"📝 *Quizzes Played:* {user.get('monthly_played', 0)}\n\n"
+        f"📊 *LIFETIME ANALYTICS*\n"
+        f"✨ *Total XP:* {xp:g}\n"
+        f"📝 *Total Played:* {user.get('played', 0)}\n"
+        f"✅ *Correct Answers:* {total_correct}\n"
+        f"❌ *Wrong Answers:* {total_wrong}\n"
+        f"⚡ *Fast Answers:* {total_fast}\n"
+        f"🎯 *Overall Accuracy:* {accuracy:.1f}%\n\n"
+    )
+    badges = [ACHIEVEMENT_DEFINITIONS[key][0] for key in user.get("achievements", []) if key in ACHIEVEMENT_DEFINITIONS]
+    text += f"🏅 *Badges:* {', '.join(badges) if badges else 'None unlocked yet'}\n\n"
+    if user.get("last_quiz_title"):
+        text += (
+            f"🕒 *LAST QUIZ DETAILS*\n"
+            f"📚 *Topic:* {user.get('last_quiz_title')}\n"
+            f"🏆 *Score:* {user.get('last_quiz_score', 0):g}\n"
+            f"✅ *Correct:* {user.get('last_quiz_correct', 0)} | ❌ *Wrong:* {user.get('last_quiz_wrong', 0)}\n\n"
+        )
+    history = ensure_user_quiz_history(uid)
+    text += f"🗂 *Quiz Attempts:* {len(history)}\n"
+    if history:
+        text += "\n📚 *RECENT QUIZZES*\n"
+        for attempt in reversed(history[-5:]):
+            category = escape_markdown(attempt.get("category", "Uncategorized"))
+            topic = escape_markdown(attempt.get("topic", "General"))
+            if attempt.get("legacy_record"):
+                text += f"• *{category} · {topic}* — score {attempt.get('score', 0):g} · older version saved no answer breakdown\n"
+            else:
+                text += (f"• *{category} · {topic}* — ✅ {attempt.get('correct', 0)}"
+                         f" / ❌ {attempt.get('wrong', 0)} / ⏭ {attempt.get('unanswered', 0)}\n")
+        text += "\nUse the buttons below for the full history and Excel export.\n\n"
+    else:
+        text += "No saved quiz attempts yet.\n\n"
+    if next_tier > 0:
+        text += f"🎯 *Need {next_tier:g} more XP to reach {next_name}!*"
+    else:
+        text += f"🌟 *You have reached the highest possible rank!*"
+
+    try:
+        markup = InlineKeyboardMarkup([
+            [InlineKeyboardButton("📚 All Quiz Attempts", callback_data="my_quiz_history"),
+             InlineKeyboardButton("📊 Export XLSX", callback_data="my_quiz_export")],
+            [InlineKeyboardButton("🎓 Download Report Card", callback_data="student_report_card")],
+            [InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")],
+        ])
+        msg = await update.effective_message.reply_text(text, parse_mode="Markdown", reply_markup=markup)
+        track_msg(update.effective_user.id, msg.message_id)
+    except Exception as e:
+        logger.error(f"Failed to send profile: {e}")
+
+
+QUIZ_HISTORY_PAGE_SIZE = 5
+
+
+def ensure_user_quiz_history(uid):
+    """Backfill score-only legacy entries where old quiz leaderboards allow it."""
+    global needs_save
+    user = users_data.get(str(uid), {})
+    history = user.setdefault("quiz_history", [])
+    if user.get("is_blocked"):
+        return history
+    known_legacy = {str(item.get("quiz_id")) for item in history if item.get("legacy_record")}
+    added = []
+    for quiz_id, quiz in quizzes.items():
+        if str(quiz_id) in known_legacy:
+            continue
+        entry = next((row for row in quiz.get("leaderboard", []) if str(row.get("user")) == str(uid)), None)
+        if not entry:
+            continue
+        created = float(quiz.get("created", 0) or 0)
+        added.append({
+            "quiz_id": str(quiz_id), "title": str(quiz.get("title", quiz.get("topic", "Quiz"))),
+            "category": str(quiz.get("subject", "Uncategorized")), "topic": str(quiz.get("topic", "General")),
+            "date": "Legacy score", "timestamp": created, "mode": "Legacy best score",
+            "score": float(entry.get("score", 0) or 0), "correct": None, "wrong": None,
+            "unanswered": None, "accuracy": None, "fast": None, "time_seconds": None,
+            "questions": [], "legacy_record": True,
+        })
+    if added:
+        history.extend(added)
+        history.sort(key=lambda item: float(item.get("timestamp", 0) or 0))
+        needs_save = True
+    return history
+
+
+def excel_column_name(index):
+    name = ""
+    while index:
+        index, remainder = divmod(index - 1, 26)
+        name = chr(65 + remainder) + name
+    return name
+
+
+REPORT_SESSION = "2026–2027"
+
+
+def build_quiz_topic_totals(history):
+    """Aggregate all known answer counts by category and topic."""
+    grouped = {}
+    overall = {"attempts": 0, "correct": 0, "wrong": 0, "unanswered": 0, "score": 0.0}
+    for attempt in history:
+        category = str(attempt.get("category") or "Uncategorized")
+        topic = str(attempt.get("topic") or "General")
+        key = (category, topic)
+        bucket = grouped.setdefault(key, {"attempts": 0, "correct": 0, "wrong": 0, "unanswered": 0, "score": 0.0, "known": 0})
+        bucket["attempts"] += 1
+        overall["attempts"] += 1
+        for metric in ("correct", "wrong", "unanswered"):
+            value = attempt.get(metric)
+            if value is not None:
+                bucket[metric] += int(value or 0)
+                overall[metric] += int(value or 0)
+        if attempt.get("correct") is not None or attempt.get("wrong") is not None:
+            bucket["known"] += 1
+        bucket["score"] += float(attempt.get("score") or 0)
+        overall["score"] += float(attempt.get("score") or 0)
+    return grouped, overall
+
+
+def grouped_report_rows(history):
+    grouped, overall = build_quiz_topic_totals(history)
+    rows = [[f"Horticulture Master Report Session {REPORT_SESSION}"],
+            ["Category", "Topic", "Quiz attempts", "Positive (correct)", "Negative (wrong)", "Unanswered", "Net correct", "Score total", "Breakdown available"]]
+    categories = {}
+    for (category, topic), data in sorted(grouped.items(), key=lambda item: (item[0][0].casefold(), item[0][1].casefold())):
+        rows.append([category, topic, data["attempts"], data["correct"], data["wrong"], data["unanswered"],
+                     data["correct"] - data["wrong"], data["score"], data["known"]])
+        cat = categories.setdefault(category, {"attempts": 0, "correct": 0, "wrong": 0, "unanswered": 0, "score": 0.0, "known": 0})
+        for field in cat:
+            cat[field] += data[field]
+    for category, data in sorted(categories.items(), key=lambda item: item[0].casefold()):
+        rows.append([f"{category} TOTAL", "", data["attempts"], data["correct"], data["wrong"], data["unanswered"],
+                     data["correct"] - data["wrong"], data["score"], data["known"]])
+    rows.append(["ALL CATEGORIES TOTAL", "", overall["attempts"], overall["correct"], overall["wrong"], overall["unanswered"],
+                 overall["correct"] - overall["wrong"], overall["score"], sum(x["known"] for x in grouped.values())])
+    return rows, grouped, overall
+
+
+def minimal_xlsx_workbook(sheets):
+    """Create a basic standards-compliant XLSX if openpyxl is not installed."""
+    from xml.sax.saxutils import escape
+    output = BytesIO()
+    sheet_xml = []
+    safe_names = []
+    for sheet_name, rows in sheets:
+        safe_names.append(sheet_name)
+        row_xml = []
+        for row_index, row in enumerate(rows, 1):
+            cells = []
+            for col_index, value in enumerate(row, 1):
+                ref = f"{excel_column_name(col_index)}{row_index}"
+                if value is None:
+                    cells.append(f'<c r="{ref}"/>')
+                elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                    cells.append(f'<c r="{ref}" t="n"><v>{value}</v></c>')
+                else:
+                    text_value = re.sub(r"[\x00-\x08\x0B\x0C\x0E-\x1F]", "", str(value))
+                    cells.append(f'<c r="{ref}" t="inlineStr"><is><t xml:space="preserve">{escape(text_value)}</t></is></c>')
+            row_xml.append(f'<row r="{row_index}">{"".join(cells)}</row>')
+        sheet_xml.append(f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{"".join(row_xml)}</sheetData></worksheet>')
+    workbook_sheets = "".join(
+        f'<sheet name="{escape(name, {chr(34): "&quot;"})}" sheetId="{index}" r:id="rId{index}"/>'
+        for index, name in enumerate(safe_names, 1)
+    )
+    workbook_xml = f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>{workbook_sheets}</sheets></workbook>'
+    relationships = "".join(
+        f'<Relationship Id="rId{index}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{index}.xml"/>'
+        for index in range(1, len(sheets) + 1)
+    )
+    content_overrides = "".join(
+        f'<Override PartName="/xl/worksheets/sheet{index}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        for index in range(1, len(sheets) + 1)
+    )
+    content_types = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                     '<Default Extension="xml" ContentType="application/xml"/>'
+                     '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+                     + content_overrides + '</Types>')
+    root_rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                 '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                 '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+                 '</Relationships>')
+    workbook_rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                     + relationships + '</Relationships>')
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", content_types)
+        archive.writestr("_rels/.rels", root_rels)
+        archive.writestr("xl/workbook.xml", workbook_xml)
+        archive.writestr("xl/_rels/workbook.xml.rels", workbook_rels)
+        for index, xml in enumerate(sheet_xml, 1):
+            archive.writestr(f"xl/worksheets/sheet{index}.xml", xml)
+    output.seek(0)
+    return output
+
+
+def minimal_user_quiz_xlsx(history):
+    headers = ["Date", "Category", "Topic", "Quiz", "Mode", "Score", "Correct", "Wrong", "Unanswered", "Accuracy %", "Fast", "Time (seconds)"]
+    summary_rows = [[f"Horticulture Master Report Session {REPORT_SESSION}"], headers]
+    totals = {"score": 0.0, "correct": 0, "wrong": 0, "unanswered": 0, "fast": 0, "time_seconds": 0.0}
+    sheets = []
+    used = {"Quiz Summary"}
+    for index, attempt in enumerate(history, 1):
+        summary_rows.append([
+            attempt.get("date", ""), attempt.get("category", "Uncategorized"), attempt.get("topic", "General"),
+            attempt.get("title", attempt.get("topic", "Quiz")), attempt.get("mode", "Quiz"), attempt.get("score", 0),
+            attempt.get("correct"), attempt.get("wrong"), attempt.get("unanswered"), attempt.get("accuracy"),
+            attempt.get("fast"), attempt.get("time_seconds"),
+        ])
+        for key in totals:
+            totals[key] += attempt.get(key, 0) or 0
+        raw_name = f"{index}_{attempt.get('topic', 'Quiz')}"
+        sheet_name = re.sub(r"[\\/*?:\[\]]", "_", raw_name)[:31] or f"Quiz_{index}"
+        base_name, suffix = sheet_name, 2
+        while sheet_name in used:
+            tail = f"_{suffix}"
+            sheet_name = base_name[:31 - len(tail)] + tail
+            suffix += 1
+        used.add(sheet_name)
+        rows = [
+            ["Quiz Attempt", attempt.get("title", attempt.get("topic", "Quiz"))],
+            ["Category", attempt.get("category", "Uncategorized")],
+            ["Topic", attempt.get("topic", "General")], ["Date", attempt.get("date", "")],
+            ["Mode", attempt.get("mode", "Quiz")], ["Score", attempt.get("score", 0)],
+            ["Correct / Wrong / Unanswered", f"{attempt.get('correct', '—')} / {attempt.get('wrong', '—')} / {attempt.get('unanswered', '—')}"],
+            [], ["Question #", "Tag", "Question", "Selected option", "Correct option", "Result", "Seconds", "Explanation"],
+        ]
+        if attempt.get("legacy_record"):
+            rows.append(["Legacy attempt", "The older version saved only a best score for this quiz; per-question results were not stored."])
+        for item in attempt.get("questions", []):
+            rows.append([item.get("number", ""), item.get("tag", ""), item.get("question", ""),
+                         item.get("selected_option", ""), item.get("correct_option", ""), item.get("status", "Unanswered"),
+                         item.get("seconds", ""), item.get("explanation", "")])
+        sheets.append((sheet_name, rows))
+    summary_rows.extend([
+        [], ["ALL QUIZZES TOTAL", "", "", "", "", totals["score"], totals["correct"], totals["wrong"], totals["unanswered"], "", totals["fast"], totals["time_seconds"]]
+    ])
+    topic_rows, grouped, overall = grouped_report_rows(history)
+    analytics_rows = [[f"Analytics · Session {REPORT_SESSION}"], ["Category / Topic", "Positive", "Negative", "Visual (█ = 1 answer)"]]
+    for (category, topic), data in sorted(grouped.items(), key=lambda item: (item[0][0].casefold(), item[0][1].casefold())):
+        analytics_rows.append([f"{category} · {topic}", data["correct"], data["wrong"],
+                               f"+ {'█' * min(data['correct'], 40)}  - {'█' * min(data['wrong'], 40)}"])
+    analytics_rows.append(["ALL CATEGORIES", overall["correct"], overall["wrong"],
+                           f"+ {'█' * min(overall['correct'], 40)}  - {'█' * min(overall['wrong'], 40)}"])
+    return minimal_xlsx_workbook([("Quiz Summary", summary_rows), ("Category Topic Summary", topic_rows)] + sheets + [("Analytics", analytics_rows)])
+
+
+def quiz_history_keyboard(page, page_count):
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("⬅️ Previous", callback_data=f"quiz_history_page|{page - 1}"))
+    if page + 1 < page_count:
+        nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"quiz_history_page|{page + 1}"))
+    rows = [nav] if nav else []
+    rows.append([InlineKeyboardButton("📊 Export XLSX", callback_data="my_quiz_export")])
+    rows.append([InlineKeyboardButton("👤 Profile", callback_data="show_profile"),
+                 InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")])
+    return InlineKeyboardMarkup(rows)
+
+
+def question_tags_keyboard(quiz_id, quiz, page=0):
+    questions = quiz.get("questions", [])
+    page_size = 10
+    page_count = max(1, (len(questions) + page_size - 1) // page_size)
+    page = max(0, min(int(page), page_count - 1))
+    start = page * page_size
+    rows = []
+    for index in range(start, min(start + page_size, len(questions))):
+        tag = str(questions[index].get("tag", ""))
+        label = f"Q{index + 1} · {tag[:25]}" if tag else f"Q{index + 1} · No tag"
+        rows.append([InlineKeyboardButton(label, callback_data=f"eq_tag_edit|{quiz_id}|{index}")])
+    nav = []
+    if page:
+        nav.append(InlineKeyboardButton("⬅️ Previous", callback_data=f"eq_tags_page|{quiz_id}|{page - 1}"))
+    if page + 1 < page_count:
+        nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"eq_tags_page|{quiz_id}|{page + 1}"))
+    if nav:
+        rows.append(nav)
+    rows.append([InlineKeyboardButton("🔙 Quiz Edit", callback_data=f"editquiz|{quiz_id}")])
+    return InlineKeyboardMarkup(rows), page, page_count
+
+
+async def show_quiz_history(update: Update, context: ContextTypes.DEFAULT_TYPE, page=0):
+    uid = str(update.effective_user.id)
+    history = ensure_user_quiz_history(uid)
+    page_count = max(1, (len(history) + QUIZ_HISTORY_PAGE_SIZE - 1) // QUIZ_HISTORY_PAGE_SIZE)
+    page = max(0, min(int(page), page_count - 1))
+    start = page * QUIZ_HISTORY_PAGE_SIZE
+    chunk = list(reversed(history))[start:start + QUIZ_HISTORY_PAGE_SIZE]
+    if not chunk:
+        body = "No quiz attempts have been saved yet. New attempts will appear here after a quiz is completed."
+    else:
+        lines = ["📚 *YOUR QUIZ HISTORY*", f"Page {page + 1}/{page_count} · {len(history)} attempts", ""]
+        for attempt in chunk:
+            category = escape_markdown(attempt.get("category", "Uncategorized"))
+            topic = escape_markdown(attempt.get("topic", "General"))
+            date = escape_markdown(attempt.get("date", ""))
+            if attempt.get("legacy_record"):
+                lines.append(
+                    f"*{category} · {topic}*\n{date} · best saved score {attempt.get('score', 0):g}\n"
+                    "The older version did not keep correct/wrong answer details.\n"
+                )
+                continue
+            lines.append(
+                f"*{category} · {topic}*\n"
+                f"{date} · {escape_markdown(attempt.get('mode', 'Quiz'))}\n"
+                f"✅ {attempt.get('correct', 0)} correct · ❌ {attempt.get('wrong', 0)} wrong · "
+                f"⏭ {attempt.get('unanswered', 0)} skipped\n"
+                f"Score {attempt.get('score', 0):g} · Accuracy {attempt.get('accuracy', 0):.1f}%\n"
+            )
+        body = "\n".join(lines)
+    markup = quiz_history_keyboard(page, page_count)
+    target = update.callback_query.message if update.callback_query else update.effective_message
+    if update.callback_query:
+        try:
+            await target.edit_text(body, parse_mode="Markdown", reply_markup=markup)
+        except Exception:
+            await target.reply_text(body, parse_mode="Markdown", reply_markup=markup)
+    else:
+        await target.reply_text(body, parse_mode="Markdown", reply_markup=markup)
+
+
+async def quizhistory_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.type != "private":
+        await update.effective_message.reply_text("Open the bot in private chat to view your personal quiz history.")
+        return
+    await show_quiz_history(update, context, 0)
+
+
+def sync_create_user_quiz_xlsx(uid):
+    history = ensure_user_quiz_history(uid)
+    if not history:
+        return None
+    if not HAS_OPENPYXL:
+        return minimal_user_quiz_xlsx(history)
+    workbook = Workbook()
+    summary = workbook.active
+    summary.title = "Quiz Summary"
+    summary_headers = ["Date", "Category", "Topic", "Quiz", "Mode", "Score", "Correct", "Wrong", "Unanswered", "Accuracy %", "Fast", "Time (seconds)"]
+    summary.append([f"Horticulture Master Report Session {REPORT_SESSION}"])
+    summary.append(summary_headers)
+    header_fill = PatternFill("solid", fgColor="006400")
+    header_font = Font(bold=True, color="FFFFFF")
+    for cell in summary[2]:
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center")
+
+    used_titles = {"Quiz Summary"}
+    totals = {"score": 0.0, "correct": 0, "wrong": 0, "unanswered": 0, "fast": 0, "time_seconds": 0.0}
+    for index, attempt in enumerate(history, 1):
+        summary.append([
+            attempt.get("date", ""), attempt.get("category", "Uncategorized"), attempt.get("topic", "General"),
+            attempt.get("title", attempt.get("topic", "Quiz")), attempt.get("mode", "Quiz"), attempt.get("score", 0),
+            attempt.get("correct", 0), attempt.get("wrong", 0), attempt.get("unanswered", 0),
+            attempt.get("accuracy", 0), attempt.get("fast", 0), attempt.get("time_seconds", 0),
+        ])
+        for key in totals:
+            totals[key] += attempt.get(key, 0) or 0
+
+        raw_name = f"{index}_{attempt.get('topic', 'Quiz')}"
+        sheet_name = re.sub(r"[\\/*?:\[\]]", "_", raw_name)[:31] or f"Quiz_{index}"
+        base_name, suffix = sheet_name, 2
+        while sheet_name in used_titles:
+            tail = f"_{suffix}"
+            sheet_name = base_name[:31-len(tail)] + tail
+            suffix += 1
+        used_titles.add(sheet_name)
+        sheet = workbook.create_sheet(sheet_name)
+        sheet.append(["Quiz Attempt", attempt.get("title", attempt.get("topic", "Quiz"))])
+        sheet.append(["Category", attempt.get("category", "Uncategorized")])
+        sheet.append(["Topic", attempt.get("topic", "General")])
+        sheet.append(["Date", attempt.get("date", "")])
+        sheet.append(["Mode", attempt.get("mode", "Quiz")])
+        sheet.append(["Score", attempt.get("score", 0)])
+        sheet.append(["Correct / Wrong / Unanswered", f"{attempt.get('correct', 0)} / {attempt.get('wrong', 0)} / {attempt.get('unanswered', 0)}"])
+        sheet.append([])
+        detail_headers = ["Question #", "Tag", "Question", "Selected option", "Correct option", "Result", "Seconds", "Explanation"]
+        sheet.append(detail_headers)
+        for cell in sheet[sheet.max_row]:
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="center", wrap_text=True)
+        if attempt.get("legacy_record"):
+            sheet.append(["Legacy attempt", "The older version saved only a best score for this quiz; per-question results were not stored."])
+        for item in attempt.get("questions", []):
+            sheet.append([
+                item.get("number", ""), item.get("tag", ""), item.get("question", ""),
+                item.get("selected_option", ""), item.get("correct_option", ""), item.get("status", "Unanswered"),
+                item.get("seconds", ""), item.get("explanation", ""),
+            ])
+        for col, width in enumerate([12, 22, 55, 35, 35, 16, 13, 55], 1):
+            sheet.column_dimensions[chr(64 + col)].width = width
+        sheet.freeze_panes = "A10"
+        sheet.auto_filter.ref = f"A9:H{max(9, sheet.max_row)}"
+        for row in sheet.iter_rows(min_row=10):
+            for cell in row:
+                cell.alignment = Alignment(vertical="top", wrap_text=True)
+
+    summary.append([])
+    summary.append(["ALL QUIZZES TOTAL", "", "", "", "", totals["score"], totals["correct"], totals["wrong"], totals["unanswered"], "", totals["fast"], totals["time_seconds"]])
+    for cell in summary[summary.max_row]:
+        cell.fill = header_fill
+        cell.font = header_font
+    for column, width in {"A": 16, "B": 22, "C": 24, "D": 35, "E": 18, "F": 14, "G": 12, "H": 12, "I": 15, "J": 14, "K": 12, "L": 18}.items():
+        summary.column_dimensions[column].width = width
+    summary.freeze_panes = "A3"
+    summary.auto_filter.ref = f"A2:L{len(history)+2}"
+
+    topic_rows, grouped, overall = grouped_report_rows(history)
+    topic_sheet = workbook.create_sheet("Category Topic Summary")
+    for row in topic_rows:
+        topic_sheet.append(row)
+    for cell in topic_sheet[2]:
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", wrap_text=True)
+    for row in topic_sheet.iter_rows(min_row=3):
+        if str(row[0].value or "").endswith("TOTAL"):
+            for cell in row:
+                cell.font = Font(bold=True)
+                cell.fill = PatternFill("solid", fgColor="E2F0D9")
+    for col, width in {"A": 30, "B": 30, "C": 16, "D": 20, "E": 18, "F": 16, "G": 16, "H": 16, "I": 20}.items():
+        topic_sheet.column_dimensions[col].width = width
+    topic_sheet.freeze_panes = "A3"
+    topic_sheet.auto_filter.ref = f"A2:I{topic_sheet.max_row}"
+
+    analytics = workbook.create_sheet("Analytics")
+    analytics.append([f"Horticulture Master Analytics · Session {REPORT_SESSION}"])
+    analytics.append(["Category / Topic", "Positive (correct)", "Negative (wrong)"])
+    chart_rows = []
+    for (category, topic), data in sorted(grouped.items(), key=lambda item: (item[0][0].casefold(), item[0][1].casefold())):
+        chart_rows.append([f"{category} · {topic}", data["correct"], data["wrong"]])
+    chart_rows.append(["ALL CATEGORIES", overall["correct"], overall["wrong"]])
+    for row in chart_rows:
+        analytics.append(row)
+    for cell in analytics[2]:
+        cell.fill = header_fill
+        cell.font = header_font
+    analytics.column_dimensions["A"].width = 42
+    analytics.column_dimensions["B"].width = 22
+    analytics.column_dimensions["C"].width = 22
+    analytics.freeze_panes = "A3"
+    if chart_rows:
+        chart = BarChart()
+        chart.type = "bar"
+        chart.style = 10
+        chart.title = f"Positive and negative answers · {REPORT_SESSION}"
+        chart.y_axis.title = "Category / topic"
+        chart.x_axis.title = "Answer count"
+        chart.height = max(8, min(18, 4 + len(chart_rows) * 0.35))
+        chart.width = 24
+        data_ref = Reference(analytics, min_col=2, max_col=3, min_row=2, max_row=analytics.max_row)
+        labels_ref = Reference(analytics, min_col=1, min_row=3, max_row=analytics.max_row)
+        chart.add_data(data_ref, titles_from_data=True)
+        chart.set_categories(labels_ref)
+        analytics.add_chart(chart, "E2")
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    return output
+
+async def tutor_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Prime-only, private horticulture tutor. The command is intentionally not in public menus."""
+    global needs_save
+    uid = update.effective_user.id
+    if not system_data.get("feat_ai_tutor", True):
+        await update.effective_message.reply_text("AI tutor is currently disabled.")
+        return
+    if update.effective_chat.type != "private" or (uid != ADMIN_ID and not await is_premium(uid)):
+        await update.effective_message.reply_text("The AI tutor is available to Prime members in private chat.")
+        return
+    question = normalize(" ".join(context.args or []))
+    if not question:
+        await update.effective_message.reply_text("Ask a horticulture question after /tutor. Example: /tutor explain guava layering")
+        return
+    if len(question) > 1200:
+        await update.effective_message.reply_text("Please keep each question under 1,200 characters.")
+        return
+    user = ensure_user(uid, update.effective_user.full_name, update.effective_user.username)
+    today = datetime.datetime.now(IST_TZ).date().isoformat()
+    usage = user.setdefault("tutor_usage", {"date": today, "count": 0})
+    if usage.get("date") != today:
+        usage.update({"date": today, "count": 0})
+    if uid != ADMIN_ID and int(usage.get("count", 0)) >= 5:
+        await update.effective_message.reply_text("Daily tutor limit reached (5 questions). Try again tomorrow.")
+        return
+    try:
+        answer = await asyncio.to_thread(sync_call_ai_provider, ai_assistant_settings().get("active_provider"), question)
+        usage["count"] = int(usage.get("count", 0)) + 1
+        needs_save = True
+        await update.effective_message.reply_text(answer)
+    except Exception as exc:
+        logger.warning("AI tutor request failed (%s)", exc.__class__.__name__)
+        await update.effective_message.reply_text("AI tutor is unavailable. Ask the admin to configure an AI provider.")
+
+async def assistant_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    if update.effective_chat.type != "private":
+        await update.effective_message.reply_text("Horticulture Master Assistant works in private chat only.")
+        return
+    if uid != ADMIN_ID and not ai_assistant_settings().get("public_enabled"):
+        await update.effective_message.reply_text("Horticulture Master Assistant is currently private to the admin.")
+        return
+    question = normalize(" ".join(context.args or []))
+    if question:
+        if len(question) > 2000:
+            await update.effective_message.reply_text("Please keep each question under 2,000 characters.")
+            return
+        await answer_with_ai(update, question)
+    else:
+        creation[uid] = {"mode": "wait_assistant_prompt"}
+        await update.effective_message.reply_text("Send one horticulture question, up to 2,000 characters.")
+
+async def invite_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Generate personal referral link."""
+    if not system_data.get("feat_referral", True):
+        await update.effective_message.reply_text("Referral system is currently disabled by Admin.")
+        return
+    uid = update.effective_user.id
+    ensure_user(uid, update.effective_user.full_name, update.effective_user.username)
+    global bot_username
+    if not bot_username:
+        me = await context.bot.get_me()
+        bot_username = me.username
+    link = f"https://t.me/{bot_username}?start=ref_{uid}"
+    user = users_data[str(uid)]
+    text = (
+        f"🎁 *Your Personal Invite Link*\n\n"
+        f"Share this link with your friends / college group:\n"
+        f"`{link}`\n\n"
+        f"When a friend joins using your link **and plays at least one quiz**, you will receive *{REFERRAL_REWARD_COINS} coins*.\n\n"
+        f"📊 Your successful referrals: *{user.get('referrals_count', 0)}*\n"
+        f"🪙 Your current coins: *{user.get('coins', 0)}*"
+    )
+    markup = InlineKeyboardMarkup([
+        [InlineKeyboardButton("📤 Share Link", url=f"https://t.me/share/url?url={link}&text=Join%20Horticulture%20Master%20Prime%20Quiz%20Bot!")]
+    ])
+    await update.effective_message.reply_text(text, parse_mode="Markdown", reply_markup=markup)
+
+async def privacy_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = (
+        "🔒 *Privacy Policy – Horticulture Master Prime*\n\n"
+        "We store only the data needed for quizzes and rankings:\n"
+        "• Your Telegram ID, name, username\n"
+        "• Quiz scores, XP, streak, coins\n"
+        "• Referral information (if any)\n\n"
+        "We do **not** sell data. Group messages are never stored permanently.\n\n"
+        "Commands:\n"
+        "• /deletedata – Request permanent deletion of your data\n"
+        "• /privacy – Show this message again\n\n"
+        "For any concern contact Admin: @" + ADMIN_USERNAME
+    )
+    await update.effective_message.reply_text(text, parse_mode="Markdown")
+
+async def deletedata_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = str(update.effective_user.id)
+    if uid not in users_data:
+        await update.effective_message.reply_text("No data found for you.")
+        return
+    # soft delete – mark blocked + clear sensitive
+    users_data[uid]["is_blocked"] = True
+    users_data[uid]["name"] = "Deleted User"
+    users_data[uid]["username"] = ""
+    users_data[uid]["topic_stats"] = {}
+    users_data[uid]["quiz_history"] = []
+    global needs_save
+    needs_save = True
+    await update.effective_message.reply_text(
+        "✅ Your personal data has been marked for deletion / anonymized.\n"
+        "You will no longer appear on public leaderboards.\n"
+        "Contact Admin if you need complete removal from database."
+    )
+
+async def backup_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return
+    try:
+        await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="upload_document")
+        await save_db_sync()
+        with open(DB_FILE, "rb") as db_file:
+            await context.bot.send_document(
+                chat_id=update.effective_chat.id,
+                document=db_file,
+                caption="💾 *Database Backup Completed!*",
+                parse_mode="Markdown"
+            )
+    except Exception as e:
+        await update.effective_message.reply_text(f"❌ Backup failed: {e}")
+
+async def clear_chat_action(uid, chat_id, context):
+    if uid in bot_message_tracker:
+        for mid in list(bot_message_tracker[uid]):
+            try:
+                await context.bot.delete_message(chat_id=chat_id, message_id=mid)
+            except Exception:
+                pass
+        bot_message_tracker[uid].clear()
+    st = creation.get(uid)
+    if st and "chat_msgs" in st:
+        for mid in st["chat_msgs"]:
+            try:
+                await context.bot.delete_message(chat_id=chat_id, message_id=mid)
+            except Exception:
+                pass
+        st["chat_msgs"] = []
+    try:
+        await context.bot.send_chat_action(chat_id=chat_id, action="typing")
+    except Exception:
+        pass
+    anim_msg = await light_anim(context, chat_id, [
+        "🧹 *Cleaning Chat...*",
+        "♻️ *Removing old messages...*",
+        "✨ *Chat Cleaned Successfully!*"
+    ], delay=0.4)
+    await asyncio.sleep(0.8)
+    if anim_msg:
+        try:
+            await context.bot.delete_message(chat_id=chat_id, message_id=anim_msg.message_id)
+        except Exception:
+            pass
+
+async def clear_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    chat_id = update.effective_chat.id
+    if update.effective_message:
+        try:
+            await update.effective_message.delete()
+        except Exception:
+            pass
+    await clear_chat_action(uid, chat_id, context)
+    msg = await context.bot.send_message(
+        chat_id,
+        "🌱 *Horticulture Master Prime* v36.0\n\n"
+        "✅ Referral / Invite System\n✅ AI Quiz Creator (Admin)\n✅ MS Word Reports\n✅ Auto-Scheduler\n✅ Privacy Controls\n\n"
+        "👇 Select an option:",
+        parse_mode="Markdown", reply_markup=main_menu(uid)
+    )
+    track_msg(uid, msg.message_id)
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Main entry – force channel join (English) + handle referral deep-link."""
+    global needs_save, bot_username
+    uid = update.effective_user.id
+    if await is_banned(uid):
+        return
+
+    user = update.effective_user
+    ensure_user(uid, user.full_name, user.username)
+    creation.pop(uid, None)
+
+    # ---- Handle referral deep link ----
+    ref_id = None
+    if context.args:
+        arg = context.args[0]
+        if arg.startswith("ref_"):
+            try:
+                ref_id = int(arg.replace("ref_", ""))
+            except Exception:
+                pass
+
+    if ref_id and ref_id != uid and system_data.get("feat_referral", True):
+        u = users_data[str(uid)]
+        if not u.get("referred_by"):
+            u["referred_by"] = ref_id
+            needs_save = True
+            # notify referrer later when friend plays quiz
+
+    # ---- Force Channel Join (English) ----
+    # Keep /start available so guests can always see the join flow and menu.
+    if system_data.get("feat_channel_force", True) and uid != ADMIN_ID:
+        in_channel = await is_channel_member(context, uid)
+        in_group = await is_required_group_member(context, uid)
+        if not (in_channel and in_group):
+            if not in_channel:
+                prompt = "Pehle official channel subscribe karein, phir quiz group join karein."
+            else:
+                prompt = "Channel membership verified. Ab pehle quiz group join karein."
+            markup = InlineKeyboardMarkup([
+                [InlineKeyboardButton("📢 Join Official Channel", url=CHANNEL_LINK)],
+                [InlineKeyboardButton("💬 Join Quiz Group", url=GROUP_LINK)],
+                [InlineKeyboardButton("✅ Verify Both", callback_data="verify_channel")]
+            ])
+            await context.bot.send_message(
+                uid,
+                f"🌿 *Welcome to Horticulture Master Prime!*\n\n{prompt}\n\nJoin both, then tap Verify.",
+                parse_mode="Markdown",
+                reply_markup=markup,
+                disable_web_page_preview=True
+            )
+            return
+
+    # ---- Normal start flow ----
+    if update.effective_message:
+        try:
+            await update.effective_message.delete()
+        except Exception:
+            pass
+
+    # Notify admin of new start (non-admin)
+    if uid != ADMIN_ID:
+        try:
+            await context.bot.send_message(
+                ADMIN_ID,
+                f"🔔 *NEW USER STARTED*\n\n"
+                f"👤 {clean_markdown_name(user.full_name)}\n"
+                f"🆔 `{uid}`\n"
+                f"💬 @{user.username or 'No Username'}\n"
+                f"📎 Referral: {ref_id or 'None'}",
+                parse_mode="Markdown"
+            )
+        except Exception:
+            pass
+
+    # Premium required flow
+    if system_data.get("premium_required", True) and not (await is_premium(uid) or uid == ADMIN_ID or uid in approved_users):
+        msg = (
+            "⭐ *HORTICULTURE MASTER PRIME MEMBERSHIP*\n\n"
+            "To unlock full features (Create Quiz, Live Quiz tools, Revision Mode, MS Word reports, AI tools etc.) "
+            "you need to join *Prime Membership*.\n\n"
+            "1️⃣ Make the payment using the QR below (or ask Admin for payment details).\n"
+            "2️⃣ After payment, *send the payment screenshot* here.\n"
+            "3️⃣ Admin will verify and activate your ⭐ *Prime Membership*.\n\n"
+            "Once activated you will receive a confirmation message.\n\n"
+            f"Contact Admin: @{ADMIN_USERNAME}"
+        )
+        await context.bot.send_message(update.effective_chat.id, msg, parse_mode="Markdown")
+        if system_data.get("qr_file_id"):
+            try:
+                await context.bot.send_photo(
+                    update.effective_chat.id,
+                    photo=system_data["qr_file_id"],
+                    caption="📲 *Scan & Pay – Then send the payment screenshot here.*",
+                    parse_mode="Markdown"
+                )
+            except Exception:
+                pass
+        else:
+            await context.bot.send_message(
+                update.effective_chat.id,
+                f"⚠️ Payment QR is not set yet. Please contact Admin @{ADMIN_USERNAME} for payment details.",
+                parse_mode="Markdown"
+            )
+        name = clean_markdown_name(user.full_name or "Friend")
+        await context.bot.send_message(
+            update.effective_chat.id,
+            f"👋 *Hello {name}!*\n\n"
+            f"👇 *Free buttons for you* (tap any):\n"
+            f"You get *1 free live quiz* in groups after joining the channel.\n"
+            f"Full tools need *Horticulture Master Prime* ⭐",
+            parse_mode="Markdown",
+            reply_markup=public_menu()
+        )
+        creation[uid] = {"mode": "wait_payment_screenshot", "start_time": time.time()}
+        return
+
+    # Full access menu – personalized
+    u = users_data.get(str(uid), {})
+    name = clean_markdown_name(user.full_name or "Friend")
+    coins = u.get("coins", 0)
+    welcome = (
+        f"🌱 *Welcome, {name}!*\n"
+                f"*Horticulture Master Prime* v36.0\n\n"
+        f"🪙 Your coins: *{coins}*\n"
+        f"🎁 Invite friends → earn *{REFERRAL_REWARD_COINS} coins* each (/invite)\n"
+        f"⭐ Buy 1-month Prime with *{STARS_PRIME_COST} Telegram Stars*\n"
+        f"⏱️ In live quiz: spend *{EXTEND_TIME_COST} coins* for +{EXTEND_TIME_SECONDS}s\n\n"
+        f"✅ Create Quiz · Schedule · Broadcast · Reports\n"
+        f"👇 Select an option:"
+    )
+    msg = await context.bot.send_message(
+        update.effective_chat.id,
+        welcome,
+        parse_mode="Markdown",
+        reply_markup=main_menu(uid, True)
+    )
+    track_msg(uid, msg.message_id)
+    await send_effect(context, update.effective_chat.id, "start")
+    await send_effect(context, update.effective_chat.id, "welcome")
+
+async def list_users_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return
+    text = "👥 USERS WHO STARTED THE BOT:\n\n"
+    count = 0
+    for uid, data in users_data.items():
+        prem = " ⭐" if await is_premium(int(uid)) else ""
+        text += f"👤 {clean_markdown_name(data.get('name', 'Unknown'))} (@{data.get('username', 'No_User')}) ID:{uid}{prem}\n"
+        count += 1
+    final_text = f"📊 *Total Users:* {count}\n\n" + text
+    if len(final_text) > 4000:
+        for x in range(0, len(final_text), 4000):
+            await update.effective_message.reply_text(final_text[x:x + 4000], parse_mode="Markdown")
+    else:
+        await update.effective_message.reply_text(final_text, parse_mode="Markdown")
+
+async def approve_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global needs_save
+    if update.effective_user.id != ADMIN_ID:
+        return
+    if not context.args:
+        await update.effective_message.reply_text("⚠️ Usage: /approve USER_ID [mobile]", parse_mode="Markdown")
+        return
+    try:
+        target = int(context.args[0])
+        mobile = context.args[1] if len(context.args) > 1 else "Not provided"
+        uid_str = str(target)
+        premium_members[uid_str] = {
+            "name": users_data.get(uid_str, {}).get("name", "Unknown"),
+            "date": datetime.datetime.now(IST_TZ).strftime("%d-%m-%Y"),
+            "mobile": mobile,
+            "uid": target,
+            "status": "active"
+        }
+        if target not in approved_users:
+            approved_users.append(target)
+        needs_save = True
+        await update.effective_message.reply_text(f"✅ User {target} is now *⭐ PRIME MEMBER*.", parse_mode="Markdown")
+        try:
+            await context.bot.send_message(
+                target,
+                f"🟢 *Good News!*\n\nAdmin @{ADMIN_USERNAME} has activated your *⭐ Horticulture Master Prime Membership*.\n\nYou can now use all advanced features. Send /start to begin.",
+                parse_mode="Markdown"
+            )
+        except Exception:
+            pass
+    except Exception:
+        await update.effective_message.reply_text("❌ Invalid User ID.")
+
+async def revoke_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global needs_save
+    if update.effective_user.id != ADMIN_ID:
+        return
+    if not context.args:
+        await update.effective_message.reply_text("⚠️ Usage: /revoke USER_ID", parse_mode="Markdown")
+        return
+    try:
+        target = int(context.args[0])
+        uid_str = str(target)
+        if uid_str in premium_members:
+            premium_members.pop(uid_str, None)
+        if target in approved_users:
+            approved_users.remove(target)
+        needs_save = True
+        await update.effective_message.reply_text(f"❌ User {target} Prime access revoked.", parse_mode="Markdown")
+    except Exception:
+        await update.effective_message.reply_text("❌ Invalid User ID.")
+
+async def register_group(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global needs_save
+    chat, user = update.effective_chat, update.effective_user
+    if not chat or chat.type not in ("group", "supergroup"):
+        await update.effective_message.reply_text("⚠️ Please use this command inside a group.")
+        return
+    if user.id != ADMIN_ID and not await is_group_admin(context, chat.id, user.id):
+        await update.effective_message.reply_text("❌ Only group admins can register.")
+        return
+    saved_groups[str(chat.id)] = {"title": chat.title or str(chat.id), "type": chat.type, "registered_by": user.id}
+    needs_save = True
+    await update.effective_message.reply_text(
+        f"✅ Group Registered!\n\n📢 {escape_markdown(chat.title)}\n🆔 {chat.id}",
+        parse_mode="Markdown"
+    )
+
+async def unregister_group(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global needs_save
+    chat, user = update.effective_chat, update.effective_user
+    if not chat or chat.type not in ("group", "supergroup"):
+        return
+    if user.id != ADMIN_ID and not await is_group_admin(context, chat.id, user.id):
+        return
+    gid = str(chat.id)
+    if gid in saved_groups:
+        saved_groups.pop(gid, None)
+        needs_save = True
+        await update.effective_message.reply_text("✅ Group unregistered.")
+
+async def rank_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = str(update.effective_user.id)
+    if await is_banned(update.effective_user.id):
+        return
+    user = users_data.get(uid, {"xp": 0, "played": 0, "streak": 0, "coins": 0})
+    lb = sorted(users_data.values(), key=lambda x: x.get("xp", 0), reverse=True)
+    text = (
+        f"🌍 *--- Horticulture Master Prime Leaderboard ---*\n\n"
+        f"✨ Your XP: *{user.get('xp', 0):g}*\n"
+        f"🪙 Coins: *{user.get('coins', 0)}*\n"
+        f"📝 Played: *{user.get('played', 0)}*\n"
+        f"🔥 Streak: *{user.get('streak', 0)}*\n\n"
+        f"🏆 *TOP 10 PLAYERS*\n\n"
+    )
+    for i, p in enumerate(lb[:10], 1):
+        medal = "🥇" if i == 1 else "🥈" if i == 2 else "🥉" if i == 3 else "🏅"
+        p_title = get_user_rank_title(p.get('xp', 0))
+        text += f"{medal} *{clean_markdown_name(p.get('name'))}*\n ↳ {p_title} | XP: `{p.get('xp', 0):g}` | 🔥 `{p.get('streak', 0)}`\n\n"
+    target = update.callback_query.message if update.callback_query else update.effective_message
+    if update.callback_query:
+        await target.edit_text(text, parse_mode="Markdown")
+    else:
+        msg = await target.reply_text(text, parse_mode="Markdown")
+        track_msg(update.effective_user.id, msg.message_id)
+
+async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return
+    players = sorted(users_data.values(), key=lambda x: x.get("xp", 0), reverse=True)
+    text = (
+        f"📊 *BOT ANALYTICS*\n\n"
+        f"👥 Users: {len(users_data)}\n"
+        f"⭐ Premium: {len(premium_members)}\n"
+        f"📢 Groups: {len(saved_groups)}\n"
+        f"📚 Quizzes: {len(quizzes)}\n\n"
+        f"🏆 TOP 5\n"
+    )
+    for i, p in enumerate(players[:5], 1):
+        text += f"{i}. {clean_markdown_name(p.get('name'))} — {p.get('xp', 0):g} XP\n"
+    await update.effective_message.reply_text(text, parse_mode="Markdown")
+
+async def ban_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global needs_save
+    if update.effective_user.id != ADMIN_ID:
+        return
+    if not context.args:
+        await update.effective_message.reply_text("Usage: /ban USER_ID")
+        return
+    try:
+        target = int(context.args[0])
+        if target not in banned_users:
+            banned_users.append(target)
+            needs_save = True
+        await update.effective_message.reply_text(f"✅ User {target} banned.", parse_mode="Markdown")
+    except Exception:
+        await update.effective_message.reply_text("❌ Invalid User ID.")
+
+async def unban_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global needs_save
+    if update.effective_user.id != ADMIN_ID:
+        return
+    if not context.args:
+        await update.effective_message.reply_text("Usage: /unban USER_ID")
+        return
+    try:
+        target = int(context.args[0])
+        if target in banned_users:
+            banned_users.remove(target)
+            needs_save = True
+        await update.effective_message.reply_text(f"✅ User {target} unbanned.", parse_mode="Markdown")
+    except Exception:
+        await update.effective_message.reply_text("❌ Invalid User ID.")
+
+async def stop_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global needs_save
+    if update.effective_user.id != ADMIN_ID:
+        return
+    stopped = 0
+    for sid, session in list(group_sessions.items()):
+        if session.get("running"):
+            session["running"] = False
+            task = session.get("timer_task")
+            if task:
+                task.cancel()
+            stopped += 1
+    needs_save = True
+    await update.effective_message.reply_text(f"🛑 Active quizzes stopped: {stopped}")
+
+# =========================================================
+# 💬 MESSAGE HANDLER
+# =========================================================
+
+def text_color_is_green(color):
+    """Recognize common green answer-key colours from DOCX/PDF text runs."""
+    try:
+        if isinstance(color, int):
+            red, green, blue = (color >> 16) & 255, (color >> 8) & 255, color & 255
+        elif isinstance(color, str):
+            value = color.lstrip("#")
+            if len(value) != 6:
+                return False
+            red, green, blue = int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16)
+        else:
+            return False
+        return green >= 70 and green > red * 1.15 and green > blue * 1.15
+    except (TypeError, ValueError):
+        return False
+
+
+def sync_parse_pdf_payload(byte_array):
+    images = {}
+    if HAS_FITZ:
+        try:
+            pdf = fitz.open(stream=bytes(byte_array), filetype="pdf")
+            page_text = []
+            for page in pdf:
+                lines = []
+                page_question_open = False
+                for block in page.get_text("dict").get("blocks", []):
+                    if block.get("type") == 1 and block.get("image"):
+                        if page_question_open:
+                            image_key = str(len(images) + 1)
+                            images[image_key] = bytes(block["image"])
+                            lines.append(f"[[HMP_IMAGE_{image_key}]]")
+                        continue
+                    if block.get("type") != 0:
+                        continue
+                    for line in block.get("lines", []):
+                        spans = line.get("spans", [])
+                        value = "".join(span.get("text", "") for span in spans).strip()
+                        if not value:
+                            continue
+                        if (any(text_color_is_green(span.get("color")) and span.get("text", "").strip() for span in spans)
+                                and re.match(r"^(?:\s|[✓✅✔])*\(?[A-E1-5][)\.\-:]", value, re.I)):
+                            value = "✓ " + value
+                        lines.append(value)
+                        if re.match(r"(?i)^\s*(?:q|question|que)\.?\s*\d+", value) or re.match(r"(?i)^\s*total\s+questions\s*:", value):
+                            page_question_open = True
+                        elif re.match(r"(?i)^\s*(?:explanation|solution)\s*:", value):
+                            page_question_open = False
+                        elif re.match(r"(?i)^\s*(?:join horticulture|click to join|horticulture master official)", value):
+                            page_question_open = False
+                        elif (not page_question_open and not re.match(r"(?i)^\s*(?:horticulture master|category\s*:|topic\s*:|options?\s*:|answer\s*:|tag\s*:|explanation\s*:)", value)
+                              and not re.match(r"^\s*\(?[A-E1-5][)\.\-:]", value)):
+                            page_question_open = True
+                page_text.append("\n".join(lines))
+            extracted = "\n".join(page_text).strip()
+            if extracted:
+                return {"text": extracted, "images": images}
+        except Exception as exc:
+            logger.warning("Colour-aware PDF parsing failed; using text fallback: %s", exc)
+    if not HAS_PDF:
+        return {"text": "", "images": images}
+    reader = PyPDF2.PdfReader(BytesIO(byte_array))
+    file_text = ""
+    for page in reader.pages:
+        extracted = page.extract_text()
+        if extracted:
+            file_text += extracted + "\n"
+    return {"text": file_text, "images": images}
+
+
+def sync_parse_pdf(byte_array):
+    """Compatibility wrapper for call sites that only need extracted text."""
+    return sync_parse_pdf_payload(byte_array).get("text", "")
+
+def sync_parse_docx_payload(byte_array):
+    if not HAS_DOCX:
+        return {"text": "", "images": {}}
+    file_text = ""
+    images = {}
+    try:
+        from docx.document import Document as _Document
+        from docx.oxml.text.paragraph import CT_P
+        from docx.oxml.table import CT_Tbl
+        from docx.table import Table
+        from docx.text.paragraph import Paragraph
+        doc_file = docx.Document(BytesIO(byte_array))
+        current_question_open = False
+        def paragraph_text_with_answer_color(paragraph):
+            nonlocal current_question_open
+            line = paragraph.text
+            if re.match(r"(?i)^\s*(?:q|question|que)\.?\s*\d+", line) or re.match(r"(?i)^\s*total\s+questions\s*:", line):
+                current_question_open = True
+            if re.match(r"(?i)^\s*(?:join horticulture|click to join|horticulture master official)", line):
+                current_question_open = False
+            elif (line.strip() and not current_question_open
+                  and not re.match(r"(?i)^\s*(?:horticulture master|category\s*:|topic\s*:|options?\s*:|answer\s*:|tag\s*:|explanation\s*:)", line)
+                  and not re.match(r"^\s*\(?[A-E1-5][)\.\-:]", line)):
+                current_question_open = True
+            image_tokens = []
+            if current_question_open:
+                for blip in paragraph._p.xpath(".//a:blip"):
+                    rel_id = blip.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed")
+                    image_part = doc_file.part.related_parts.get(rel_id) if rel_id else None
+                    if image_part is not None:
+                        image_key = str(len(images) + 1)
+                        images[image_key] = bytes(image_part.blob)
+                        image_tokens.append(f"[[HMP_IMAGE_{image_key}]]")
+            if image_tokens:
+                line = (line + " " if line.strip() else "") + " ".join(image_tokens)
+            if not line.strip():
+                return line
+            has_green_run = False
+            for run in paragraph.runs:
+                try:
+                    rgb = str(run.font.color.rgb) if run.font.color and run.font.color.rgb else ""
+                except Exception:
+                    rgb = ""
+                if run.text.strip() and text_color_is_green(rgb):
+                    has_green_run = True
+                    break
+            if has_green_run and re.match(r"^(?:\s|[✓✅✔])*\(?[A-E1-5][)\.\-:]", line, re.I):
+                line = "✓ " + line
+            if re.match(r"(?i)^\s*(?:explanation|solution)\s*:", line):
+                current_question_open = False
+            return line
+
+        for child in doc_file.element.body:
+            if isinstance(child, CT_P):
+                file_text += paragraph_text_with_answer_color(Paragraph(child, doc_file)) + "\n"
+            elif isinstance(child, CT_Tbl):
+                table = Table(child, doc_file)
+                for row in table.rows:
+                    cells = []
+                    for cell in row.cells:
+                        cell_lines = [paragraph_text_with_answer_color(p).strip() for p in cell.paragraphs]
+                        cells.append(" ".join(part for part in cell_lines if part))
+                    file_text += " | ".join(cells) + "\n"
+                file_text += "\n"
+    except Exception as e:
+        logger.error(f"Advanced DOCX Parsing Error: {e}")
+        doc_file = docx.Document(BytesIO(byte_array))
+        file_text = "\n".join([para.text for para in doc_file.paragraphs])
+    return {"text": file_text, "images": images}
+
+
+def sync_parse_docx(byte_array):
+    """Compatibility wrapper for call sites that only need extracted text."""
+    return sync_parse_docx_payload(byte_array).get("text", "")
+
+async def finalize_quiz(uid, context, target_message):
+    global needs_save
+    st = creation.get(uid)
+    if not st:
+        return
+
+    if st.get("mode") in ("wait_ai_key", "wait_ai_model", "wait_ai_base"):
+        if uid != ADMIN_ID or message.chat.type != "private":
+            st["mode"] = "done"
+            return
+        provider = st.get("ai_provider")
+        cfg = ai_provider_config(provider)
+        if not cfg:
+            st["mode"] = "done"
+            await message.reply_text("Unknown provider. Open AI Providers & Assistant again.")
+            return
+        raw_value = (message.text or "").strip()
+        if st["mode"] == "wait_ai_key":
+            try:
+                if not 12 <= len(raw_value) <= 1000 or any(ch.isspace() for ch in raw_value):
+                    raise ValueError("key format")
+                cfg["encrypted_key"] = encrypt_ai_key(raw_value)
+                ai_assistant_settings()["active_provider"] = provider
+                needs_save = True
+                try: await message.delete()
+                except Exception: pass
+                st["mode"] = "done"
+                await context.bot.send_message(ADMIN_ID, f"API key securely saved for {cfg['label']}. The key message was deleted when Telegram allowed it.", reply_markup=ai_manager_keyboard())
+            except Exception as exc:
+                try: await message.delete()
+                except Exception: pass
+                logger.warning("Provider key save failed (%s)", exc.__class__.__name__)
+                await context.bot.send_message(ADMIN_ID, "Could not save that key. Check cryptography installation and try again.")
+            return
+        if st["mode"] == "wait_ai_model":
+            if not 1 <= len(raw_value) <= 120:
+                await message.reply_text("Send a model name up to 120 characters.")
+                return
+            cfg["model"] = raw_value
+        else:
+            if not raw_value and cfg["provider"] != "custom":
+                await message.reply_text("Send an HTTPS API base URL.")
+                return
+            if raw_value and (not raw_value.startswith("https://") or len(raw_value) > 300):
+                await message.reply_text("Only HTTPS API base URLs up to 300 characters are accepted.")
+                return
+            cfg["base_url"] = raw_value.rstrip("/")
+        needs_save = True
+        st["mode"] = "done"
+        await message.reply_text(f"Saved {cfg['label']} settings.", reply_markup=ai_manager_keyboard())
+        return
+
+    if st.get("mode") == "wait_assistant_prompt":
+        prompt = normalize(message.text or "")
+        if message.chat.type != "private" or (uid != ADMIN_ID and not ai_assistant_settings().get("public_enabled")):
+            st["mode"] = "done"
+            await message.reply_text("Horticulture Master Assistant is available only in private chat when enabled.")
+            return
+        if not prompt or len(prompt) > 2000:
+            await message.reply_text("Send a horticulture question from 1 to 2,000 characters.")
+            return
+        st["mode"] = "done"
+        await answer_with_ai(update, prompt)
+        return
+    quiz_id = f"{uid}_{int(time.time() * 1000)}"
+    sub = st.get("subject", "Uncategorized")
+    top = st.get("topic", "General")
+    quizzes[quiz_id] = {
+        "quiz_id": quiz_id,
+        "subject": sub,
+        "topic": top,
+        "title": f"{sub} - {top}",
+        "questions": st["questions"],
+        "timer": st["timer"],
+        "mark_correct": st["mark_correct"],
+        "mark_wrong": st["mark_wrong"],
+        "shuffle": st["shuffle"],
+        "mode": st["quiz_mode"],
+        "auto_delete": st["auto_delete"],
+        "schedule_time": st.get("schedule_time", "Off"),
+        "end_message": st.get("end_message", ""),
+        "difficulty": st.get("difficulty", "mixed"),
+        "qtype": st.get("qtype", "mixed"),
+        "owner": uid,
+        "created": time.time(),
+        "leaderboard": [],
+        "approved": uid == ADMIN_ID or not system_data.get("feat_quiz_admin_approval", True)
+    }
+    # Notify Admin when someone creates a quiz
+    if uid != ADMIN_ID and system_data.get("feat_quiz_admin_approval", True):
+        try:
+            owner_name = users_data.get(str(uid), {}).get("name", "Unknown")
+            await context.bot.send_message(
+                ADMIN_ID,
+                f"📝 *NEW QUIZ CREATED*\n\n"
+                f"👤 By: {clean_markdown_name(owner_name)} (`{uid}`)\n"
+                f"📚 {escape_markdown(sub)} – {escape_markdown(top)}\n"
+                f"❓ Qs: {len(st['questions'])} | Diff: {st.get('difficulty','mixed')} | Type: {st.get('qtype','mixed')}\n"
+                f"🆔 `{quiz_id}`\n\n"
+                f"Approve so it can run in groups:",
+                parse_mode="Markdown",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("✅ Approve Quiz", callback_data=f"approve_quiz|{quiz_id}")],
+                    [InlineKeyboardButton("❌ Reject", callback_data=f"reject_quiz|{quiz_id}")]
+                ])
+            )
+        except Exception as e:
+            logger.error(f"Admin quiz notify error: {e}")
+    needs_save = True
+    creation.pop(uid, None)
+    quiz = quizzes[quiz_id]
+    auto_del_val = int(quiz.get("auto_delete", 0))
+    del_text = "OFF" if auto_del_val == 0 else f"{auto_del_val // 60} mins"
+    try:
+        await target_message.edit_text("⏳ *Finalizing Quiz Settings...*", parse_mode="Markdown")
+        await asyncio.sleep(0.35)
+        await target_message.edit_text("💾 *Saving to Database...*", parse_mode="Markdown")
+        await asyncio.sleep(0.35)
+        await target_message.edit_text("✨ *Almost ready...*", parse_mode="Markdown")
+        await asyncio.sleep(0.3)
+    except Exception:
+        pass
+    text = (
+        f"📚 *Quiz Ready!*\n\n"
+        f"📖 Category: *{escape_markdown(quiz['subject'])}*\n"
+        f"📌 Topic: *{escape_markdown(quiz['topic'])}*\n"
+        f"🕤 Schedule: *{quiz['schedule_time']}*\n"
+        f"❓ Questions: *{len(quiz['questions'])}*\n"
+        f"⏱ Timer: *{quiz['timer']} sec*\n"
+        f"🎯 Marking: *+{quiz['mark_correct']:g} / {quiz['mark_wrong']:g}*\n"
+        f"🔀 Shuffle: *{quiz['shuffle']}*\n"
+        f"🗑 Auto-Delete: *{del_text}*"
+    )
+    markup = InlineKeyboardMarkup([
+        [InlineKeyboardButton("📢 Share Quiz", callback_data=f"share|{quiz_id}")],
+        [InlineKeyboardButton("🔙 My Quizzes", callback_data="myquizzes")]
+    ])
+    try:
+        await target_message.edit_text(text, parse_mode="Markdown", reply_markup=markup)
+    except Exception:
+        msg = await target_message.reply_text(text, parse_mode="Markdown", reply_markup=markup)
+        track_msg(uid, msg.message_id)
+
+ANIMATION_EVENTS = {
+    "start": "Bot start screen", "welcome": "Welcome message", "quiz_start": "Quiz start",
+    "correct": "Correct answer", "wrong": "Wrong answer", "quiz_complete": "Quiz completion",
+    "leaderboard": "Leaderboard", "prime": "Prime activation", "achievement": "Achievement unlock",
+    "referral": "Referral reward", "daily_bonus": "Daily bonus", "report_card": "Report card",
+    "announcement": "Special announcement",
+}
+PUBLIC_MENU_CHOICES = [
+    ("daily_challenge", "📅 Daily Challenge"), ("practice_mode", "🎯 Practice Mode"),
+    ("question_of_day", "📅 Question of the Day"), ("question_search", "🔍 Search Questions"),
+    ("revision_pack", "♻️ Fix My Mistakes"), ("weak_topics", "📉 Weak Topics"),
+    ("newquiz", "➕ Create Quiz"), ("myquizzes", "📚 My Quizzes"),
+    ("categories", "📂 Categories"), ("autoschedule_start", "📅 Schedule Quiz"),
+    ("show_rank", "🏆 Rank"), ("referral_lb", "🎁 Referral Leaderboard"),
+    ("my_bookmarks", "🔖 Bookmarks"), ("set_college", "🏫 Set College"),
+    ("buy_prime_stars", "⭐ Buy Prime"), ("stars_packages", "⭐ Stars Packages"),
+    ("groups", "👥 Groups"),
+    ("public_menu", "🌐 Guest Menu"), ("clearchat_main", "🧹 Clean Chat"),
+    ("show_profile", "👤 Profile"), ("show_invite", "🎁 Invite Friends"),
+    ("student_report_card", "🎓 Report Card"),
+    ("assistant", "🌿 Horticulture Master Assistant"),
+    ("mini_app", "📱 Horticulture Mini App"),
+    ("channel_link", "📢 Channel Link"), ("group_link", "💬 Quiz Group Link"),
+    ("admin_contact", "👤 Admin Contact"), ("private_locked", "🔒 Prime Features"),
+    ("mainmenu", "🏠 Main Menu"),
+]
+DOCUMENT_TYPES = {
+    "word_question_bank": "Word Question Bank",
+    "pdf_question_bank": "PDF Question Bank",
+    "word_report": "Word Quiz Report",
+    "student_report_card": "Student Report Card",
+}
+DEFAULT_DOCUMENT_SETTINGS = {
+    "assets": {"main_logo": "", "whatsapp_qr": "", "question_signature": "", "report_branding": "", "verified_signature": ""},
+    "links": [
+        {"title": "WhatsApp Group", "url": WHATSAPP_LINK, "targets": ["word_question_bank", "pdf_question_bank", "word_report", "student_report_card"], "enabled": True},
+        {"title": "Telegram Channel", "url": CHANNEL_LINK, "targets": ["word_report", "student_report_card"], "enabled": True},
+        {"title": "Quiz Group", "url": GROUP_LINK, "targets": ["word_report", "student_report_card"], "enabled": True},
+    ],
+    "types": {
+        "word_question_bank": {"title": "Horticulture Master Prime Question Bank", "font": "Calibri", "font_size": 11, "heading_color": "006400", "body_color": "202020", "margin_inches": 0.7, "watermark": "", "header": "Horticulture Master Prime", "footer": "", "qr_caption": "Join Horticulture Master Official WhatsApp Group", "include_explanations": True, "include_answers": True},
+        "pdf_question_bank": {"title": "Horticulture Master Prime Question Bank", "font": "Helvetica", "font_size": 11, "heading_color": "006400", "body_color": "202020", "margin_inches": 0.7, "watermark": "", "header": "Horticulture Master Prime", "footer": "", "qr_caption": "Join Horticulture Master Official WhatsApp Group", "include_explanations": True, "include_answers": True},
+        # Matches the attached HM_Prime_Guava sample until the admin edits it.
+        "word_report": {"title": "Horticulture Master Prime", "font": "Calibri", "font_size": 11, "heading_color": "006400", "body_color": "202020", "margin_inches": 0.7, "watermark": "", "header": "Horticulture Master Prime", "footer": "Conducted by Horticulture Master Team", "qr_caption": "Join Horticulture Master Official WhatsApp Group"},
+        "student_report_card": {"title": "Student Report Card", "font": "Calibri", "font_size": 11, "heading_color": "006400", "body_color": "202020", "margin_inches": 0.7, "watermark": "", "header": "Horticulture Master Prime", "footer": "Verified By Horticulture Master", "qr_caption": "Join Horticulture Master Official WhatsApp Group"},
+    },
+}
+
+def get_document_settings():
+    global needs_save
+    current = system_data.setdefault("document_customization", copy.deepcopy(DEFAULT_DOCUMENT_SETTINGS))
+    for key, value in DEFAULT_DOCUMENT_SETTINGS.items():
+        if key not in current:
+            current[key] = copy.deepcopy(value)
+    current.setdefault("assets", {})
+    for key, value in DEFAULT_DOCUMENT_SETTINGS["assets"].items():
+        current["assets"].setdefault(key, value)
+    current.setdefault("types", {})
+    for doc_type, defaults in DEFAULT_DOCUMENT_SETTINGS["types"].items():
+        current["types"].setdefault(doc_type, copy.deepcopy(defaults))
+        for key, value in defaults.items():
+            current["types"][doc_type].setdefault(key, value)
+    # Upgrade the untouched v34 report title to the supplied sample's default;
+    # any explicit title the admin already chose remains as-is.
+    report_cfg = current["types"].get("word_report", {})
+    if report_cfg.get("title") == "Horticulture Master Prime Full Quiz Report":
+        report_cfg["title"] = DEFAULT_DOCUMENT_SETTINGS["types"]["word_report"]["title"]
+        needs_save = True
+    return current
+
+def document_customizer_keyboard():
+    rows = [[InlineKeyboardButton(f"📄 {label}", callback_data=f"doc_type|{key}")] for key, label in DOCUMENT_TYPES.items()]
+    rows.extend([
+        [InlineKeyboardButton("🖼 Image & Signature Assets", callback_data="doc_assets")],
+        [InlineKeyboardButton("🔗 Links", callback_data="doc_links")],
+        [InlineKeyboardButton("👁 Preview Word Question Bank", callback_data="doc_preview|word_question_bank")],
+        [InlineKeyboardButton("👁 Preview PDF Question Bank", callback_data="doc_preview|pdf_question_bank")],
+        [InlineKeyboardButton("👁 Preview Word Quiz Report", callback_data="doc_preview|word_report")],
+        [InlineKeyboardButton("👁 Preview Student Report Card", callback_data="doc_preview|student_report_card")],
+        [InlineKeyboardButton("💾 Save All Changes", callback_data="doc_save")],
+        [InlineKeyboardButton("♻️ Restore Defaults", callback_data="doc_restore_confirm")],
+        [InlineKeyboardButton("🔙 Admin Control", callback_data="admin_control")],
+    ])
+    return InlineKeyboardMarkup(rows)
+
+def document_type_keyboard(doc_type):
+    fields = [("title", "Title"), ("font", "Font"), ("font_size", "Font Size"),
+              ("heading_color", "Heading Colour Hex"), ("body_color", "Body Colour Hex"),
+              ("margin_inches", "Margins in Inches"), ("header", "Header"), ("footer", "Footer"),
+              ("watermark", "Watermark"), ("qr_caption", "QR Caption"),
+              ("include_answers", "Toggle Answers"), ("include_explanations", "Toggle Explanations")]
+    rows = [[InlineKeyboardButton(label, callback_data=f"doc_field|{doc_type}|{key}")] for key, label in fields
+            if key in get_document_settings()["types"].get(doc_type, {})]
+    rows.append([InlineKeyboardButton("🔙 Customizer", callback_data="document_customizer")])
+    return InlineKeyboardMarkup(rows)
+
+ANIMATION_PRESETS = [
+    ("like_rain", "Like Rain", "❤️"), ("thumbs_rain", "Thumbs Up Rain", "👍"),
+    ("star_rain", "Star Rain", "⭐"), ("celebration", "Celebration", "🎉"),
+    ("fire", "Fire Effect", "🔥"), ("sparkle", "Sparkle / Magic", "✨"),
+    ("diamond", "Diamond Effect", "💎"), ("rose", "Rose Animation", "🌹"),
+    ("crown", "Crown Animation", "👑"), ("trophy", "Trophy Celebration", "🏆"),
+    ("birthday", "Birthday / Achievement", "🎊"), ("hearts", "Floating Hearts", "💖"),
+    ("rocket", "Rocket Launch", "🚀"), ("rainbow", "Rainbow Effect", "🌈"),
+]
+
+def animation_settings():
+    settings = system_data.setdefault("animation_manager", {})
+    library = settings.setdefault("library", {})
+    for key, title, emoji in ANIMATION_PRESETS:
+        library.setdefault(key, {"name": title, "type": key, "emoji": emoji, "enabled": True,
+            "speed": 1.0, "duration": 3, "quantity": 18, "direction": "up",
+            "frequency": 1.0, "caption": "", "background": "transparent"})
+    settings.setdefault("assignments", {event: "" for event in ANIMATION_EVENTS})
+    settings.setdefault("enabled", True)
+    return settings
+
+def animation_manager_keyboard():
+    settings = animation_settings()
+    rows = [[InlineKeyboardButton(f"{'🟢' if item.get('enabled', True) else '⚪'} {item.get('name', key)}",
+                                  callback_data=f"anim_select|{key}")]
+            for key, item in settings["library"].items()]
+    rows.extend([[InlineKeyboardButton("➕ Add animation", callback_data="anim_add")],
+                 [InlineKeyboardButton("🔗 Assign to events", callback_data="anim_assign")],
+                 [InlineKeyboardButton(f"Manager {'ON' if settings.get('enabled') else 'OFF'} · Toggle", callback_data="anim_master")],
+                 [InlineKeyboardButton("🔙 Admin Control", callback_data="admin_control")]])
+    return InlineKeyboardMarkup(rows)
+
+def animation_editor_keyboard(key):
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("Preview", callback_data=f"anim_preview|{key}"), InlineKeyboardButton("Enable / Disable", callback_data=f"anim_toggle|{key}")],
+        [InlineKeyboardButton("Edit settings", callback_data=f"anim_edit|{key}")],
+        [InlineKeyboardButton("Delete", callback_data=f"anim_delete|{key}")],
+        [InlineKeyboardButton("🔙 Animation Library", callback_data="anim_manager")]])
+
+def render_animation_gif(key, item):
+    """Create a looping Telegram animation GIF in the configured persistent asset directory."""
+    if not HAS_PIL:
+        return None
+    try:
+        from PIL import Image, ImageDraw
+        width, height = 420, 560
+        count = max(6, min(30, int(float(item.get("duration", 3)) * 6)))
+        quantity = max(5, min(45, int(item.get("quantity", 18))))
+        speed = max(0.35, min(3.0, float(item.get("speed", 1))))
+        rng = random.Random(key)
+        particles = [(rng.randrange(width), rng.randrange(height), rng.randrange(5, 13), rng.randrange(0, 360)) for _ in range(quantity)]
+        kind = item.get("type", key)
+        color = (255, 80, 150, 230) if "heart" in kind or kind == "like_rain" else (255, 190, 40, 235)
+        if kind in ("star_rain", "sparkle", "rainbow", "diamond"): color = (255, 220, 40, 235)
+        elif kind in ("fire", "rocket"): color = (255, 90, 25, 235)
+        elif kind == "thumbs_rain": color = (75, 170, 255, 235)
+        frames = []
+        for frame_idx in range(count):
+            background = item.get("background", "transparent")
+            bg = (18, 20, 38, 220) if background == "dark" else ((255, 255, 255, 220) if background == "light" else (0, 0, 0, 0))
+            canvas = Image.new("RGBA", (width, height), bg)
+            draw = ImageDraw.Draw(canvas, "RGBA")
+            for px, py, radius, phase in particles:
+                travel = int((frame_idx * (2 + speed * 2) + phase) % (max(width, height) + 80))
+                direction = item.get("direction", "up")
+                x = int((px + 26 * math.sin((frame_idx + phase) / 9)) % width)
+                y = height - travel
+                if direction in ("down", "left", "right"):
+                    if direction == "down": y = travel - 40
+                    elif direction == "left": x, y = width - travel, py
+                    else: x, y = travel - 40, py
+                rr = max(3, int(radius * (0.72 + 0.28 * math.sin((frame_idx + phase) / 4))))
+                if kind in ("like_rain", "hearts"):
+                    draw.ellipse((x-rr, y-rr, x, y), fill=color)
+                    draw.ellipse((x, y-rr, x+rr, y), fill=color)
+                    draw.polygon([(x-rr, y-rr//3), (x+rr, y-rr//3), (x, y+rr*2)], fill=color)
+                elif kind in ("star_rain", "sparkle", "celebration", "birthday", "trophy", "crown", "diamond", "rainbow"):
+                    draw.polygon([(x,y-rr*2),(x+rr//2,y-rr//2),(x+rr*2,y),(x+rr//2,y+rr//2),(x,y+rr*2),(x-rr//2,y+rr//2),(x-rr*2,y),(x-rr//2,y-rr//2)], fill=color)
+                else:
+                    draw.ellipse((x-rr,y-rr,x+rr,y+rr), fill=color)
+            frames.append(canvas)
+        path = os.path.join(ANIMATION_ASSET_DIR, f"{re.sub(r'[^a-zA-Z0-9_-]', '_', key)}.gif")
+        frames[0].save(path, save_all=True, append_images=frames[1:], duration=90, loop=0, disposal=2)
+        return path
+    except Exception as exc:
+        logger.warning("Could not render animation %s: %s", key, exc)
+        return None
+
+async def send_effect(context, chat_id, event, force=False):
+    settings = animation_settings()
+    if not settings.get("enabled", True): return
+    key = settings["assignments"].get(event)
+    item = settings["library"].get(key) if key else None
+    if not item or not item.get("enabled", True): return
+    if not force and random.random() > max(0.0, min(1.0, float(item.get("frequency", 1)))): return
+    path = render_animation_gif(key, item)
+    if not path: return
+    try:
+        with open(path, "rb") as animation_file:
+            await context.bot.send_animation(chat_id=chat_id, animation=animation_file,
+                caption=(item.get("caption") or item.get("emoji") or None), duration=int(item.get("duration", 3)))
+    except Exception as exc:
+        logger.warning("Telegram animation send failed for %s: %s", key, exc)
+
+def clamav_command(command, payload=None):
+    """Speak ClamD's bounded local socket protocol; no attachment is executed."""
+    sock_path = os.getenv("CLAMD_SOCKET_PATH", "/var/run/clamav/clamd.ctl")
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    client.settimeout(4.0)
+    try:
+        client.connect(sock_path)
+        if payload is None:
+            client.sendall(command.encode("ascii") + b"\0")
+        else:
+            client.sendall(b"zINSTREAM\0")
+            for start in range(0, len(payload), 64 * 1024):
+                part = payload[start:start + 64 * 1024]
+                client.sendall(struct.pack("!I", len(part)) + part)
+            client.sendall(struct.pack("!I", 0))
+        data = b""
+        while len(data) < 4096:
+            part = client.recv(4096 - len(data))
+            if not part: break
+            data += part
+            if b"\0" in data or data.endswith(b"\n"): break
+        return data.decode("utf-8", errors="replace").strip("\0\r\n ")
+    finally:
+        client.close()
+
+def clamav_status():
+    try:
+        answer = clamav_command("zPING")
+        return "available" if answer == "PONG" else f"unexpected response: {answer[:80]}"
+    except Exception as exc:
+        return f"unavailable: {exc.__class__.__name__}"
+
+def add_security_log(entry):
+    logs = system_data.setdefault("security_logs", [])
+    logs.append(entry)
+    system_data["security_logs"] = logs[-300:]
+
+async def security_scan_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Monitor new group documents only; polls and all ordinary content are untouched."""
+    global needs_save
+    message = update.effective_message
+    chat = update.effective_chat
+    if not message or not chat or chat.type not in ("group", "supergroup") or not system_data.get("security_enabled"):
+        return
+    document = message.document
+    if not document or message.poll or message.successful_payment:
+        return
+    stats = system_data.setdefault("security_stats", {"scanned": 0, "detected": 0, "failed": 0, "quarantined": 0})
+    size = int(document.file_size or 0)
+    filename = document.file_name or "attachment"
+    record = {"timestamp": datetime.datetime.now(IST_TZ).isoformat(), "chat_id": chat.id,
+              "message_id": message.message_id, "user_id": message.from_user.id if message.from_user else None,
+              "file_id": document.file_id, "filename": filename[:180], "sha256": "", "status": "pending", "detection": ""}
+    if size > 8 * 1024 * 1024:
+        record["status"] = "skipped_size_limit"
+        stats["failed"] = int(stats.get("failed", 0)) + 1
+        add_security_log(record); needs_save = True
+        return
+    try:
+        scanner_state = await asyncio.to_thread(clamav_status)
+        if not scanner_state.startswith("available"):
+            raise ConnectionError("ClamAV " + scanner_state)
+        file = await context.bot.get_file(document.file_id)
+        payload = bytes(await file.download_as_bytearray())
+        record["sha256"] = hashlib.sha256(payload).hexdigest()
+        if not payload or len(payload) > 8 * 1024 * 1024:
+            raise ValueError("file exceeded safe scan size")
+        result = await asyncio.to_thread(clamav_command, "", payload)
+        stats["scanned"] = int(stats.get("scanned", 0)) + 1
+        if result.endswith(": OK"):
+            record["status"] = "clean"
+        elif "FOUND" in result:
+            detection = result.rsplit(":", 1)[-1].replace("FOUND", "").strip()
+            record.update({"status": "confirmed_malware", "detection": detection[:180]})
+            stats["detected"] = int(stats.get("detected", 0)) + 1
+            qdir = os.path.join(RENDER_DISK_PATH, "security_quarantine")
+            os.makedirs(qdir, exist_ok=True)
+            quarantine_path = os.path.join(qdir, record["sha256"] + ".bin")
+            with open(quarantine_path, "wb") as quarantine_file:
+                quarantine_file.write(payload)
+            record["quarantine_path"] = quarantine_path
+            quarantine = system_data.setdefault("security_quarantine", [])
+            quarantine.append(record.copy())
+            system_data["security_quarantine"] = quarantine[-100:]
+            stats["quarantined"] = int(stats.get("quarantined", 0)) + 1
+        else:
+            record.update({"status": "inconclusive", "detection": result[:180]})
+            stats["failed"] = int(stats.get("failed", 0)) + 1
+    except Exception as exc:
+        record.update({"status": "scan_unavailable_or_failed", "detection": exc.__class__.__name__})
+        stats["failed"] = int(stats.get("failed", 0)) + 1
+    add_security_log(record)
+    needs_save = True
+    if record["status"] in ("scan_unavailable_or_failed", "inconclusive"):
+        last_notice = float(system_data.get("security_last_degraded_notice", 0))
+        if time.time() - last_notice > 600:
+            system_data["security_last_degraded_notice"] = time.time()
+            try: await context.bot.send_message(ADMIN_ID, f"🛡️ Scanner degraded: {record['status']} for {filename}. No content was changed or deleted.")
+            except Exception: pass
+        return
+    if record["status"] != "confirmed_malware":
+        return
+    details = (f"🛡️ *Confirmed malware detection*\nFile: `{escape_markdown(filename)}`\n"
+               f"Detection: `{escape_markdown(record['detection'])}`\nSHA-256: `{record['sha256']}`\n"
+               f"Chat: `{chat.id}` · Message: `{message.message_id}`")
+    mode = system_data.get("security_mode", "monitor_only")
+    is_pdf = (filename.lower().endswith(".pdf") or document.mime_type == "application/pdf")
+    try:
+        if mode == "strict_confirmed" and not is_pdf:
+            await context.bot.delete_message(chat_id=chat.id, message_id=message.message_id)
+            details += "\nConfirmed infected attachment removed under strict mode."
+        elif mode == "admin_approval" and not is_pdf:
+            log_index = len(system_data.get("security_logs", [])) - 1
+            await context.bot.send_message(ADMIN_ID, details + "\nAwaiting admin decision.", parse_mode="Markdown",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Remove confirmed item", callback_data=f"security_remove|{log_index}")]]))
+            return
+        else:
+            details += "\nNo deletion performed. PDF files are always excluded from automatic removal."
+        await context.bot.send_message(ADMIN_ID, details, parse_mode="Markdown")
+    except Exception as exc:
+        try: await context.bot.send_message(ADMIN_ID, details + f"\nCould not remove message: {exc.__class__.__name__}", parse_mode="Markdown")
+        except Exception: pass
+
+async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global needs_save, system_data
+    if not update.effective_user:
+        return
+    uid = update.effective_user.id
+    if await is_banned(uid):
+        return
+    message = update.effective_message
+    track_msg(uid, message.message_id)
+    st = creation.get(uid)
+    if not st:
+        return
+
+    if uid == ADMIN_ID and st.get("mode") == "wait_split_input":
+        source = quizzes.get(st.get("split_source_id"))
+        if not source:
+            st["mode"] = "done"
+            await message.reply_text("Source quiz was not found.")
+            return
+        total = len(source.get("questions", []))
+        raw = normalize(message.text or "")
+        try:
+            split_mode = st.get("split_mode")
+            if split_mode == "size":
+                size = int(raw)
+                if size <= 0: raise ValueError("Part size must be a positive number.")
+                sizes = [size] * (total // size)
+                if total % size: sizes.append(total % size)
+                ranges = split_ranges_from_sizes(total, sizes)
+            elif split_mode == "parts":
+                count = int(raw)
+                if count <= 0 or count > total: raise ValueError("Part count must be between 1 and the number of questions.")
+                sizes = [total // count + (1 if i < total % count else 0) for i in range(count)]
+                ranges = split_ranges_from_sizes(total, sizes)
+            elif split_mode == "sizes":
+                sizes = [int(part.strip()) for part in raw.split(",") if part.strip()]
+                ranges = split_ranges_from_sizes(total, sizes)
+            else:
+                ranges = split_ranges_from_custom_ranges(raw, total)
+        except (ValueError, TypeError) as exc:
+            await message.reply_text(f"Invalid split: {exc}")
+            return
+        st["split_draft_ranges"] = [list(pair) for pair in ranges]
+        st["mode"] = "split_preview"
+        lines = [f"Part {i}: Questions {first}–{last} ({last-first+1} questions)" for i, (first, last) in enumerate(ranges, 1)]
+        await message.reply_text(
+            f"Preview split for {source.get('title', source.get('topic','Quiz'))}\nTotal questions: {total}\n\n" + "\n".join(lines) + "\n\nOriginal quiz remains unchanged. Save this split?",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("💾 Save Split", callback_data="split_save")], [InlineKeyboardButton("Cancel", callback_data="split_manager")]]))
+        return
+
+    if st.get("mode") == "wait_question_search":
+        query_text = normalize(message.text or "").lower()
+        if len(query_text) < 2:
+            await message.reply_text("Send at least two characters to search.")
+            return
+        results = []
+        for quiz_id, quiz in quizzes.items():
+            if uid != ADMIN_ID and str(quiz.get("owner")) != str(uid) and not quiz.get("approved", True): continue
+            metadata = f"{quiz.get('subject','')} {quiz.get('topic','')} {quiz.get('title','')}".lower()
+            for number, question in enumerate(quiz.get("questions", []), 1):
+                content = " ".join([str(question.get("question", "")), *map(str, question.get("options", [])), str(question.get("explanation", "")), metadata]).lower()
+                if query_text in content:
+                    results.append((quiz, number, question))
+                    if len(results) >= 5: break
+            if len(results) >= 5: break
+        st["mode"] = "done"
+        if not results:
+            await message.reply_text("No matching questions found in accessible quizzes.")
+            return
+        blocks = []
+        for i, (quiz, number, question) in enumerate(results, 1):
+            options = "\n".join(f"{chr(65+j)}) {escape_markdown(str(option))}" for j, option in enumerate(question.get("options", [])))
+            blocks.append(f"*{i}. {escape_markdown(quiz.get('topic', 'Quiz'))} · Q{number}*\n{escape_markdown(question.get('question',''))}\n{options}")
+        await message.reply_text("🔍 *Question Search Results*\n\n" + "\n\n".join(blocks), parse_mode="Markdown")
+        return
+
+    if uid == ADMIN_ID and st.get("mode") == "wait_document_setting":
+        doc_type = st.get("document_type")
+        field = st.get("document_field")
+        value = normalize(message.text or "")
+        settings = get_document_settings()["types"].get(doc_type, {})
+        if field not in settings:
+            st["mode"] = "done"
+            await message.reply_text("That document setting is unavailable.")
+            return
+        try:
+            if field == "font_size":
+                number = int(value)
+                if not 7 <= number <= 24: raise ValueError()
+                settings[field] = number
+            elif field == "margin_inches":
+                number = float(value)
+                if not 0.25 <= number <= 1.5: raise ValueError()
+                settings[field] = number
+            elif field in ("heading_color", "body_color"):
+                value = value.lstrip("#")
+                if not re.fullmatch(r"[0-9a-fA-F]{6}", value): raise ValueError()
+                settings[field] = value.upper()
+            elif field in ("include_answers", "include_explanations"):
+                settings[field] = value.lower() in ("on", "yes", "true", "1")
+            elif field == "watermark":
+                settings[field] = "" if value == "-" else value[:80]
+            else:
+                settings[field] = value[:160]
+        except ValueError:
+            await message.reply_text("Invalid value. Use 7–24 for font size, 0.25–1.5 for margins, or a six-digit hex colour.")
+            return
+        st["mode"] = "done"
+        needs_save = True
+        await message.reply_text(f"Saved {field} for {DOCUMENT_TYPES.get(doc_type, doc_type)}.", reply_markup=document_type_keyboard(doc_type))
+        return
+
+    if uid == ADMIN_ID and st.get("mode") == "wait_document_asset":
+        slot = st.get("document_asset_slot")
+        valid_slots = set(DEFAULT_DOCUMENT_SETTINGS["assets"])
+        if slot not in valid_slots or not (message.document or message.photo):
+            await message.reply_text("Send a PNG, JPG, or WEBP image. No file was changed.")
+            return
+        try:
+            tg_file_obj = message.document or message.photo[-1]
+            if int(getattr(tg_file_obj, "file_size", 0) or 0) > 5 * 1024 * 1024:
+                await message.reply_text("Image is larger than the 5 MB limit.")
+                return
+            tg_file = await tg_file_obj.get_file()
+            data_bytes = bytes(await tg_file.download_as_bytearray())
+            from PIL import Image as PILImage
+            with PILImage.open(BytesIO(data_bytes)) as im:
+                if im.format not in ("PNG", "JPEG", "WEBP") or im.width < 32 or im.height < 32:
+                    raise ValueError("Unsupported or invalid image.")
+                ext = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}[im.format]
+                im.verify()
+            path = os.path.join(RENDER_DISK_PATH, "document_assets", slot + ext)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as asset_file:
+                asset_file.write(data_bytes)
+            get_document_settings()["assets"][slot] = path
+            st["mode"] = "done"
+            needs_save = True
+            await message.reply_text(f"Saved original image for {slot.replace('_', ' ')}.", reply_markup=document_customizer_keyboard())
+        except Exception as exc:
+            await message.reply_text(f"Could not validate or save this image: {exc}")
+        return
+
+    if uid == ADMIN_ID and st.get("mode") == "wait_document_link":
+        parts = [part.strip() for part in (message.text or "").split("|", 2)]
+        if len(parts) != 3 or not parts[0] or not parts[1].startswith("https://"):
+            await message.reply_text("Format: Title | https://example.org | word_question_bank,pdf_question_bank,word_report,student_report_card")
+            return
+        valid_types = set(DOCUMENT_TYPES)
+        targets = [target.strip() for target in parts[2].split(",") if target.strip() in valid_types]
+        if not targets:
+            await message.reply_text("Choose at least one valid document target.")
+            return
+        get_document_settings()["links"].append({"title": parts[0][:70], "url": parts[1][:500], "targets": targets, "enabled": True})
+        st["mode"] = "done"
+        needs_save = True
+        await message.reply_text("Link saved.", reply_markup=document_customizer_keyboard())
+        return
+
+    if uid == ADMIN_ID and st.get("mode") == "wait_security_group":
+        value = normalize(message.text or "")
+        if not re.fullmatch(r"-?\d{5,20}", value):
+            await message.reply_text("Send the numeric Telegram group ID, for example -1001234567890.")
+            return
+        system_data["security_group_id"] = int(value)
+        st["mode"] = "done"; needs_save = True
+        await message.reply_text("Security monitoring group saved.")
+        return
+
+    if uid == ADMIN_ID and st.get("mode") == "wait_security_message":
+        field = st.get("security_message_field")
+        if field not in ("security_activation_message", "security_deactivation_message"):
+            st["mode"] = "done"
+            return
+        system_data[field] = normalize(message.text or "")[:1000]
+        st["mode"] = "done"; needs_save = True
+        await message.reply_text("Security notification text saved.")
+        return
+
+    if uid == ADMIN_ID and st.get("mode") == "wait_level_threshold":
+        parts = [part.strip() for part in (message.text or "").split("|", 1)]
+        if len(parts) != 2 or not re.fullmatch(r"[A-Za-z ]{2,24}", parts[0]) or not parts[1].isdigit():
+            await message.reply_text("Format: Level Name | XP threshold")
+            return
+        threshold = int(parts[1])
+        if not 1 <= threshold <= 1000000:
+            await message.reply_text("Threshold must be from 1 to 1,000,000 XP.")
+            return
+        system_data.setdefault("level_thresholds", {})[parts[0]] = threshold
+        needs_save = True; st["mode"] = "done"
+        await message.reply_text("Level threshold saved.")
+        return
+
+    if uid == ADMIN_ID and st.get("mode") == "wait_animation_name":
+        title = normalize(message.text or "")[:48]
+        if not title:
+            await message.reply_text("Send a non-empty animation name.")
+            return
+        key = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")[:32] or f"custom_{int(time.time())}"
+        library = animation_settings()["library"]
+        if key in library: key = f"{key}_{int(time.time()) % 10000}"
+        library[key] = {"name": title, "type": "custom", "emoji": "✨", "enabled": True,
+                        "speed": 1.0, "duration": 3, "quantity": 18, "direction": "up",
+                        "frequency": 1.0, "caption": "", "background": "transparent"}
+        st.update({"mode": "wait_animation_value", "animation_key": key, "animation_field": "emoji"})
+        needs_save = True
+        await message.reply_text("Send the emoji to use for this effect (example: 💚).")
+        return
+
+    if uid == ADMIN_ID and st.get("mode") == "wait_animation_value":
+        key, field = st.get("animation_key"), st.get("animation_field")
+        item = animation_settings()["library"].get(key)
+        value = normalize(message.text or "")
+        if not item:
+            st["mode"] = "done"
+            await message.reply_text("That animation was removed.")
+            return
+        try:
+            if field in ("speed", "duration", "quantity", "frequency"):
+                number = float(value)
+                limits = {"speed": (0.35, 3.0), "duration": (1, 5), "quantity": (5, 45), "frequency": (0, 1)}
+                low, high = limits[field]
+                if not low <= number <= high: raise ValueError()
+                item[field] = int(number) if field in ("duration", "quantity") else number
+            elif field == "direction":
+                if value.lower() not in ("up", "down", "left", "right"): raise ValueError()
+                item[field] = value.lower()
+            elif field == "background":
+                if value.lower() not in ("transparent", "dark", "light"): raise ValueError()
+                item[field] = value.lower()
+            elif field == "type":
+                if value.lower() not in {preset[0] for preset in ANIMATION_PRESETS}: raise ValueError()
+                item[field] = value.lower()
+            elif field == "caption": item[field] = "" if value == "-" else value[:180]
+            elif field == "emoji": item[field] = value[:8]
+            else: raise ValueError()
+        except ValueError:
+            await message.reply_text("Invalid value. Please send a value in the range shown in the setting name.")
+            return
+        st["mode"] = "done"
+        needs_save = True
+        await message.reply_text(f"Saved {field} for {item.get('name')}.", reply_markup=animation_editor_keyboard(key))
+        return
+
+    # Broadcast
+    if st.get("mode") == "wait_broadcast":
+        if uid != ADMIN_ID:
+            return
+        st["mode"] = "done"
+        await message.reply_text(
+            "✅ Message received! Click the button below to forward it to all registered groups.",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("📢 Forward to Registered Groups", callback_data=f"fw_bcast|{message.message_id}")],
+                [InlineKeyboardButton("❌ Cancel", callback_data="mainmenu")]
+            ])
+        )
+        return
+
+    # Admin QR
+    if st.get("mode") == "wait_qr_photo" and uid == ADMIN_ID:
+        if message.photo:
+            system_data["qr_file_id"] = message.photo[-1].file_id
+            needs_save = True
+            st["mode"] = "done"
+            await message.reply_text("✅ *Payment QR saved successfully!*", parse_mode="Markdown",
+                                     reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin Control", callback_data="admin_control")]]))
+        else:
+            await message.reply_text("❌ Please send a photo of the QR code.")
+        return
+
+    # Admin direct message a user
+    if st.get("mode") == "wait_admin_dm" and uid == ADMIN_ID:
+        text = normalize(message.text or "")
+        parts = text.split(None, 1)
+        if len(parts) < 2:
+            await message.reply_text("❌ Format: USER_ID message")
+            return
+        try:
+            target = int(parts[0])
+            msg_body = parts[1]
+            await context.bot.send_message(target, f"📩 *Message from Admin*\n\n{msg_body}", parse_mode="Markdown")
+            st["mode"] = "done"
+            await message.reply_text(f"✅ Message sent to `{target}`.", parse_mode="Markdown",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]]))
+        except Exception as e:
+            await message.reply_text(f"❌ Failed: {e}")
+        return
+
+    # Admin add premium
+    if st.get("mode") == "wait_add_premium" and uid == ADMIN_ID:
+        text = normalize(message.text or "")
+        parts = text.split()
+        if len(parts) < 1:
+            await message.reply_text("❌ Send: USER_ID [mobile_number]")
+            return
+        try:
+            target = int(parts[0])
+            mobile = parts[1] if len(parts) > 1 else "Not provided"
+            uid_str = str(target)
+            name = users_data.get(uid_str, {}).get("name", "Unknown")
+            premium_members[uid_str] = {
+                "name": name,
+                "date": datetime.datetime.now(IST_TZ).strftime("%d-%m-%Y"),
+                "mobile": mobile,
+                "uid": target,
+                "status": "active"
+            }
+            if target not in approved_users:
+                approved_users.append(target)
+            needs_save = True
+            st["mode"] = "done"
+            await message.reply_text(
+                f"✅ *{clean_markdown_name(name)}* ({target}) added as ⭐ Prime Member.",
+                parse_mode="Markdown",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin Control", callback_data="admin_control")]])
+            )
+            try:
+                await context.bot.send_message(
+                    target,
+                    f"🟢 *Congratulations!*\nYour *⭐ Horticulture Master Prime Membership* has been activated by Admin @{ADMIN_USERNAME}.\nSend /start to begin.",
+                    parse_mode="Markdown"
+                )
+            except Exception:
+                pass
+            await send_effect(context, target, "prime")
+        except Exception:
+            await message.reply_text("❌ Invalid format. Send: USER_ID [mobile]")
+        return
+
+    # Admin AI quiz generation
+    if st.get("mode") == "wait_ai_topic" and uid == ADMIN_ID:
+        topic = normalize(message.text or "")
+        if not topic:
+            await message.reply_text("❌ Please send a topic.")
+            return
+        st["ai_topic"] = topic
+        st["mode"] = "wait_ai_count"
+        await message.reply_text("How many questions? (e.g. 10, 20, 30)")
+        return
+
+    if st.get("mode") == "wait_ai_count" and uid == ADMIN_ID:
+        if not (message.text or "").isdigit():
+            await message.reply_text("❌ Please send a number.")
+            return
+        count = min(50, max(1, int(message.text)))
+        st["mode"] = "done"
+        await message.reply_text(f"🤖 Generating {count} questions on *{st['ai_topic']}*... Please wait.", parse_mode="Markdown")
+        await generate_ai_quiz(uid, st["ai_topic"], count, context, message.chat_id)
+        return
+
+    # Admin set welcome texts
+    if st.get("mode") == "wait_group_welcome" and uid == ADMIN_ID:
+        system_data["group_welcome_text"] = message.text or ""
+        needs_save = True
+        st["mode"] = "done"
+        await message.reply_text("✅ Group welcome message updated.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]]))
+        return
+    if st.get("mode") == "wait_channel_welcome" and uid == ADMIN_ID:
+        system_data["channel_welcome_text"] = message.text or ""
+        needs_save = True
+        st["mode"] = "done"
+        await message.reply_text("✅ Channel welcome message updated.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]]))
+        return
+
+    if st.get("mode") == "wait_college":
+        name = normalize(message.text or "")[:80]
+        u = ensure_user(uid)
+        u["college"] = name
+        needs_save = True
+        st["mode"] = "done"
+        await message.reply_text(f"🏫 College saved: *{escape_markdown(name)}*", parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Menu", callback_data="mainmenu")]]))
+        return
+
+    text = ""
+    if message.photo and not message.poll:
+        caption_text = normalize(message.caption)
+        if caption_text:
+            text = caption_text
+        elif HAS_OCR and st.get("mode") in ("questions", "append_q", "edit", "wait_eq_text"):
+            await context.bot.send_chat_action(chat_id=message.chat_id, action="typing")
+            try:
+                m_load = await message.reply_text("⏳ *Scanning Image using OCR...*", parse_mode="Markdown")
+                file = await message.photo[-1].get_file()
+                byte_array = await file.download_as_bytearray()
+                def run_ocr():
+                    img = Image.open(BytesIO(byte_array))
+                    return pytesseract.image_to_string(img)
+                ocr_text = await asyncio.to_thread(run_ocr)
+                text = ocr_text.strip()
+                await context.bot.delete_message(chat_id=message.chat_id, message_id=m_load.message_id)
+            except Exception as e:
+                logger.error(f"OCR Error: {e}")
+                try:
+                    await context.bot.delete_message(chat_id=message.chat_id, message_id=m_load.message_id)
+                except Exception:
+                    pass
+    else:
+        text = normalize(message.text)
+
+    # payment screenshot
+    if st.get("mode") == "wait_payment_screenshot":
+        if message.photo:
+            try:
+                caption = (
+                    f"💳 *PAYMENT SCREENSHOT RECEIVED*\n\n"
+                    f"👤 Name: {clean_markdown_name(update.effective_user.full_name)}\n"
+                    f"🆔 ID: `{uid}`\n"
+                    f"💬 Username: @{update.effective_user.username or 'No Username'}\n\n"
+                    f"Please verify and use /approve {uid}"
+                )
+                await context.bot.send_photo(
+                    ADMIN_ID,
+                    photo=message.photo[-1].file_id,
+                    caption=caption,
+                    parse_mode="Markdown"
+                )
+                await message.reply_text(
+                    "✅ *Screenshot received!*\n\nAdmin will verify your payment shortly.\nYou will get a confirmation message once activated. ⭐",
+                    parse_mode="Markdown"
+                )
+            except Exception as e:
+                logger.error(f"Screenshot forward error: {e}")
+                await message.reply_text("❌ Failed to send screenshot to admin. Please try again later.")
+            return
+        else:
+            await message.reply_text(
+                "📸 Please send the *payment screenshot* (photo) so Admin can verify and activate your Prime Membership. ⭐",
+                parse_mode="Markdown"
+            )
+            return
+
+    # custom timer etc. (kept similar to original)
+    if st.get("mode") == "wait_custom_timer":
+        if not text.isdigit():
+            m = await message.reply_text("❌ Please send a valid number in seconds.")
+            track_msg(uid, m.message_id)
+            return
+        st["timer"] = int(text)
+        st["mode"] = "done"
+        m = await message.reply_text(
+            f"⏱️ Timer: *{st['timer']} seconds*\n\n📊 Select marking scheme:",
+            parse_mode="Markdown", reply_markup=marking_menu()
+        )
+        track_msg(uid, m.message_id)
+        return
+
+    if st.get("mode") == "eq_wait_custom_timer":
+        quiz = quizzes.get(st.get("qid"))
+        if not quiz:
+            return
+        if not text.isdigit():
+            m = await message.reply_text("❌ Please send a valid number.")
+            track_msg(uid, m.message_id)
+            return
+        quiz["timer"] = int(text)
+        needs_save = True
+        st["mode"] = "done"
+        m = await message.reply_text(
+            f"✅ Timer updated to {quiz['timer']} seconds!",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back to Edit Menu", callback_data=f"editquiz|{st['qid']}")]])
+        )
+        track_msg(uid, m.message_id)
+        return
+
+    if st.get("mode") == "wait_auto_rand_count":
+        if not text.isdigit():
+            m = await message.reply_text("❌ Please send a valid number.")
+            track_msg(uid, m.message_id)
+            return
+        count = int(text)
+        quiz_id = st["qid"]
+        rand_mode = st["rand_mode"]
+        quiz = quizzes.get(quiz_id)
+        if not quiz:
+            return
+        pool = []
+        for qid, q_data in quizzes.items():
+            if qid != quiz_id:
+                if uid == ADMIN_ID or str(q_data.get("owner")) == str(uid):
+                    pool.extend(q_data.get("questions", []))
+        if len(pool) == 0:
+            m = await message.reply_text(
+                "❌ Not enough questions in your other quizzes to pull from.",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data=f"editquiz|{quiz_id}")]])
+            )
+            track_msg(uid, m.message_id)
+            st["mode"] = "done"
+            return
+        random.shuffle(pool)
+        selected_qs = pool[:count]
+        if rand_mode == "replace":
+            quiz["questions"] = selected_qs
+        else:
+            quiz["questions"].extend(selected_qs)
+        needs_save = True
+        m = await message.reply_text(
+            f"✅ *Successfully added {len(selected_qs)} random questions!*\n\n📚 Total Questions now: *{len(quiz['questions'])}*",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back to Edit Menu", callback_data=f"editquiz|{quiz_id}")]])
+        )
+        track_msg(uid, m.message_id)
+        st["mode"] = "done"
+        return
+
+    if st.get("mode") == "wait_auto_count":
+        if not text.isdigit():
+            m = await message.reply_text("❌ Please send a valid number for question count.")
+            track_msg(uid, m.message_id)
+            return
+        st["auto_count"] = int(text)
+        st["mode"] = "wait_auto_time"
+        m = await message.reply_text(
+            f"✅ *Count Saved: {st['auto_count']}*\n\n🕤 Send the specific Date & Time for this to auto-start.\nExample: `25/08/2026 10:00 AM` or simply `10:00 AM` for today.",
+            parse_mode="Markdown"
+        )
+        track_msg(uid, m.message_id)
+        return
+
+    if st.get("mode") == "wait_auto_time":
+        if not text:
+            return
+        schedule_str = format_schedule_time(text)
+        anim = await message.reply_text("⏳ *Generating Custom Scheduled Quiz...*", parse_mode="Markdown")
+        await asyncio.sleep(0.4)
+        pool = []
+        for qid, q in quizzes.items():
+            if st["auto_cat"] == "Random" or q.get("subject", "") == st["auto_cat"]:
+                pool.extend(q.get("questions", []))
+        if len(pool) == 0:
+            await anim.edit_text("❌ No questions found for this selection. Try another category.")
+            st["mode"] = "done"
+            return
+        random.shuffle(pool)
+        selected_qs = pool[:st["auto_count"]]
+        new_quiz_id = f"auto_{int(time.time() * 1000)}"
+        quizzes[new_quiz_id] = {
+            "quiz_id": new_quiz_id,
+            "subject": f"Auto Scheduled - {st['auto_cat']}",
+            "topic": "Daily Challenge",
+            "title": f"Auto - {st['auto_cat']}",
+            "questions": selected_qs,
+            "timer": 30,
+            "mark_correct": 4,
+            "mark_wrong": -1,
+            "shuffle": "all",
+            "mode": "live",
+            "auto_delete": 0,
+            "schedule_time": schedule_str,
+            "end_message": "",
+            "owner": uid,
+            "created": time.time(),
+            "leaderboard": []
+        }
+        system_data["auto_schedules"].append({
+            "group_id": st["auto_gid"],
+            "quiz_id": new_quiz_id,
+            "trigger_time": schedule_str,
+            "owner": uid
+        })
+        needs_save = True
+        await anim.edit_text(
+            f"✅ *Auto-Quiz Scheduled Successfully!*\n\n📢 Group: {st['auto_gname']}\n📚 Category: {st['auto_cat']}\n❓ Questions: {len(selected_qs)}\n🕤 Scheduled For: {schedule_str}",
+            parse_mode="Markdown"
+        )
+        st["mode"] = "done"
+        return
+
+    # document upload
+    if st["mode"] in ("questions", "append_q") and message.document:
+        now = time.time()
+        recent = [stamp for stamp in question_upload_attempts.get(uid, [])
+                  if now - stamp < QUESTION_UPLOAD_WINDOW_SECONDS]
+        if len(recent) >= QUESTION_UPLOAD_LIMIT:
+            question_upload_attempts[uid] = recent
+            await message.reply_text("Upload flood protection: maximum 3 question files per minute. Please wait before sending another file.")
+            return
+        recent.append(now)
+        question_upload_attempts[uid] = recent
+        if int(message.document.file_size or 0) > QUESTION_UPLOAD_MAX_BYTES:
+            await message.reply_text("Question file exceeds the 15 MB limit. Split the file and upload the parts separately.")
+            return
+        if "chat_msgs" not in st:
+            st["chat_msgs"] = []
+        st["chat_msgs"].append(message.message_id)
+        filename = (message.document.file_name or "").lower()
+        if filename.endswith(('.txt', '.csv', '.pdf', '.docx')):
+            await context.bot.send_chat_action(chat_id=message.chat_id, action="typing")
+            try:
+                file = await message.document.get_file()
+                byte_array = await file.download_as_bytearray()
+                file_text = ""
+                embedded_images = {}
+                if filename.endswith(('.txt', '.csv')):
+                    file_text = ""
+                    for enc in ("utf-8", "utf-16", "utf-16-le", "cp1252", "latin-1"):
+                        try:
+                            file_text = byte_array.decode(enc)
+                            if file_text.strip():
+                                break
+                        except Exception:
+                            continue
+                    if not file_text.strip():
+                        file_text = byte_array.decode("utf-8", errors="ignore")
+                elif filename.endswith('.docx'):
+                    if not HAS_DOCX:
+                        m = await message.reply_text("❌ DOCX support missing. Run: pip install python-docx")
+                        track_msg(uid, m.message_id)
+                        return
+                    parsed_docx = await asyncio.to_thread(sync_parse_docx_payload, byte_array)
+                    file_text = parsed_docx.get("text", "")
+                    embedded_images = parsed_docx.get("images", {})
+                elif filename.endswith('.pdf'):
+                    if not (HAS_PDF or HAS_FITZ):
+                        m = await message.reply_text("❌ PDF support missing. Run: pip install PyMuPDF (green answer detection) or PyPDF2 (text extraction).")
+                        track_msg(uid, m.message_id)
+                        return
+                    parsed_pdf = await asyncio.to_thread(sync_parse_pdf_payload, byte_array)
+                    file_text = parsed_pdf.get("text", "")
+                    embedded_images = parsed_pdf.get("images", {})
+                if not file_text.strip():
+                    m = await message.reply_text(
+                        "❌ Could not extract text.\nTip: use *TXT/DOCX* for full upload. Scanned PDF needs OCR.",
+                        parse_mode="Markdown"
+                    )
+                    track_msg(uid, m.message_id)
+                    return
+                try:
+                    prog = await message.reply_text(f"⏳ Parsing… ({len(file_text)} characters)")
+                except Exception:
+                    prog = None
+                qs = parse_many(file_text)
+                if embedded_images:
+                    for question in qs:
+                        image_index = question.pop("image_index", None)
+                        image_data = embedded_images.get(str(image_index)) if image_index else None
+                        if not image_data or len(image_data) > 5 * 1024 * 1024:
+                            continue
+                        try:
+                            image_file = InputFile(image_data, filename=f"question_{image_index}.jpg")
+                            uploaded_image = await context.bot.send_photo(message.chat_id, photo=image_file)
+                            if uploaded_image.photo:
+                                question["photo"] = uploaded_image.photo[-1].file_id
+                            try:
+                                await context.bot.delete_message(message.chat_id, uploaded_image.message_id)
+                            except Exception:
+                                pass
+                        except Exception as image_exc:
+                            logger.warning("Could not attach imported DOCX question image: %s", image_exc)
+                if not qs:
+                    tip = (
+                        "❌ *No valid questions found.*\n\n"
+                        "Format example (Answer and Explanation are optional):\n"
+                        "`Q1. Question text`\n`A) opt`\n`B) opt`\n`C) opt`\n`D) opt`\n"
+                        "`Answer: A`\n`Explanation: ...`"
+                    )
+                    if prog:
+                        try:
+                            await prog.edit_text(tip, parse_mode="Markdown")
+                        except Exception:
+                            await message.reply_text(tip, parse_mode="Markdown")
+                    else:
+                        await message.reply_text(tip, parse_mode="Markdown")
+                    return
+                base_list = st.get("questions", [])
+                if st["mode"] == "append_q":
+                    quiz = quizzes.get(st.get("qid")) or {}
+                    base_list = quiz.get("questions", [])
+                room = MAX_QUESTIONS - len(base_list)
+                total_found = len(qs)
+                missing_answer_count = sum(1 for q in qs if q.get("answer_missing"))
+                qs = qs[: max(0, room)]
+                if st["mode"] == "append_q":
+                    quiz = quizzes.get(st.get("qid"))
+                    quiz["questions"].extend(qs)
+                    needs_save = True
+                    msg_txt = (
+                        f"✅ *Full file processed*\n\n"
+                        f"🔍 Found in file: *{total_found}*\n"
+                        f"➕ Added now: *{len(qs)}*\n"
+                        f"📚 Total in quiz: *{len(quiz['questions'])}*"
+                    )
+                    if total_found > len(qs):
+                        msg_txt += f"\n\n⚠️ Limit: max {MAX_QUESTIONS} questions per quiz."
+                    if missing_answer_count:
+                        msg_txt += f"\n\n⚠️ {missing_answer_count} imported question(s) have no answer key. They currently default to option A. Review them in Edit Quiz before running."
+                        if filename.endswith(".pdf") and not HAS_FITZ:
+                            msg_txt += "\nGreen answer colours in PDFs need PyMuPDF (`pip install PyMuPDF`); upload the PDF again after installing it."
+                    m = await message.reply_text(
+                        msg_txt, parse_mode="Markdown",
+                        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back to Edit Menu", callback_data=f"editquiz|{st['qid']}")]])
+                    )
+                    st.setdefault("chat_msgs", []).append(m.message_id)
+                    track_msg(uid, m.message_id)
+                else:
+                    st["questions"].extend(qs)
+                    msg_txt = (
+                        f"⚡ *Full file processed*\n\n"
+                        f"🔍 Found in file: *{total_found}*\n"
+                        f"➕ Added now: *{len(qs)}*\n"
+                        f"📚 Total: *{len(st['questions'])}*"
+                    )
+                    if total_found > len(qs):
+                        msg_txt += f"\n\n⚠️ Limit: max {MAX_QUESTIONS} questions per quiz."
+                    if missing_answer_count:
+                        msg_txt += f"\n\n⚠️ {missing_answer_count} imported question(s) have no answer key. They currently default to option A. Review them in Edit Quiz before running."
+                        if filename.endswith(".pdf") and not HAS_FITZ:
+                            msg_txt += "\nGreen answer colours in PDFs need PyMuPDF (`pip install PyMuPDF`); upload the PDF again after installing it."
+                    m = await message.reply_text(msg_txt, parse_mode="Markdown", reply_markup=question_menu())
+                    st.setdefault("chat_msgs", []).append(m.message_id)
+                    track_msg(uid, m.message_id)
+                if prog:
+                    try:
+                        await prog.delete()
+                    except Exception:
+                        pass
+            except Exception as e:
+                m = await message.reply_text(f"❌ Failed to process file: {e}")
+                track_msg(uid, m.message_id)
+            return
+        else:
+            m = await message.reply_text("❌ Please upload only `.txt`, `.csv`, `.pdf`, or `.docx` files.")
+            track_msg(uid, m.message_id)
+            return
+
+    # subject / topic / schedule / end msg flows (same as original)
+    if st["mode"] == "wait_subject":
+        if not text:
+            m = await message.reply_text("❌ Please send the Category/Subject as text.")
+            track_msg(uid, m.message_id)
+            return
+        st["subject"] = text
+        st["mode"] = "wait_topic"
+        m = await message.reply_text("✅ *Category Saved!*\n\n📌 Now send the *Topic*:", parse_mode="Markdown")
+        st.setdefault("chat_msgs", []).append(m.message_id)
+        track_msg(uid, m.message_id)
+        return
+
+    if st["mode"] == "wait_topic":
+        if not text:
+            m = await message.reply_text("❌ Please send the Topic as text.")
+            track_msg(uid, m.message_id)
+            return
+        st["topic"] = text
+        st["mode"] = "questions"
+        m = await message.reply_text(
+            "✅ *Topic Saved!*\n\n⚡ Now send the questions (or upload a file).",
+            parse_mode="Markdown", reply_markup=question_menu()
+        )
+        st.setdefault("chat_msgs", []).append(m.message_id)
+        track_msg(uid, m.message_id)
+        return
+
+    if st["mode"] == "wait_schedule":
+        if not text:
+            return
+        st["schedule_time"] = format_schedule_time(text)
+        st["mode"] = "wait_end_msg"
+        m = await message.reply_text(
+            f"✅ *Schedule Saved as {st['schedule_time']}!*\n\n📝 Now send the *Final Message* (or type Skip):",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Skip", callback_data="skip_end_msg")]])
+        )
+        track_msg(uid, m.message_id)
+        return
+
+    if st["mode"] == "wait_end_msg":
+        if not text:
+            return
+        st["end_message"] = "" if text.lower() == "skip" else text
+        await finalize_quiz(uid, context, message)
+        return
+
+    # edit specific fields
+    if st["mode"] == "eq_spec_sub":
+        if not text:
+            return
+        quiz = quizzes.get(st.get("qid"))
+        if quiz:
+            quiz["subject"] = text
+            needs_save = True
+        st["mode"] = "done"
+        m = await message.reply_text(f"✅ Category updated to: {text}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data=f"editquiz|{st['qid']}")]]))
+        track_msg(uid, m.message_id)
+        return
+
+    if st["mode"] == "eq_spec_top":
+        if not text:
+            return
+        quiz = quizzes.get(st.get("qid"))
+        if quiz:
+            quiz["topic"] = text
+            needs_save = True
+        st["mode"] = "done"
+        m = await message.reply_text(f"✅ Topic updated to: {text}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data=f"editquiz|{st['qid']}")]]))
+        track_msg(uid, m.message_id)
+        return
+
+    if st["mode"] == "eq_spec_sch":
+        if not text:
+            return
+        quiz = quizzes.get(st.get("qid"))
+        if quiz:
+            quiz["schedule_time"] = format_schedule_time(text)
+            needs_save = True
+        st["mode"] = "done"
+        m = await message.reply_text(f"✅ Schedule updated to: {quiz['schedule_time']}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data=f"editquiz|{st['qid']}")]]))
+        track_msg(uid, m.message_id)
+        return
+
+    if st["mode"] == "eq_spec_end":
+        if not text:
+            return
+        quiz = quizzes.get(st.get("qid"))
+        if quiz:
+            quiz["end_message"] = text if text.lower() != "skip" else ""
+            needs_save = True
+        st["mode"] = "done"
+        m = await message.reply_text("✅ End Message updated!", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data=f"editquiz|{st['qid']}")]]))
+        track_msg(uid, m.message_id)
+        return
+
+    if st.get("mode") == "wait_q_tag":
+        quiz = quizzes.get(st.get("qid"))
+        index = int(st.get("edit_idx", -1))
+        if not quiz or not (0 <= index < len(quiz.get("questions", []))):
+            st["mode"] = "done"
+            await message.reply_text("That quiz question is no longer available.")
+            return
+        tag = normalize(message.text or "")
+        quiz["questions"][index]["tag"] = "" if tag.lower() in ("-", "none", "clear") else tag[:100]
+        if not quiz["questions"][index]["tag"]:
+            quiz["questions"][index].pop("tag", None)
+        needs_save = True
+        st["mode"] = "done"
+        qid = st["qid"]
+        markup, page, page_count = question_tags_keyboard(qid, quiz, index // 10)
+        await message.reply_text(
+            f"✅ Tag saved for Question {index + 1}. Send `-` to clear a tag.",
+            parse_mode="Markdown", reply_markup=markup
+        )
+        return
+
+    if st["mode"] == "bulk_rem_q":
+        quiz = quizzes.get(st.get("qid"))
+        if not quiz:
+            return
+        indices = set()
+        for part in text.split(","):
+            part = part.strip()
+            if "-" in part:
+                try:
+                    start, end = map(int, part.split("-"))
+                    for i in range(start, end + 1):
+                        indices.add(i - 1)
+                except Exception:
+                    pass
+            elif part.isdigit():
+                indices.add(int(part) - 1)
+        valid_indices = sorted([i for i in indices if 0 <= i < len(quiz["questions"])], reverse=True)
+        if not valid_indices:
+            m = await message.reply_text("❌ No valid question numbers found.")
+            track_msg(uid, m.message_id)
+            return
+        for idx in valid_indices:
+            quiz["questions"].pop(idx)
+        needs_save = True
+        st["mode"] = "done"
+        m = await message.reply_text(
+            f"✅ Successfully removed {len(valid_indices)} questions!\n\n📚 Total remaining: *{len(quiz['questions'])}*",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data=f"editquiz|{st['qid']}")]])
+        )
+        track_msg(uid, m.message_id)
+        return
+
+    if st["mode"] == "wait_eq_num":
+        quiz = quizzes.get(st.get("qid"))
+        if not quiz:
+            return
+        if not text.isdigit():
+            m = await message.reply_text("❌ Please send a valid number.")
+            track_msg(uid, m.message_id)
+            return
+        idx = int(text) - 1
+        if idx < 0 or idx >= len(quiz["questions"]):
+            m = await message.reply_text(f"❌ Invalid. Send number between 1 and {len(quiz['questions'])}.")
+            track_msg(uid, m.message_id)
+            return
+        st["edit_idx"] = idx
+        st["mode"] = "wait_eq_text"
+        m = await message.reply_text(
+            f"✅ Editing *Question {idx + 1}*.\n\n📝 Send the question and its options. Answer, Explanation, Tag, and an attached image are optional.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{st['qid']}")]])
+        )
+        track_msg(uid, m.message_id)
+        return
+
+    if message.poll:
+        if st["mode"] not in ("questions", "append_q"):
+            m = await message.reply_text("❌ Send Category & Topic first.")
+            track_msg(uid, m.message_id)
+            return
+        if message.poll.type != "quiz":
+            m = await message.reply_text("❌ Please forward a Telegram Quiz Poll only.")
+            track_msg(uid, m.message_id)
+            return
+        st["questions"].append({
+            "question": message.poll.question,
+            "options": [x.text for x in message.poll.options],
+            "correct": message.poll.correct_option_id,
+            "explanation": message.poll.explanation or "No explanation provided."
+        })
+        m = await message.reply_text(
+            f"🗳️ *Poll Added!*\n\n📚 Total Questions: *{len(st['questions'])}*",
+            parse_mode="Markdown", reply_markup=question_menu()
+        )
+        st.setdefault("chat_msgs", []).append(m.message_id)
+        track_msg(uid, m.message_id)
+        return
+
+    if st["mode"] in ("questions", "append_q", "edit", "wait_eq_text"):
+        if not text:
+            m = await message.reply_text("❌ Could not read text.")
+            track_msg(uid, m.message_id)
+            return
+        qs = parse_many(text)
+        if not qs:
+            m = await message.reply_text("❌ *Invalid format.* Add a question and at least two labeled options. Answer, Explanation, Tag, and image are optional.", parse_mode="Markdown")
+            track_msg(uid, m.message_id)
+            return
+        if message.photo:
+            qs[0]["photo"] = message.photo[-1].file_id
+        if st["mode"] == "edit":
+            st["questions"][-1] = qs[0]
+            st["mode"] = "questions"
+            m = await message.reply_text(f"✏️ *Last Question Updated!*\n\nTotal: {len(st['questions'])}", parse_mode="Markdown", reply_markup=question_menu())
+            st.setdefault("chat_msgs", []).append(m.message_id)
+            track_msg(uid, m.message_id)
+            return
+        elif st["mode"] == "wait_eq_text":
+            idx = st["edit_idx"]
+            quiz = quizzes.get(st.get("qid"))
+            quiz["questions"][idx] = qs[0]
+            needs_save = True
+            qid = st["qid"]
+            st["mode"] = "done"
+            m = await message.reply_text(f"✅ *Question {idx + 1} Successfully Updated!*", parse_mode="Markdown",
+                                         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data=f"editquiz|{qid}")]]))
+            track_msg(uid, m.message_id)
+            return
+        elif st["mode"] == "append_q":
+            room = MAX_QUESTIONS - len(quizzes.get(st.get("qid"), {}).get("questions", []))
+            qs = qs[:room]
+            quiz = quizzes.get(st.get("qid"))
+            quiz["questions"].extend(qs)
+            needs_save = True
+            m = await message.reply_text(f"✅ *Questions Added!*\n\n➕ Added: {len(qs)}\n📚 Total: {len(quiz['questions'])}", parse_mode="Markdown",
+                                         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data=f"editquiz|{st['qid']}")]]))
+            st.setdefault("chat_msgs", []).append(m.message_id)
+            track_msg(uid, m.message_id)
+            return
+        elif st["mode"] == "questions":
+            room = MAX_QUESTIONS - len(st.get("questions", []))
+            qs = qs[:room]
+            st["questions"].extend(qs)
+            preview = ""
+            start_i = max(0, len(st["questions"]) - 5)
+            for i, q in enumerate(st["questions"][start_i:], start_i + 1):
+                preview += f"{i}. {q['question'][:70]}{'...' if len(q['question'])>70 else ''}\n"
+            rem_btns = []
+            for i in range(max(1, len(st["questions"]) - 2), len(st["questions"]) + 1):
+                rem_btns.append(InlineKeyboardButton(f"🗑 Q{i}", callback_data=f"rem_q|{i-1}"))
+            kb_rows = list(question_menu().inline_keyboard)
+            if rem_btns:
+                kb_rows.append(rem_btns)
+            m = await message.reply_text(
+                f"⚡ *Questions Added!*\n\n➕ Added: {len(qs)}\n📚 Total: *{len(st['questions'])}*\n\n"
+                f"*Recent:*\n{preview}\nUse 🗑 to remove, or continue.",
+                parse_mode="Markdown",
+                reply_markup=InlineKeyboardMarkup(kb_rows)
+            )
+            st.setdefault("chat_msgs", []).append(m.message_id)
+            track_msg(uid, m.message_id)
+            return
+
+# =========================================================
+# QUIZ ENGINE (unchanged core + referral reward)
+# =========================================================
+
+def prepare_quiz_for_run(quiz):
+    """Sanitize questions so Telegram polls never fail."""
+    questions = []
+    for original in quiz.get("questions", []):
+        try:
+            opts = [str(o).strip()[:100] for o in (original.get("options") or []) if str(o).strip()]
+            if len(opts) < 2:
+                continue
+            if len(opts) > 10:
+                opts = opts[:10]
+            correct = int(original.get("correct", 0))
+            if correct < 0 or correct >= len(opts):
+                correct = 0
+            q = {
+                "question": str(original.get("question", "Question")).strip() or "Question",
+                "options": opts,
+                "correct": correct,
+                "explanation": str(original.get("explanation") or "Correct Answer!")[:200],
+            }
+            if original.get("photo"):
+                q["photo"] = original["photo"]
+            if original.get("timer"):
+                try:
+                    q["timer"] = max(5, min(600, int(original["timer"])))
+                except Exception:
+                    pass
+            questions.append(q)
+        except Exception as e:
+            logger.error(f"Skip bad question: {e}")
+    mode = quiz.get("shuffle", "none")
+    if mode in ("questions", "all"):
+        random.shuffle(questions)
+    if mode in ("answers", "all"):
+        for q in questions:
+            opts_with_flags = [(opt, i == q["correct"]) for i, opt in enumerate(q["options"])]
+            random.shuffle(opts_with_flags)
+            q["options"] = [opt for opt, is_correct in opts_with_flags]
+            q["correct"] = next((i for i, (_, is_correct) in enumerate(opts_with_flags) if is_correct), 0)
+    return questions
+
+async def start_quiz_from_lobby(sid, context, message=None):
+    session = group_sessions.get(sid)
+    if not session or session.get("state") != "lobby":
+        return
+    if session.get("running"):
+        return
+    quiz = quizzes.get(session["quiz_id"])
+    if not quiz:
+        try:
+            if message:
+                await message.edit_text("❌ Quiz data missing. Lobby closed.")
+        except Exception:
+            pass
+        group_sessions.pop(sid, None)
+        return
+    questions = session.get("questions") or prepare_quiz_for_run(quiz)
+    if not questions:
+        try:
+            if message:
+                await message.edit_text("❌ No valid questions in this quiz.")
+            else:
+                await context.bot.send_message(session["chat_id"], "❌ No valid questions in this quiz.")
+        except Exception:
+            pass
+        group_sessions.pop(sid, None)
+        return
+    session["questions"] = questions
+    session["index"] = 0
+    session["state"] = "running"
+    session["running"] = True
+    session["sent_msgs"] = session.get("sent_msgs") or []
+    session["players"] = session.get("players") or {}
+    session["answered"] = session.get("answered") or {}
+    global needs_save
+    needs_save = True
+    start_text = (
+        f"✨🌿 *Horticulture Master Prime* ⭐✨\n"
+        f"🔴 *LIVE QUIZ STARTED*\n\n"
+        f"📚 *{escape_markdown(quiz.get('subject', 'Uncategorized'))}*\n"
+        f"📌 *{escape_markdown(quiz.get('topic', 'General'))}*\n"
+        f"❓ Questions: *{len(questions)}* · ⏱ {quiz.get('timer', 30)}s each\n"
+        f"🎯 Marking: *+{quiz.get('mark_correct', 4):g} / {quiz.get('mark_wrong', -1):g}*\n\n"
+        f"🟢 *First question coming… Good luck!*"
+    )
+    if message:
+        try:
+            await message.edit_text(start_text, parse_mode="Markdown")
+            session["sent_msgs"].append(message.message_id)
+        except Exception:
+            try:
+                m = await context.bot.send_message(session["chat_id"], start_text, parse_mode="Markdown")
+                session["sent_msgs"].append(m.message_id)
+            except Exception:
+                pass
+    elif session.get("lobby_msg_id"):
+        try:
+            await context.bot.edit_message_text(
+                chat_id=session["chat_id"],
+                message_id=session["lobby_msg_id"],
+                text=start_text,
+                parse_mode="Markdown"
+            )
+            session["sent_msgs"].append(session["lobby_msg_id"])
+        except Exception:
+            try:
+                m = await context.bot.send_message(session["chat_id"], start_text, parse_mode="Markdown")
+                session["sent_msgs"].append(m.message_id)
+            except Exception:
+                pass
+    await asyncio.sleep(0.8)
+    await send_effect(context, session["chat_id"], "quiz_start")
+    asyncio.create_task(send_group_question(sid, context))
+
+def get_question_timer(quiz, idx, q):
+    if q.get("timer"):
+        try:
+            return int(q["timer"])
+        except Exception:
+            pass
+    return int(quiz.get("timer", 30))
+
+async def send_group_question(sid, context):
+    """Send next quiz poll safely – length limits, valid options, retries."""
+    global needs_save
+    session = group_sessions.get(sid)
+    if not session or not session.get("running"):
+        return
+    questions = session.get("questions") or []
+    idx = session.get("index", 0)
+    try:
+        if idx >= len(questions):
+            await finish_group(sid, context)
+            return
+        q = questions[idx]
+        quiz = quizzes.get(session.get("quiz_id")) or {}
+        q_timer = max(5, min(600, get_question_timer(quiz, idx, q)))
+
+        options = [str(x).strip()[:100] for x in (q.get("options") or []) if str(x).strip()]
+        if len(options) < 2:
+            logger.error(f"Q{idx+1} has <2 options – skipping")
+            session["index"] = idx + 1
+            await send_group_question(sid, context)
+            return
+        if len(options) > 10:
+            options = options[:10]
+        correct = int(q.get("correct", 0))
+        if correct < 0 or correct >= len(options):
+            correct = 0
+
+        qtext = str(q.get("question", "Question")).strip()
+        tag_line = f"✨ 🏷 ❰ {q['tag']} ❱ ✨\n" if q.get("tag") else ""
+        tagged_text = tag_line + qtext
+        # Telegram poll question max ~300 chars
+        poll_question = f"Q{idx + 1}/{len(questions)}: {tagged_text}"
+        needs_separate = (
+            q.get("photo") or
+            len(poll_question) > 280 or
+            "\n" in qtext or
+            len(qtext) > 180
+        )
+        if needs_separate:
+            body = f"📝 *Q{idx + 1}/{len(questions)}*\n{tag_line}{qtext}"
+            if q.get("photo"):
+                try:
+                    m1 = await context.bot.send_photo(
+                        session["chat_id"], q["photo"],
+                        caption=body[:1024], parse_mode="Markdown"
+                    )
+                    session.setdefault("sent_msgs", []).append(m1.message_id)
+                except Exception:
+                    try:
+                        m1 = await context.bot.send_photo(
+                            session["chat_id"], q["photo"],
+                            caption=f"Q{idx + 1}/{len(questions)}\n{tagged_text}"[:1024]
+                        )
+                        session.setdefault("sent_msgs", []).append(m1.message_id)
+                    except Exception as e:
+                        logger.error(f"Photo send failed: {e}")
+            else:
+                try:
+                    m1 = await context.bot.send_message(session["chat_id"], body, parse_mode="Markdown")
+                    session.setdefault("sent_msgs", []).append(m1.message_id)
+                except Exception:
+                    try:
+                        m1 = await context.bot.send_message(
+                            session["chat_id"], f"Q{idx + 1}/{len(questions)}\n{tagged_text}"
+                        )
+                        session.setdefault("sent_msgs", []).append(m1.message_id)
+                    except Exception as e:
+                        logger.error(f"Question text send failed: {e}")
+            poll_question = f"Q{idx + 1}/{len(questions)}: Select the correct option."
+        else:
+            poll_question = poll_question[:300]
+
+        explanation = str(q.get("explanation") or "Correct Answer!")[:200]
+        max_retries = 3
+        sent = False
+        for attempt in range(max_retries):
+            try:
+                poll = await context.bot.send_poll(
+                    chat_id=session["chat_id"],
+                    question=poll_question[:300],
+                    options=options,
+                    type="quiz",
+                    correct_option_id=correct,
+                    explanation=explanation,
+                    open_period=int(q_timer),
+                    is_anonymous=False
+                )
+                active_polls[poll.poll.id] = {"sid": sid, "index": idx}
+                session["active_poll"] = poll.poll.id
+                session["question_start"] = time.time()
+                session.setdefault("sent_msgs", []).append(poll.message_id)
+                session["timer_task"] = asyncio.create_task(group_timer(sid, context, q_timer))
+                needs_save = True
+                sent = True
+                # One compact extend-time button under the poll
+                if system_data.get("feat_extend_time", True):
+                    try:
+                        ext = await context.bot.send_message(
+                            session["chat_id"],
+                            f"⏱️ Q{idx + 1}/{len(questions)} · +{EXTEND_TIME_SECONDS}s for {EXTEND_TIME_COST} coins",
+                            reply_markup=InlineKeyboardMarkup([[
+                                InlineKeyboardButton(
+                                    f"➕ +{EXTEND_TIME_SECONDS}s ({EXTEND_TIME_COST}🪙)",
+                                    callback_data=f"extend_time|{sid}"
+                                )
+                            ]])
+                        )
+                        session["sent_msgs"].append(ext.message_id)
+                        session["extend_msg_id"] = ext.message_id
+                    except Exception:
+                        pass
+                break
+            except RetryAfter as e:
+                logger.warning(f"Flood control {e.retry_after}s")
+                await asyncio.sleep(e.retry_after + 1)
+            except Exception as e:
+                logger.error(f"Poll send attempt {attempt + 1}: {e}")
+                # shorten question further and retry
+                poll_question = f"Q{idx + 1}/{len(questions)}: Choose option"
+                await asyncio.sleep(1.5)
+        if not sent:
+            logger.error(f"Skipping Q{idx + 1} after failed polls")
+            session["index"] = idx + 1
+            await asyncio.sleep(1)
+            await send_group_question(sid, context)
+    except Exception as e:
+        logger.error(f"Critical send_group_question: {e}")
+        try:
+            await context.bot.send_message(
+                session["chat_id"],
+                "⚠️ Quiz error — finishing and saving scores…"
+            )
+        except Exception:
+            pass
+        await finish_group(sid, context)
+
+async def group_timer(sid, context, seconds):
+    try:
+        await asyncio.sleep(seconds + 0.5)
+        session = group_sessions.get(sid)
+        if not session or not session.get("running"):
+            return
+        await asyncio.sleep(3)
+        session = group_sessions.get(sid)
+        if not session or not session.get("running"):
+            return
+        session["index"] += 1
+        await send_group_question(sid, context)
+    except asyncio.CancelledError:
+        pass
+    except Exception as e:
+        logger.error("Timer Error: %s", e)
+
+async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global needs_save, system_data
+    answer = update.poll_answer
+    if await is_banned(answer.user.id):
+        return
+    uid = answer.user.id
+    # Everyone in group can play after joining channel (admin can turn channel force off)
+    if system_data.get("feat_channel_force", True):
+        if not await is_channel_member(context, uid):
+            try:
+                await context.bot.send_message(
+                    uid,
+                    f"⚠️ *To play Live Quiz, join our official channel first.*\n\n"
+                    f"📢 {CHANNEL_LINK}\n\n"
+                    f"After joining, answer again. Name appears in report only if you are a channel member.\n\n"
+                    f"*Horticulture Master Prime* ⭐",
+                    parse_mode="Markdown",
+                    disable_web_page_preview=True
+                )
+            except Exception:
+                pass
+            return
+    # Guest: 1 free live quiz then Prime (admin toggle feat_guest_one_free)
+    if system_data.get("feat_guest_one_free", True):
+        if uid != ADMIN_ID and not await is_premium(uid) and uid not in approved_users:
+            u = ensure_user(uid, answer.user.full_name)
+            if u.get("guest_live_played", 0) >= 1:
+                try:
+                    await context.bot.send_message(
+                        uid,
+                        f"⭐ *Free trial used!*\n\n"
+                        f"You already played *1 free live quiz* as guest.\n"
+                        f"Join *Horticulture Master Prime* ⭐ to keep playing.\n\n"
+                        f"• *{STARS_PRIME_COST} Telegram Stars* → Buy Prime\n"
+                        f"• Or contact Admin @{ADMIN_USERNAME}\n\n"
+                        f"Send /start for options.",
+                        parse_mode="Markdown"
+                    )
+                except Exception:
+                    pass
+                return
+    info = active_polls.get(answer.poll_id)
+    if not info:
+        return
+    sid = info["sid"]
+    session = group_sessions.get(sid)
+    if not session:
+        return
+    idx = info.get("index", session["index"])
+    if idx >= len(session["questions"]):
+        return
+    q = session["questions"][idx]
+    quiz = quizzes.get(session["quiz_id"], {})
+    quiz_subject = quiz.get("subject", "Uncategorized")
+    answered = session.setdefault("answered", {})
+    poll_users = answered.setdefault(answer.poll_id, [])
+    if uid in poll_users:
+        return
+    poll_users.append(uid)
+    player = session["players"].setdefault(str(uid), {
+        "name": answer.user.full_name,
+        "score": 0, "correct": 0, "wrong": 0,
+        "fast_count": 0, "answered": 0, "time_taken": 0.0,
+        "question_results": []
+    })
+    player["name"] = answer.user.full_name
+    player["answered"] += 1
+    time_spent = time.time() - session.get("question_start", time.time())
+    player["time_taken"] += time_spent
+    uid_str = str(uid)
+    ensure_user(uid, answer.user.full_name)
+    users_data[uid_str]["name"] = answer.user.full_name
+    topic_stats = users_data[uid_str].setdefault("topic_stats", {})
+    if quiz_subject not in topic_stats:
+        topic_stats[quiz_subject] = {"correct": 0, "wrong": 0}
+    selected = answer.option_ids[0] if answer.option_ids else -1
+    option_list = q.get("options", [])
+    correct_idx = int(q.get("correct", 0))
+    player.setdefault("question_results", []).append({
+        "number": int(idx) + 1,
+        "question": str(q.get("question", "")),
+        "tag": str(q.get("tag", "")),
+        "selected_idx": selected,
+        "selected_option": option_list[selected] if 0 <= selected < len(option_list) else "",
+        "correct_idx": correct_idx,
+        "correct_option": option_list[correct_idx] if 0 <= correct_idx < len(option_list) else "",
+        "correct": selected == correct_idx,
+        "seconds": round(time_spent, 2),
+        "explanation": str(q.get("explanation", "")),
+    })
+    if selected == q["correct"]:
+        player["correct"] += 1
+        player["score"] += session["mark_correct"]
+        topic_stats[quiz_subject]["correct"] += 1
+        if system_data.get("feat_speed_bonus", True) and time_spent <= SPEED_BONUS_TIME:
+            player["fast_count"] += 1
+    else:
+        player["wrong"] += 1
+        player["score"] += session["mark_wrong"]
+        topic_stats[quiz_subject]["wrong"] += 1
+        # store for revision pack
+        try:
+            wb = users_data[uid_str].setdefault("wrong_bank", [])
+            wb.append({"q": q.get("question", "")[:200], "topic": quiz_subject, "t": time.time()})
+            users_data[uid_str]["wrong_bank"] = wb[-50:]
+        except Exception:
+            pass
+    needs_save = True
+    await send_effect(context, session["chat_id"], "correct" if selected == q["correct"] else "wrong")
+
+async def delayed_delete_task(chat_id, msg_ids, delay_seconds, context):
+    if delay_seconds > 0:
+        await asyncio.sleep(delay_seconds)
+        for msg_id in msg_ids:
+            try:
+                await context.bot.delete_message(chat_id=chat_id, message_id=msg_id)
+                await asyncio.sleep(0.4)
+            except Exception:
+                pass
+
+async def send_with_retry(context, chat_id, text=None, document=None, **kwargs):
+    max_retries = 3
+    for attempt in range(max_retries):
+        try:
+            if text:
+                await context.bot.send_message(chat_id=chat_id, text=text, **kwargs)
+            elif document:
+                doc_msg = await context.bot.send_document(chat_id=chat_id, document=document, **kwargs)
+                return doc_msg
+            return True
+        except NetworkError as e:
+            if attempt < max_retries - 1:
+                await asyncio.sleep(3)
+            else:
+                logger.error(f"Failed to send after {max_retries} attempts: {e}")
+        except Exception as e:
+            logger.error(f"Unexpected error in send_with_retry: {e}")
+            return False
+    return False
+
+ACHIEVEMENT_DEFINITIONS = {
+    "first_quiz": ("First Quiz", "played", 1),
+    "100_questions": ("Century Solver", "questions_solved", 100),
+    "500_questions": ("Question Master", "questions_solved", 500),
+    "perfect_score": ("Perfect Score", "perfect_score", 1),
+    "seven_day_streak": ("7-Day Streak", "streak", 7),
+    "thirty_day_streak": ("30-Day Streak", "streak", 30),
+    "quiz_master": ("Quiz Master", "played", 25),
+    "prime_scholar": ("Prime Scholar", "prime", 1),
+    "topper": ("Topper", "topper", 1),
+}
+
+def get_user_level(xp):
+    thresholds = system_data.setdefault("level_thresholds", {"Scholar": 100, "Expert": 500, "Master": 1500, "Prime Legend": 3000})
+    level = "Beginner"
+    for label, threshold in sorted(thresholds.items(), key=lambda item: int(item[1])):
+        if int(xp or 0) >= int(threshold): level = label
+    return level
+
+def award_eligible_achievements(user, perfect_score=False, topper=False):
+    if not system_data.get("feat_gamification", True):
+        return []
+    enabled = system_data.setdefault("achievement_status", {})
+    badges = user.setdefault("achievements", [])
+    unlocked = []
+    for key, (title, metric, threshold) in ACHIEVEMENT_DEFINITIONS.items():
+        enabled.setdefault(key, True)
+        if not enabled[key] or key in badges: continue
+        value = {"perfect_score": int(perfect_score), "prime": int(user.get("is_premium") or user.get("stars_prime")), "topper": int(topper)}.get(metric, user.get(metric, 0))
+        if int(value or 0) >= threshold:
+            badges.append(key)
+            unlocked.append(title)
+    return unlocked
+
+def build_quiz_attempt_record(quiz, session, player):
+    """Create a durable per-user quiz attempt, including unanswered questions."""
+    questions = session.get("questions", [])
+    answered_by_number = {}
+    for item in player.get("question_results", []):
+        try:
+            answered_by_number[int(item.get("number", 0))] = item
+        except (TypeError, ValueError):
+            continue
+    details = []
+    for index, question in enumerate(questions, 1):
+        answer = answered_by_number.get(index)
+        options = question.get("options", [])
+        correct_idx = int(question.get("correct", 0))
+        correct_option = options[correct_idx] if 0 <= correct_idx < len(options) else ""
+        if answer:
+            selected_idx = int(answer.get("selected_idx", -1))
+            selected_option = answer.get("selected_option", "")
+            is_correct = bool(answer.get("correct", selected_idx == correct_idx))
+            status = "Correct" if is_correct else "Wrong"
+            seconds = answer.get("seconds", "")
+        else:
+            selected_option = ""
+            status = "Unanswered"
+            seconds = ""
+        details.append({
+            "number": index,
+            "tag": str(question.get("tag", "")),
+            "question": str(question.get("question", "")),
+            "selected_option": selected_option,
+            "correct_option": correct_option,
+            "status": status,
+            "seconds": seconds,
+            "explanation": str(question.get("explanation", "")),
+        })
+    answered = int(player.get("answered", 0))
+    correct = int(player.get("correct", 0))
+    wrong = int(player.get("wrong", 0))
+    total = len(questions)
+    return {
+        "session_id": str(session.get("session_id", "")),
+        "quiz_id": str(session.get("quiz_id", "")),
+        "timestamp": time.time(),
+        "title": str(quiz.get("title", quiz.get("topic", "Quiz"))),
+        "category": str(quiz.get("subject", "Uncategorized")),
+        "topic": str(quiz.get("topic", "General")),
+        "date": datetime.datetime.now(IST_TZ).strftime("%d %b %Y %I:%M %p"),
+        "mode": "Direct Polls" if session.get("direct") else "Live Quiz",
+        "score": float(player.get("score", 0)),
+        "correct": correct,
+        "wrong": wrong,
+        "unanswered": max(0, total - answered),
+        "accuracy": round((correct / total * 100) if total else 0, 1),
+        "fast": int(player.get("fast_count", 0)),
+        "time_seconds": round(float(player.get("time_taken", 0)), 2),
+        "questions": details,
+    }
+
+
+async def finish_group(sid, context):
+    """End quiz + reward referrals + rich leaderboard + MS Word."""
+    global needs_save, system_data
+    session = group_sessions.pop(sid, None)
+    if not session or not session.get("running"):
+        return
+    session["running"] = False
+    needs_save = True
+    await force_remove_session_db(sid)
+    try:
+        task = session.get("timer_task")
+        if task and task != asyncio.current_task():
+            task.cancel()
+        for pid, pinfo in list(active_polls.items()):
+            if pinfo.get("sid") == sid:
+                active_polls.pop(pid, None)
+        quiz = quizzes.get(session["quiz_id"])
+        if not quiz:
+            return
+        players = session.get("players", {})
+        quiz_lb = quiz.setdefault("leaderboard", [])
+        now_ist = datetime.datetime.now(IST_TZ)
+        today_ist = now_ist.date().isoformat()
+        current_month = now_ist.strftime("%Y-%m")
+        if "quiz_days" not in system_data:
+            system_data["quiz_days"] = []
+        if today_ist not in system_data["quiz_days"]:
+            system_data["quiz_days"].append(today_ist)
+            system_data["quiz_days"].sort()
+        valid_days = system_data["quiz_days"]
+
+        for uid, p in players.items():
+            uid_str = str(uid)
+            u_data = ensure_user(int(uid), p["name"])
+            session["session_id"] = sid
+            u_data.setdefault("quiz_history", []).append(build_quiz_attempt_record(quiz, session, p))
+            if u_data.get("last_month") != current_month:
+                u_data["monthly_xp"] = 0
+                u_data["monthly_played"] = 0
+                u_data["last_month"] = current_month
+            last_play = u_data.get("last_play_date", "")
+            old_level = get_user_level(u_data.get("xp", 0))
+            streak_bonus = 0
+            if last_play != today_ist:
+                try:
+                    previous_day = datetime.date.fromisoformat(last_play)
+                    consecutive = (now_ist.date() - previous_day).days == 1
+                except Exception:
+                    consecutive = False
+                u_data["streak"] = int(u_data.get("streak", 0)) + 1 if consecutive else 1
+                u_data["last_play_date"] = today_ist
+                if system_data.get("feat_gamification", True) and u_data["streak"] in (7, 30):
+                    streak_bonus = 25 if u_data["streak"] == 7 else 100
+                    u_data["coins"] = int(u_data.get("coins", 0)) + streak_bonus
+            u_data["xp"] += p["score"]
+            u_data["played"] += 1
+            u_data["monthly_xp"] += p["score"]
+            u_data["monthly_played"] += 1
+            u_data["correct_answers"] = u_data.get("correct_answers", 0) + p["correct"]
+            u_data["wrong_answers"] = u_data.get("wrong_answers", 0) + p["wrong"]
+            u_data["questions_solved"] = int(u_data.get("questions_solved", 0)) + p["correct"] + p["wrong"]
+            u_data["fast_answers"] = u_data.get("fast_answers", 0) + p.get("fast_count", 0)
+            u_data["last_quiz_title"] = quiz.get("title", "Unknown Quiz")
+            u_data["last_quiz_score"] = p["score"]
+            u_data["last_quiz_correct"] = p["correct"]
+            u_data["last_quiz_wrong"] = p["wrong"]
+            new_level = get_user_level(u_data.get("xp", 0))
+            unlocked = award_eligible_achievements(
+                u_data,
+                perfect_score=(p.get("correct", 0) == len(session.get("questions", [])) and p.get("wrong", 0) == 0),
+                topper=(bool(players) and p.get("score", 0) == max(player.get("score", 0) for player in players.values()) and p.get("correct", 0) > 0),
+            )
+            if unlocked or new_level != old_level or streak_bonus:
+                notice = []
+                if unlocked: notice.append("🏅 Unlocked: " + ", ".join(unlocked))
+                if new_level != old_level: notice.append(f"⭐ New level: {new_level}")
+                if streak_bonus: notice.append(f"🔥 {u_data['streak']}-day streak reward: +{streak_bonus} coins")
+                try: await context.bot.send_message(int(uid), "\n".join(notice))
+                except Exception: pass
+                if unlocked: await send_effect(context, int(uid), "achievement")
+                if streak_bonus: await send_effect(context, int(uid), "daily_bonus")
+
+            # Guest free live count (1 free then Prime)
+            try:
+                uid_int = int(uid)
+            except Exception:
+                uid_int = 0
+            if system_data.get("feat_guest_one_free", True):
+                if uid_int != ADMIN_ID and not (str(uid) in premium_members and premium_members[str(uid)].get("status") == "active"):
+                    if uid_int not in approved_users:
+                        prev = u_data.get("guest_live_played", 0)
+                        u_data["guest_live_played"] = prev + 1
+                        if prev == 0:
+                            try:
+                                await context.bot.send_message(
+                                    uid_int,
+                                    f"✅ *Free live quiz completed!*\n\n"
+                                    f"Next live quizzes need *Horticulture Master Prime* ⭐\n"
+                                    f"Pay *{STARS_PRIME_COST} Stars* or contact @{ADMIN_USERNAME}\n"
+                                    f"Send /start",
+                                    parse_mode="Markdown"
+                                )
+                            except Exception:
+                                pass
+
+            # ---- REFERRAL REWARD ----
+            if system_data.get("feat_referral", True) and u_data.get("referred_by") and not u_data.get("referral_rewarded"):
+                if u_data.get("played", 0) >= REFERRAL_MIN_QUIZ_TO_REWARD:
+                    ref_uid = str(u_data["referred_by"])
+                    if ref_uid in users_data:
+                        referrer = users_data[ref_uid]
+                        referrer["coins"] = referrer.get("coins", 0) + REFERRAL_REWARD_COINS
+                        referrer["referrals_count"] = referrer.get("referrals_count", 0) + 1
+                        u_data["referral_rewarded"] = True
+                        needs_save = True
+                        try:
+                            await context.bot.send_message(
+                                int(ref_uid),
+                                f"🎉 *Congratulations!*\n\n"
+                                f"Your friend *{clean_markdown_name(p['name'])}* joined using your invite link and played a quiz.\n"
+                                f"You received *{REFERRAL_REWARD_COINS} coins*!\n\n"
+                                f"🪙 Your total coins: {referrer['coins']}",
+                                parse_mode="Markdown"
+                            )
+                            await send_effect(context, int(ref_uid), "referral")
+                        except Exception:
+                            pass
+
+            existing = next((x for x in quiz_lb if str(x.get("user")) == str(uid)), None)
+            if existing:
+                if p["score"] > existing["score"]:
+                    existing["score"] = p["score"]
+                    existing["name"] = p["name"]
+            else:
+                quiz_lb.append({"user": int(uid), "name": p["name"], "score": p["score"]})
+
+        quiz_lb.sort(key=lambda x: x.get("score", 0), reverse=True)
+        needs_save = True
+
+        ranking = [{
+            "uid": uid, "name": p["name"], "score": p["score"],
+            "correct": p.get("correct", 0), "wrong": p.get("wrong", 0),
+            "fast": p.get("fast_count", 0), "time": p.get("time_taken", 0.0)
+        } for uid, p in players.items()]
+        ranking.sort(key=lambda x: (-x["score"], x["time"]))
+
+        # ---- DETAILED CHAT LEADERBOARD (with options) ----
+        mode = system_data.get("default_leaderboard_mode", "top10")
+        show_count = 10 if mode == "top10" else (20 if mode == "top20" else len(ranking))
+        show_count = min(show_count, len(ranking))
+
+        lines = [
+            "🏁 *QUIZ FINISHED!*",
+            "",
+            f"✨🌿 *Horticulture Master Prime* ⭐✨",
+            f"📚 *{escape_markdown(quiz.get('subject', 'Uncategorized'))}* - *{escape_markdown(quiz.get('topic', 'General'))}*",
+            f"❓ Questions: *{len(session['questions'])}*",
+            f"⏱ Timer: *{quiz.get('timer', 30)}s* | Marking: *+{quiz.get('mark_correct', 4):g} / {quiz.get('mark_wrong', -1):g}*",
+            f"👥 Participants: *{len(ranking)}*",
+            "",
+            f"🏆 *LEADERBOARD (Top {show_count})*",
+            ""
+        ]
+        for rank, p in enumerate(ranking[:show_count], 1):
+            medal = "🥇" if rank == 1 else "🥈" if rank == 2 else "🥉" if rank == 3 else f"{rank}."
+            star = ""
+            try:
+                pud = users_data.get(str(p["uid"]), {})
+                if pud.get("stars_prime") or (str(p["uid"]) in premium_members and premium_members[str(p["uid"])].get("status") == "active"):
+                    star = " ⭐"
+            except Exception:
+                pass
+            lines.append(
+                f"{medal} {clean_markdown_name(p['name'])}{star} — *{p['score']:g} pts*\n"
+                f"   ✅{p['correct']} ❌{p['wrong']} ⚡{p['fast']} ⏱{format_time(p['time'])}"
+            )
+        lines.append("")
+        lines.append("📄 Full detailed report (with all participants, marking, times) is in the MS Word file below.")
+        lines.append("")
+        lines.append("✨ *Horticulture Master Prime* ⭐")
+        lines.append("_Conducted by Horticulture Master Team_")
+
+        await send_with_retry(context, session["chat_id"], text="\n".join(lines), parse_mode="Markdown")
+
+        # buttons for more views
+        if len(ranking) > 10:
+            kb = InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("Top 10", callback_data=f"lbview|{sid}|10"),
+                    InlineKeyboardButton("Top 20", callback_data=f"lbview|{sid}|20"),
+                    InlineKeyboardButton("All", callback_data=f"lbview|{sid}|all")
+                ]
+            ])
+            # store ranking temporarily is hard; just inform
+            await context.bot.send_message(
+                session["chat_id"],
+                "Want different ranking view? (Admin can change default in Admin Control)",
+                reply_markup=kb
+            )
+
+    except Exception as e:
+        logger.error(f"Error during finish_group calculations: {e}")
+
+    # MS Word report
+    await send_effect(context, session["chat_id"], "quiz_complete")
+    await send_effect(context, session["chat_id"], "leaderboard")
+    if system_data.get("feat_ms_word_reports", True):
+        await send_effect(context, session["chat_id"], "report_card")
+        try:
+            await create_word_report(session, quiz, ranking, context)
+        except Exception as e:
+            logger.error(f"Failed to call create_word_report: {e}")
+
+    try:
+        end_msg = quiz.get("end_message", "")
+        if end_msg:
+            await send_with_retry(context, session["chat_id"], text=end_msg, parse_mode="Markdown")
+        auto_del_val = quiz.get("auto_delete", 0)
+        delay_secs = int(auto_del_val) if isinstance(auto_del_val, (int, float, str)) and str(auto_del_val).isdigit() else 0
+        if delay_secs > 0:
+            asyncio.create_task(delayed_delete_task(session["chat_id"], session.get("sent_msgs", []), delay_secs, context))
+    except Exception as e:
+        logger.error(f"Error during final cleanup: {e}")
+    split_id = quiz.get("split_id")
+    split_cfg = system_data.get("quiz_splits", {}).get(split_id) if split_id else None
+    current_part = int(quiz.get("split_part", 0) or 0)
+    if split_cfg and split_cfg.get("auto_continue") and current_part < len(split_cfg.get("part_ids", [])):
+        next_index = current_part
+        ranges = split_cfg.get("ranges", [])
+        countdown = max(0, int(split_cfg.get("countdown_seconds", 0)))
+        split_cfg["group_id"] = session["chat_id"]
+        pending = system_data.setdefault("pending_split_runs", [])
+        pending[:] = [job for job in pending if not (job.get("split_id") == split_id and job.get("part_number") == next_index and job.get("chat_id") == session["chat_id"])]
+        pending.append({"split_id": split_id, "part_number": next_index, "chat_id": session["chat_id"], "due_at": time.time() + countdown})
+        if next_index < len(ranges):
+            first, last = ranges[next_index]
+            notice = f"🎯 Part {current_part} completed. Next: Part {current_part+1}, Questions {first}–{last}."
+            notice += f"\n⏳ Starting in {countdown} seconds." if countdown else "\nThe next part will start shortly."
+            try: await context.bot.send_message(session["chat_id"], notice)
+            except Exception: pass
+    needs_save = True
+
+# =========================================================
+# MS WORD REPORT (rich)
+# =========================================================
+
+def set_cell_background(cell, hex_color):
+    try:
+        from docx.oxml import parse_xml
+        from docx.oxml.ns import nsdecls
+        shading_elm = parse_xml(r'<w:shd {} w:fill="{}"/>'.format(nsdecls("w"), hex_color))
+        cell._tc.get_or_add_tcPr().append(shading_elm)
+    except Exception:
+        pass
+
+def add_hyperlink(paragraph, text, url):
+    try:
+        from docx.opc.constants import RELATIONSHIP_TYPE
+        from docx.oxml.shared import OxmlElement, qn
+        part = paragraph.part
+        r_id = part.relate_to(url, RELATIONSHIP_TYPE.HYPERLINK, is_external=True)
+        hyperlink = OxmlElement("w:hyperlink")
+        hyperlink.set(qn("r:id"), r_id)
+        new_run = OxmlElement("w:r")
+        rPr = OxmlElement("w:rPr")
+        c = OxmlElement("w:color")
+        c.set(qn("w:val"), "0563C1")
+        rPr.append(c)
+        u = OxmlElement("w:u")
+        u.set(qn("w:val"), "single")
+        rPr.append(u)
+        new_run.append(rPr)
+        text_node = OxmlElement("w:t")
+        text_node.text = text
+        new_run.append(text_node)
+        hyperlink.append(new_run)
+        paragraph._p.append(hyperlink)
+    except Exception:
+        paragraph.add_run(f"{text} ({url})")
+
+def add_hyperlinked_picture(paragraph, image_path, width, url):
+    """Add an image with an external hyperlink relationship in DOCX."""
+    if not image_path or not os.path.isfile(image_path):
+        return False
+    try:
+        from docx.oxml import OxmlElement
+        from docx.oxml.ns import qn
+        from docx.opc.constants import RELATIONSHIP_TYPE
+        run = paragraph.add_run()
+        run.add_picture(image_path, width=width)
+        rel_id = paragraph.part.relate_to(url, RELATIONSHIP_TYPE.HYPERLINK, is_external=True)
+        link = OxmlElement("w:hyperlink")
+        link.set(qn("r:id"), rel_id)
+        paragraph._p.remove(run._r)
+        link.append(run._r)
+        paragraph._p.append(link)
+        return True
+    except Exception as exc:
+        logger.warning("Could not hyperlink document image: %s", exc)
+        return False
+
+def document_url_for_target(target, title_contains):
+    for link in get_document_settings().get("links", []):
+        if link.get("enabled", True) and target in link.get("targets", []) and title_contains.lower() in link.get("title", "").lower():
+            return link.get("url", "")
+    defaults = {"whatsapp": WHATSAPP_LINK, "channel": CHANNEL_LINK, "group": GROUP_LINK}
+    return defaults.get(title_contains.lower(), "")
+
+def sync_create_word_report(quiz, session_questions, ranking):
+    try:
+        from docx import Document
+        from docx.shared import Inches, Pt, RGBColor
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from docx.enum.table import WD_TABLE_ALIGNMENT
+    except ImportError:
+        return None
+    try:
+        doc = Document()
+        document_cfg = get_document_settings()
+        report_cfg = document_cfg["types"]["word_report"]
+        student_cfg = document_cfg["types"]["student_report_card"]
+        assets = document_cfg["assets"]
+        try:
+            section = doc.sections[0]
+            margin = float(report_cfg.get("margin_inches", 0.7))
+            section.top_margin = section.bottom_margin = section.left_margin = section.right_margin = Inches(margin)
+            header = section.header
+            header_para = header.paragraphs[0]
+            header_para.text = report_cfg.get("header", "Horticulture Master Prime")
+            header_para.style.font.color.rgb = RGBColor.from_string(report_cfg.get("heading_color", "006400"))
+            header_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        except Exception:
+            pass
+
+        try:
+            doc.styles["Normal"].font.name = report_cfg.get("font", "Calibri")
+            doc.styles["Normal"].font.size = Pt(int(report_cfg.get("font_size", 11)))
+        except Exception:
+            pass
+        logo_file = assets.get("main_logo") or None
+        stamp_file = assets.get("verified_signature") or None
+
+        p_logo = doc.add_paragraph()
+        p_logo.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        if logo_file:
+            try:
+                r_logo = p_logo.add_run()
+                r_logo.add_picture(logo_file, width=Inches(2.0))
+            except Exception:
+                pass
+        branding_file = assets.get("report_branding")
+        if branding_file and os.path.isfile(branding_file):
+            p_branding = doc.add_paragraph()
+            p_branding.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            try: p_branding.add_run().add_picture(branding_file, width=Inches(4.5))
+            except Exception: pass
+
+        p_title = doc.add_paragraph()
+        p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run_title = p_title.add_run(report_cfg.get("title", "Horticulture Master Prime Full Quiz Report") + " ⭐\n")
+        run_title.font.size = Pt(int(report_cfg.get("font_size", 11)) + 15)
+        run_title.font.bold = True
+        run_title.font.color.rgb = RGBColor.from_string(report_cfg.get("heading_color", "006400"))
+
+        table_banner = doc.add_table(rows=1, cols=1)
+        table_banner.alignment = WD_TABLE_ALIGNMENT.CENTER
+        cell_banner = table_banner.rows[0].cells[0]
+        set_cell_background(cell_banner, "006400")
+        p_banner = cell_banner.paragraphs[0]
+        p_banner.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run_banner = p_banner.add_run("FULL QUIZ REPORT CARD")
+        run_banner.font.size = Pt(16)
+        run_banner.font.bold = True
+        run_banner.font.color.rgb = RGBColor(255, 255, 255)
+
+        doc.add_paragraph()
+
+        meta_table = doc.add_table(rows=6, cols=4)
+        meta_table.alignment = WD_TABLE_ALIGNMENT.CENTER
+        current_date = datetime.datetime.now(IST_TZ).strftime("%d %b %Y")
+        current_time = datetime.datetime.now(IST_TZ).strftime("%I:%M %p")
+        m_data = [
+            ("Category", quiz.get("subject", "Uncategorized"), "Topic", quiz.get("topic", "General")),
+            ("Total Questions", str(len(session_questions)), "Quiz Mode", "Live Quiz"),
+            ("Timer / Q", f"{quiz.get('timer', 30)} Seconds", "Date", current_date),
+            ("Time", current_time, "Marking Correct", f"+{quiz.get('mark_correct', 4):g}"),
+            ("Marking Wrong", f"{quiz.get('mark_wrong', -1):g}", "Speed Bonus", f"≤ {SPEED_BONUS_TIME}s"),
+            ("Participants", str(len(ranking)), "", "")
+        ]
+        for i, row_data in enumerate(m_data):
+            row = meta_table.rows[i]
+            r1 = row.cells[0].paragraphs[0].add_run(row_data[0] + " :" if row_data[0] else "")
+            r1.bold = True
+            row.cells[1].paragraphs[0].add_run(str(row_data[1]))
+            r2 = row.cells[2].paragraphs[0].add_run(row_data[2] + " :" if row_data[2] else "")
+            r2.bold = True
+            row.cells[3].paragraphs[0].add_run(str(row_data[3]))
+
+        doc.add_paragraph()
+
+        table = doc.add_table(rows=1, cols=8)
+        table.alignment = WD_TABLE_ALIGNMENT.CENTER
+        headers = ["Rank", "Name", "Score", "Correct", "Wrong", "Fast", "Time", "%"]
+        for i, title in enumerate(headers):
+            p = table.rows[0].cells[i].paragraphs[0]
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            r = p.add_run(title)
+            r.font.bold = True
+            r.font.size = Pt(9)
+            r.font.color.rgb = RGBColor(255, 255, 255)
+            set_cell_background(table.rows[0].cells[i], "006400")
+
+        total_questions = max(len(session_questions), 1)
+        for rank, p in enumerate(ranking, 1):
+            cells = table.add_row().cells
+            percentage = round((p["correct"] / total_questions) * 100, 2)
+            values = [str(rank), str(p["name"]), str(p["score"]), str(p["correct"]), str(p["wrong"]), str(p["fast"]), format_time(p['time']), f"{percentage}%"]
+            for i, val in enumerate(values):
+                para = cells[i].paragraphs[0]
+                para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                run = para.add_run(val)
+                run.font.size = Pt(9)
+                if i == 2:
+                    run.font.bold = True
+                    run.font.color.rgb = RGBColor(0, 100, 0)
+                if rank % 2 == 0:
+                    set_cell_background(cells[i], "F5F5F5")
+
+        doc.add_paragraph()
+        footer_table = doc.add_table(rows=1, cols=3)
+        footer_table.alignment = WD_TABLE_ALIGNMENT.CENTER
+        cell_sum = footer_table.rows[0].cells[0]
+        set_cell_background(cell_sum, "F0F5F1")
+        p_sum = cell_sum.paragraphs[0]
+        p_sum.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_sum.add_run("SUMMARY").bold = True
+        highest_score = max([p["score"] for p in ranking]) if ranking else 0
+        avg_score = sum([p["score"] for p in ranking]) / len(ranking) if ranking else 0
+        sum_p = cell_sum.add_paragraph(f"\nTotal Participants: {len(ranking)}\nTotal Questions: {total_questions}\nHighest Score: {highest_score}\nAverage Score: {avg_score:.2f}")
+        for r in sum_p.runs:
+            r.font.color.rgb = RGBColor(0, 0, 0)
+
+        cell_sig = footer_table.rows[0].cells[1]
+        cell_sig.vertical_alignment = 1
+        p_seal = cell_sig.add_paragraph()
+        p_seal.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        if stamp_file:
+            try:
+                r_stamp = p_seal.add_run()
+                r_stamp.add_picture(stamp_file, width=Inches(1.5))
+                p_seal.add_run("\n")
+            except Exception:
+                pass
+        run_cond = p_seal.add_run("Conducted by\n")
+        run_cond.font.size = Pt(12)
+        run_team = p_seal.add_run("Horticulture Master Team")
+        run_team.font.size = Pt(11)
+        run_team.font.bold = True
+        run_team.font.color.rgb = RGBColor(0, 100, 0)
+
+        cell_note = footer_table.rows[0].cells[2]
+        set_cell_background(cell_note, "F0F5F1")
+        p_note = cell_note.paragraphs[0]
+        p_note.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_note.add_run("RULES & NOTE").bold = True
+        note_p = cell_note.add_paragraph(
+            f"\n• Fast Answer: within {SPEED_BONUS_TIME} seconds.\n"
+            f"• Marking: +{quiz.get('mark_correct', 4):g} correct, {quiz.get('mark_wrong', -1):g} wrong.\n"
+            f"• Keep learning and keep growing!"
+        )
+        for r in note_p.runs:
+            r.font.color.rgb = RGBColor(0, 0, 0)
+
+        doc.add_page_break()
+        p2 = doc.add_paragraph()
+        p2.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        if logo_file:
+            try:
+                r_logo2 = p2.add_run()
+                r_logo2.add_picture(logo_file, width=Inches(2.0))
+                p2.add_run("\n")
+            except Exception:
+                pass
+        r2 = p2.add_run(student_cfg.get("title", "JOIN OUR OFFICIAL PLATFORMS") + "\n\n")
+        r2.font.size = Pt(18)
+        r2.font.bold = True
+        r2.font.color.rgb = RGBColor(0, 100, 0)
+
+        def add_link_section(title, desc, url):
+            p = doc.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            r = p.add_run(f"{title}\n")
+            r.font.bold = True
+            r.font.size = Pt(13)
+            r_desc = p.add_run(f"{desc}\n")
+            add_hyperlink(p, url, url)
+            p.add_run("\n")
+
+        whatsapp_url = document_url_for_target("word_report", "whatsapp") or document_url_for_target("student_report_card", "whatsapp")
+        qr_path = assets.get("whatsapp_qr")
+        if qr_path and os.path.isfile(qr_path) and whatsapp_url:
+            p_qr = doc.add_paragraph()
+            p_qr.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            add_hyperlinked_picture(p_qr, qr_path, Inches(1.6), whatsapp_url)
+            p_caption = doc.add_paragraph()
+            p_caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            add_hyperlink(p_caption, student_cfg.get("qr_caption", "Join Horticulture Master Official WhatsApp Group"), whatsapp_url)
+        for link in document_cfg.get("links", []):
+            if not link.get("enabled", True) or not ({"word_report", "student_report_card"} & set(link.get("targets", []))):
+                continue
+            add_link_section(link.get("title", "Link"), "Open link", link.get("url", ""))
+        verified = doc.add_paragraph()
+        verified.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        verified.add_run("Verified By\nHorticulture Master\n").bold = True
+        if stamp_file and os.path.isfile(stamp_file):
+            try: verified.add_run().add_picture(stamp_file, width=Inches(1.2))
+            except Exception: pass
+        if report_cfg.get("watermark"):
+            doc.add_paragraph(report_cfg["watermark"]).alignment = WD_ALIGN_PARAGRAPH.CENTER
+        if report_cfg.get("footer"):
+            doc.sections[0].footer.paragraphs[0].text = report_cfg["footer"]
+
+        output = BytesIO()
+        doc.save(output)
+        output.seek(0)
+        return output
+    except Exception as e:
+        logger.error(f"Sync Docx Gen error: {e}")
+        return None
+
+def sync_create_student_report_card(uid):
+    """Build an individual Word report card with its own branding settings."""
+    if not HAS_DOCX:
+        return None
+    try:
+        from docx import Document
+        from docx.shared import Inches, Pt, RGBColor
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        user = users_data.get(str(uid), {})
+        cfg = get_document_settings()["types"]["student_report_card"]
+        assets = get_document_settings()["assets"]
+        is_prime = str(uid) in premium_members or user.get("is_premium", False)
+        accent = "A87900" if is_prime else cfg.get("heading_color", "006400")
+        doc = Document()
+        section = doc.sections[0]
+        margin = float(cfg.get("margin_inches", 0.7))
+        section.top_margin = section.bottom_margin = section.left_margin = section.right_margin = Inches(margin)
+        try:
+            doc.styles["Normal"].font.name = cfg.get("font", "Calibri")
+            doc.styles["Normal"].font.size = Pt(int(cfg.get("font_size", 11)))
+        except Exception:
+            pass
+        header = section.header.paragraphs[0]
+        header.text = cfg.get("header", "Horticulture Master Prime")
+        header.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        header.runs[0].font.color.rgb = RGBColor.from_string(accent)
+        logo = assets.get("main_logo")
+        if logo and os.path.isfile(logo):
+            p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.add_run().add_picture(logo, width=Inches(1.6))
+        branding = assets.get("report_branding")
+        if branding and os.path.isfile(branding):
+            p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.add_run().add_picture(branding, width=Inches(4.6))
+        title = doc.add_paragraph(); title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = title.add_run(cfg.get("title", "Student Report Card")); run.bold = True
+        run.font.size = Pt(int(cfg.get("font_size", 11)) + 12); run.font.color.rgb = RGBColor.from_string(accent)
+        doc.add_paragraph(f"Student: {user.get('name', 'Student')}")
+        if user.get("username"): doc.add_paragraph(f"Telegram: @{user['username']}")
+        doc.add_paragraph(f"College: {user.get('college', 'Not set')}")
+        doc.add_paragraph(f"Membership: {'Prime Scholar' if is_prime else 'Member'}")
+        topics = user.get("topic_stats", {})
+        correct = sum(int(v.get("correct", 0)) for v in topics.values())
+        wrong = sum(int(v.get("wrong", 0)) for v in topics.values())
+        attempted = correct + wrong
+        total_questions = int(user.get("questions_solved", attempted))
+        accuracy = (100 * correct / attempted) if attempted else 0
+        stats = doc.add_table(rows=0, cols=2)
+        stats.style = "Light Shading Accent 1"
+        for label, value in [("Quizzes played", user.get("played", 0)), ("Questions solved", total_questions),
+                             ("Correct", correct), ("Incorrect", wrong), ("Attempted", attempted),
+                             ("Accuracy", f"{accuracy:.1f}%"), ("Coins", user.get("coins", 0)),
+                              ("XP", user.get("xp", 0)), ("Current streak", user.get("streak", 0))]:
+            cells = stats.add_row().cells; cells[0].text = str(label); cells[1].text = str(value)
+        doc.add_heading("Topic Performance", level=2)
+        for topic, data in sorted(topics.items(), key=lambda item: item[0].lower()):
+            t_correct = int(data.get("correct", 0)); t_wrong = int(data.get("wrong", 0))
+            t_attempted = t_correct + t_wrong
+            doc.add_paragraph(f"{topic}: {t_correct}/{t_attempted} correct ({(100*t_correct/t_attempted):.1f}% accuracy)" if t_attempted else f"{topic}: no attempts", style="List Bullet")
+        attempts = ensure_user_quiz_history(uid)
+        if attempts:
+            doc.add_heading("Quiz History", level=2)
+            history_table = doc.add_table(rows=1, cols=7)
+            history_table.style = "Light Shading Accent 1"
+            for cell, label in zip(history_table.rows[0].cells, ["Date", "Category", "Topic", "Score", "Correct", "Wrong", "Accuracy"]):
+                cell.text = label
+            for attempt in reversed(attempts):
+                cells = history_table.add_row().cells
+                accuracy = attempt.get("accuracy")
+                values = [attempt.get("date", ""), attempt.get("category", ""), attempt.get("topic", ""),
+                          str(attempt.get("score", 0)), str(attempt.get("correct", 0) if attempt.get("correct") is not None else "—"),
+                          str(attempt.get("wrong", 0) if attempt.get("wrong") is not None else "—"),
+                          f"{accuracy:.1f}%" if accuracy is not None else "—"]
+                for cell, value in zip(cells, values):
+                    cell.text = str(value)
+            doc.add_paragraph("Question level answers, skipped questions, and explanations are available in the Quiz History XLSX export.")
+        doc.add_page_break()
+        doc.add_heading("Connect with Horticulture Master", level=1)
+        qr_path = assets.get("whatsapp_qr")
+        whatsapp_url = document_url_for_target("student_report_card", "whatsapp")
+        if qr_path and os.path.isfile(qr_path) and whatsapp_url:
+            p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            add_hyperlinked_picture(p, qr_path, Inches(1.5), whatsapp_url)
+            p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            add_hyperlink(p, cfg.get("qr_caption", "Join Horticulture Master Official WhatsApp Group"), whatsapp_url)
+        for link in get_document_settings().get("links", []):
+            if link.get("enabled", True) and "student_report_card" in link.get("targets", []):
+                p = doc.add_paragraph(); add_hyperlink(p, link.get("title", "Link"), link.get("url", ""))
+        verified = doc.add_paragraph(); verified.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        verified.add_run("Verified By\nHorticulture Master\n").bold = True
+        verify_image = assets.get("verified_signature")
+        if verify_image and os.path.isfile(verify_image):
+            verified.add_run().add_picture(verify_image, width=Inches(1.2))
+        if cfg.get("footer"): section.footer.paragraphs[0].text = cfg["footer"]
+        out = BytesIO(); doc.save(out); out.seek(0); return out
+    except Exception as exc:
+        logger.error("Student report card generation failed: %s", exc)
+        return None
+
+async def create_word_report(session, quiz, ranking, context):
+    output = await asyncio.to_thread(sync_create_word_report, quiz, session["questions"], ranking)
+    if not output:
+        try:
+            await context.bot.send_message(session["chat_id"], "⚠️ MS Word report could not be generated (python-docx missing?).")
+        except Exception:
+            pass
+        return
+    topic_clean = re.sub(r'\W+', '_', quiz.get("topic", "Report"))[:20]
+    filename = f"HM_Prime_{topic_clean}.docx"
+    output.name = filename
+    await send_with_retry(
+        context,
+        session["chat_id"],
+        document=output,
+        filename=filename,
+        caption=(
+            f"📄 *Horticulture Master Prime — Full Report*\n\n"
+            f"👥 Participants: {len(ranking)}\n"
+            f"🏆 Complete Leaderboard + Marking + Time included\n\n"
+            f"Conducted by *Horticulture Master Team*"
+        ),
+        parse_mode="Markdown",
+        read_timeout=600, write_timeout=600, connect_timeout=120
+    )
+
+def watermark_pil_image(img_bytes):
+    try:
+        img = Image.open(BytesIO(img_bytes)).convert("RGBA")
+        txt = Image.new('RGBA', img.size, (255, 255, 255, 0))
+        draw = ImageDraw.Draw(txt)
+        w, h = img.size
+        text = "© Horticulture Master Prime ⭐"
+        draw.text((w / 4, h - (h / 10)), text, fill=(0, 100, 0, 180))
+        out = Image.alpha_composite(img, txt).convert("RGB")
+        buf = BytesIO()
+        out.save(buf, format="JPEG")
+        return buf.getvalue()
+    except Exception:
+        return img_bytes
+
+def sync_generate_word_doc(quiz, downloaded_photos):
+    try:
+        from docx import Document
+        from docx.shared import Inches, Pt, RGBColor
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        doc = Document()
+        doc_settings = get_document_settings()
+        cfg = doc_settings["types"]["word_question_bank"]
+        assets = doc_settings["assets"]
+        try:
+            section = doc.sections[0]
+            margin = float(cfg.get("margin_inches", 0.7))
+            section.top_margin = section.bottom_margin = section.left_margin = section.right_margin = Inches(margin)
+            header = section.header
+            header_para = header.paragraphs[0]
+            header_para.text = cfg.get("header", "Horticulture Master Prime")
+            header_para.style.font.color.rgb = RGBColor.from_string(cfg.get("heading_color", "006400"))
+            header_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        except Exception:
+            pass
+        try:
+            doc.styles["Normal"].font.name = cfg.get("font", "Calibri")
+            doc.styles["Normal"].font.size = Pt(int(cfg.get("font_size", 11)))
+        except Exception:
+            pass
+        logo_file = assets.get("main_logo") or None
+        if logo_file:
+            p_logo = doc.add_paragraph()
+            p_logo.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            r_logo = p_logo.add_run()
+            r_logo.add_picture(logo_file, width=Inches(2.0))
+        p_title = doc.add_paragraph()
+        p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run_title = p_title.add_run(cfg.get("title", "Horticulture Master Prime Question Bank") + " ⭐\n")
+        run_title.font.size = Pt(int(cfg.get("font_size", 11)) + 13)
+        run_title.font.bold = True
+        run_title.font.color.rgb = RGBColor.from_string(cfg.get("heading_color", "006400"))
+        doc.add_paragraph(f"Category: {quiz.get('subject', 'General')}")
+        doc.add_paragraph(f"Topic: {quiz.get('topic', 'Quiz')}")
+        doc.add_paragraph(f"Total Questions: {len(quiz['questions'])}\n")
+        for idx, q in enumerate(quiz['questions']):
+            if q.get("tag"):
+                p_tag = doc.add_paragraph()
+                p_tag.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                tag_run = p_tag.add_run(f"✨ 🏷 ❰ {q['tag']} ❱ ✨")
+                tag_run.bold = True
+                tag_run.font.color.rgb = RGBColor.from_string(cfg.get("heading_color", "006400"))
+            p_q = doc.add_paragraph()
+            r_q = p_q.add_run(f"Q{idx + 1}. {q['question']}")
+            r_q.font.bold = True
+            if q.get('photo') and q['photo'] in downloaded_photos:
+                try:
+                    img_bytes = downloaded_photos[q['photo']]
+                    wm_img_bytes = watermark_pil_image(img_bytes)
+                    doc.add_picture(BytesIO(wm_img_bytes), width=Inches(3.5))
+                except Exception as e:
+                    logger.error(f"Failed to embed photo: {e}")
+            for opt_idx, opt in enumerate(q['options']):
+                p_opt = doc.add_paragraph(f"   {chr(65 + opt_idx)}) {opt}")
+                if cfg.get("include_answers", True) and opt_idx == q['correct']:
+                    p_opt.runs[0].font.bold = True
+                    p_opt.runs[0].font.color.rgb = RGBColor(0, 128, 0)
+            exp = q.get('explanation', '')
+            if cfg.get("include_explanations", True) and exp and exp != "No explanation provided.":
+                p_exp = doc.add_paragraph()
+                r_exp = p_exp.add_run(f"Explanation: {exp}")
+                r_exp.font.italic = True
+                r_exp.font.color.rgb = RGBColor(100, 100, 100)
+            doc.add_paragraph()
+        doc.add_page_break()
+        final = doc.add_paragraph()
+        final.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        whatsapp_url = document_url_for_target("word_question_bank", "whatsapp")
+        qr_path = assets.get("whatsapp_qr")
+        if qr_path and whatsapp_url:
+            add_hyperlinked_picture(final, qr_path, Inches(1.8), whatsapp_url)
+        caption = cfg.get("qr_caption", "Join Horticulture Master Official WhatsApp Group")
+        p_caption = doc.add_paragraph()
+        p_caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        if whatsapp_url:
+            add_hyperlink(p_caption, caption, whatsapp_url)
+        else:
+            p_caption.add_run(caption)
+        if whatsapp_url:
+            p_click = doc.add_paragraph()
+            p_click.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            add_hyperlink(p_click, "Click to Join WhatsApp", whatsapp_url)
+        signature = assets.get("question_signature")
+        if signature and os.path.isfile(signature):
+            p_sig = doc.add_paragraph()
+            p_sig.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            p_sig.add_run().add_picture(signature, width=Inches(1.5))
+        if cfg.get("watermark"):
+            doc.add_paragraph(cfg["watermark"]).alignment = WD_ALIGN_PARAGRAPH.CENTER
+        if cfg.get("footer"):
+            doc.sections[0].footer.paragraphs[0].text = cfg["footer"]
+        output = BytesIO()
+        doc.save(output)
+        output.seek(0)
+        return output
+    except Exception as e:
+        logger.error(f"Sync Docx Gen error: {e}")
+        return None
+
+def sync_generate_pdf_question_bank(quiz):
+    """Generate an independently styled PDF question bank with a linked final-page QR."""
+    if not HAS_REPORTLAB:
+        return None
+    try:
+        from xml.sax.saxutils import escape
+        from reportlab.lib import colors
+        from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.units import inch
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image as RLImage, PageBreak, Table, TableStyle, Flowable
+        cfg = get_document_settings()["types"]["pdf_question_bank"]
+        assets = get_document_settings()["assets"]
+        margin = float(cfg.get("margin_inches", 0.7)) * inch
+        output = BytesIO()
+        doc = SimpleDocTemplate(output, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=margin, bottomMargin=margin)
+        heading_hex = "#" + cfg.get("heading_color", "006400")
+        body_hex = "#" + cfg.get("body_color", "202020")
+        styles = getSampleStyleSheet()
+        title_style = ParagraphStyle("HMPTitle", parent=styles["Title"], fontName=cfg.get("font", "Helvetica"), fontSize=int(cfg.get("font_size", 11)) + 12, textColor=colors.HexColor(heading_hex), alignment=TA_CENTER, spaceAfter=12)
+        body_style = ParagraphStyle("HMPBody", parent=styles["BodyText"], fontName=cfg.get("font", "Helvetica"), fontSize=int(cfg.get("font_size", 11)), textColor=colors.HexColor(body_hex), leading=int(cfg.get("font_size", 11)) * 1.35, spaceAfter=5)
+        story = []
+        logo = assets.get("main_logo")
+        if logo and os.path.isfile(logo):
+            logo_flowable = RLImage(logo, width=1.5*inch, height=1.5*inch, kind="proportional")
+            logo_flowable.hAlign = "CENTER"
+            story.extend([logo_flowable, Spacer(1, 8)])
+        story.append(Paragraph(escape(cfg.get("title", "Horticulture Master Prime Question Bank")), title_style))
+        story.append(Paragraph(f"Category: {escape(str(quiz.get('subject', 'General')))}", body_style))
+        story.append(Paragraph(f"Topic: {escape(str(quiz.get('topic', 'Quiz')))}", body_style))
+        story.append(Paragraph(f"Total Questions: {len(quiz.get('questions', []))}", body_style))
+        story.append(Spacer(1, 12))
+        for index, question in enumerate(quiz.get("questions", []), 1):
+            if question.get("tag"):
+                story.append(Paragraph(f"<b>✨ 🏷 ❰ {escape(str(question['tag']))} ❱ ✨</b>", body_style))
+            story.append(Paragraph(f"<b>Q{index}. {escape(str(question.get('question', ''))).replace(chr(10), '<br/>')}</b>", body_style))
+            for option_idx, option in enumerate(question.get("options", [])):
+                option_text = f"&nbsp;&nbsp;{chr(65+option_idx)}) {escape(str(option))}"
+                if cfg.get("include_answers", True) and option_idx == question.get("correct"):
+                    option_text = f"<font color='#008000'><b>{option_text} ✓</b></font>"
+                story.append(Paragraph(option_text, body_style))
+            explanation = question.get("explanation", "")
+            if cfg.get("include_explanations", True) and explanation and explanation != "No explanation provided.":
+                story.append(Paragraph(f"<i>Explanation: {escape(str(explanation))}</i>", body_style))
+            story.append(Spacer(1, 9))
+        story.append(PageBreak())
+        story.append(Spacer(1, 0.8*inch))
+        story.append(Paragraph("Join Horticulture Master", ParagraphStyle("JoinTitle", parent=title_style, fontSize=16)))
+        whatsapp_url = document_url_for_target("pdf_question_bank", "whatsapp")
+        qr_path = assets.get("whatsapp_qr")
+        if qr_path and os.path.isfile(qr_path):
+            class ClickableImage(RLImage):
+                def __init__(self, filename, url, size):
+                    super().__init__(filename, width=size, height=size, kind="proportional")
+                    self.url = url
+                    self.hAlign = "CENTER"
+                def draw(self):
+                    RLImage.draw(self)
+                    if self.url:
+                        self.canv.linkURL(self.url, (0, 0, self.drawWidth, self.drawHeight), relative=1, thickness=0)
+            qr = ClickableImage(qr_path, whatsapp_url, 1.6*inch)
+            story.extend([qr, Spacer(1, 8)])
+        caption = escape(cfg.get("qr_caption", "Join Horticulture Master Official WhatsApp Group"))
+        if whatsapp_url:
+            story.append(Paragraph(f"<link href='{escape(whatsapp_url)}' color='blue'>{caption}</link>", ParagraphStyle("QRCapt", parent=body_style, alignment=TA_CENTER)))
+            story.append(Paragraph(f"<link href='{escape(whatsapp_url)}' color='blue'>Click to Join WhatsApp</link>", ParagraphStyle("QRLink", parent=body_style, alignment=TA_CENTER)))
+        signature = assets.get("question_signature")
+        if signature and os.path.isfile(signature):
+            sig = RLImage(signature, width=1.4*inch, height=0.5*inch, kind="proportional")
+            sig.hAlign = "RIGHT"
+            story.extend([Spacer(1, 0.5*inch), sig])
+        def page_decor(canvas, page):
+            canvas.saveState()
+            canvas.setFillColor(colors.HexColor(heading_hex))
+            if cfg.get("header"):
+                canvas.setFont(cfg.get("font", "Helvetica"), 8)
+                canvas.drawCentredString(A4[0]/2, A4[1] - margin/2, cfg["header"])
+            if cfg.get("footer"):
+                canvas.setFont(cfg.get("font", "Helvetica"), 8)
+                canvas.drawCentredString(A4[0]/2, margin/2, cfg["footer"])
+            canvas.setFont("Helvetica", 8)
+            canvas.drawRightString(A4[0]-margin, margin/2, str(page))
+            canvas.restoreState()
+        doc.build(story, onFirstPage=page_decor, onLaterPages=page_decor)
+        output.seek(0)
+        return output
+    except Exception as exc:
+        logger.error("PDF question bank generation failed: %s", exc)
+        return None
+
+async def generate_word_doc(quiz, context, chat_id):
+    if not HAS_DOCX:
+        await context.bot.send_message(chat_id, "❌ DOCX support missing.")
+        return
+    m_anim = await context.bot.send_message(chat_id, "⏳ Generating MS Word Document... Please wait.")
+    downloaded_photos = {}
+    for q in quiz.get('questions', []):
+        if q.get('photo'):
+            try:
+                file = await context.bot.get_file(q['photo'])
+                img_bytes = await file.download_as_bytearray()
+                downloaded_photos[q['photo']] = img_bytes
+            except Exception as e:
+                logger.error(f"Could not download photo: {e}")
+    output = await asyncio.to_thread(sync_generate_word_doc, quiz, downloaded_photos)
+    if output:
+        topic_clean = re.sub(r'\W+', '_', quiz.get("topic", "Report"))[:20]
+        filename = f"HM_Prime_QBank_{topic_clean}.docx"
+        try:
+            await context.bot.delete_message(chat_id=chat_id, message_id=m_anim.message_id)
+        except Exception:
+            pass
+        cat = quiz.get("subject", "General")
+        top = quiz.get("topic", "Quiz")
+        await send_with_retry(
+            context, chat_id, document=output, filename=filename,
+            caption=f"📄 *Question Bank*\n\n📚 Category: *{escape_markdown(cat)}*\n📌 Topic: *{escape_markdown(top)}*",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("📢 Forward to Groups", callback_data=f"fw_doc|{filename}")],
+                [InlineKeyboardButton("📢 Forward to Channel", callback_data=f"fw_doc_ch|{filename}")]
+            ])
+        )
+    else:
+        await context.bot.send_message(chat_id, "❌ Failed to generate MS Word file.")
+
+async def generate_pdf_question_bank(quiz, context, chat_id):
+    if not HAS_REPORTLAB:
+        await context.bot.send_message(chat_id, "PDF export requires reportlab. Install the updated requirements.txt.")
+        return
+    result = await asyncio.to_thread(sync_generate_pdf_question_bank, quiz)
+    if not result:
+        await context.bot.send_message(chat_id, "Could not generate the PDF question bank.")
+        return
+    topic = re.sub(r"\W+", "_", quiz.get("topic", "Questions"))[:32]
+    await context.bot.send_document(chat_id, document=result, filename=f"HMP_QBank_{topic}.pdf", caption="PDF Question Bank")
+
+# =========================================================
+# AI QUIZ CREATOR (Gemini – Admin only)
+# =========================================================
+
+async def generate_ai_quiz(uid, topic, count, context, chat_id):
+    """Generate quiz with Gemini + light progress animation."""
+    global needs_save
+    if not HAS_GEMINI:
+        await context.bot.send_message(chat_id, "❌ `google-generativeai` library not installed on server.\nRun: `pip install google-generativeai`")
+        return
+    key = ai_provider_key("gemini")
+    if not key:
+        await context.bot.send_message(chat_id, "❌ Gemini API key not set. Go to Admin Control → Set Gemini Key.")
+        return
+
+    # Light animation frames
+    anim = await context.bot.send_message(chat_id, "🤖 *Connecting to Gemini AI...*", parse_mode="Markdown")
+    await asyncio.sleep(0.5)
+    try:
+        await context.bot.edit_message_text(
+            chat_id=chat_id, message_id=anim.message_id,
+            text=f"🧠 *Thinking about topic:* `{topic}`\n⏳ Preparing {count} questions...",
+            parse_mode="Markdown"
+        )
+    except Exception:
+        pass
+    await asyncio.sleep(0.6)
+
+    try:
+        genai.configure(api_key=key)
+        # Prefer faster flash model; fall back gracefully
+        model_name = (ai_provider_config("gemini") or {}).get("model") or "gemini-2.5-flash"
+        try:
+            model = genai.GenerativeModel(model_name)
+        except Exception:
+            model = genai.GenerativeModel(model_name)
+
+        prompt = (
+            f"Generate exactly {count} high-quality multiple-choice questions for Indian agriculture / horticulture competitive exams "
+            f"(ICAR, state agriculture exams) on the topic: '{topic}'.\n\n"
+            "For EACH question use this EXACT format:\n"
+            "Q1. <question text>\n"
+            "A) option1\n"
+            "B) option2\n"
+            "C) option3\n"
+            "D) option4\n"
+            "Correct Answer: A\n"
+            "Explanation: <short explanation>\n\n"
+            "Do not add any other text. Make questions realistic and useful for students."
+        )
+
+        try:
+            await context.bot.edit_message_text(
+                chat_id=chat_id, message_id=anim.message_id,
+                text="⚡ *Generating questions with AI...*\nPlease wait a few seconds.",
+                parse_mode="Markdown"
+            )
+        except Exception:
+            pass
+
+        response = await asyncio.to_thread(model.generate_content, prompt)
+        text = (response.text or "").strip()
+
+        try:
+            await context.bot.edit_message_text(
+                chat_id=chat_id, message_id=anim.message_id,
+                text="📝 *Parsing & saving questions...*",
+                parse_mode="Markdown"
+            )
+        except Exception:
+            pass
+        await asyncio.sleep(0.4)
+
+        qs = parse_many(text)
+        if not qs:
+            # try a softer parse fallback
+            qs = parse_many(text.replace("Correct Answer:", "Answer:"))
+        if not qs:
+            try:
+                await context.bot.edit_message_text(
+                    chat_id=chat_id, message_id=anim.message_id,
+                    text="❌ AI returned unparseable text.\nTry a simpler topic or fewer questions.",
+                    parse_mode="Markdown"
+                )
+            except Exception:
+                await context.bot.send_message(chat_id, "❌ AI returned unparseable text. Try again.")
+            return
+
+        quiz_id = f"ai_{uid}_{int(time.time() * 1000)}"
+        quizzes[quiz_id] = {
+            "quiz_id": quiz_id,
+            "subject": f"AI Generated – {topic[:40]}",
+            "topic": topic[:60],
+            "title": f"AI – {topic[:40]}",
+            "questions": qs[:count],
+            "timer": 30,
+            "mark_correct": 4,
+            "mark_wrong": -1,
+            "shuffle": "none",
+            "mode": "live",
+            "auto_delete": 0,
+            "schedule_time": "Off",
+            "end_message": "",
+            "owner": uid,
+            "created": time.time(),
+            "leaderboard": [],
+            "ai_generated": True
+        }
+        needs_save = True
+
+        try:
+            await context.bot.edit_message_text(
+                chat_id=chat_id, message_id=anim.message_id,
+                text=(
+                    f"✅ *AI Quiz Created Successfully!*\n\n"
+                    f"📚 Topic: *{escape_markdown(topic)}*\n"
+                    f"❓ Questions: *{len(qs[:count])}*\n\n"
+                    f"You can now edit or share it from My Quizzes."
+                ),
+                parse_mode="Markdown",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("⚙️ Edit This Quiz", callback_data=f"editquiz|{quiz_id}")],
+                    [InlineKeyboardButton("📚 My Quizzes", callback_data="myquizzes")],
+                    [InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")]
+                ])
+            )
+        except Exception:
+            await context.bot.send_message(
+                chat_id,
+                f"✅ *AI Quiz Created!*\n\n📚 Topic: {topic}\n❓ Questions: {len(qs[:count])}",
+                parse_mode="Markdown",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("⚙️ Edit This Quiz", callback_data=f"editquiz|{quiz_id}")],
+                    [InlineKeyboardButton("📚 My Quizzes", callback_data="myquizzes")]
+                ])
+            )
+    except Exception as e:
+        logger.error(f"Gemini error: {e}")
+        try:
+            msg = f"❌ *AI generation failed*\n\n`{str(e)[:180]}`\n\n"
+            msg += "Admin can update the encrypted Gemini credential in AI Providers & Assistant."
+            await context.bot.edit_message_text(
+                chat_id=chat_id, message_id=anim.message_id,
+                text=msg, parse_mode="Markdown"
+            )
+        except Exception:
+            await context.bot.send_message(chat_id, f"❌ AI generation failed: {e}")
+
+# =========================================================
+# DIRECT POLLS + HISTORY + CALLBACKS (core kept + new admin)
+# =========================================================
+
+async def send_direct_polls_task(chat_id, quiz_id, context):
+    global needs_save
+    quiz = quizzes.get(quiz_id)
+    if not quiz:
+        return
+    questions = prepare_quiz_for_run(quiz)
+    sid = f"d_{int(time.time() * 1000)}_{random.randint(100, 999)}"
+    group_sessions[sid] = {
+        "chat_id": chat_id, "quiz_id": quiz_id, "questions": questions,
+        "index": 0, "players": {}, "answered": {}, "running": True,
+        "timer": 3600, "mark_correct": quiz.get("mark_correct", 1),
+        "mark_wrong": quiz.get("mark_wrong", 0), "direct": True, "sent_msgs": []
+    }
+    session = group_sessions[sid]
+    needs_save = True
+    try:
+        m = await context.bot.send_message(
+            chat_id=chat_id,
+            text=(
+                f"✨🌿 *Horticulture Master Prime* ⭐✨\n\n"
+                f"📚 *{escape_markdown(quiz.get('subject', 'Uncategorized'))}* - *{escape_markdown(quiz.get('topic', 'General'))}*\n\n"
+                f"📊 Marking: *+{quiz.get('mark_correct', 1):g} / {quiz.get('mark_wrong', 0):g}*\n\n"
+                f"👇 Quiz Started – Complete all questions."
+            ),
+            parse_mode="Markdown"
+        )
+        session["sent_msgs"].append(m.message_id)
+    except Exception:
+        return
+    sent_count = 0
+    failed_questions = []
+    for idx, q in enumerate(questions):
+        if not session["running"]:
+            break
+        session["question_start"] = time.time()
+        tag_line = f"✨ 🏷 ❰ {q['tag']} ❱ ✨\n" if q.get("tag") else ""
+        tagged_question = tag_line + q["question"]
+        poll_question = f"Q{idx + 1}/{len(questions)}: {tagged_question}"
+        needs_separate_msg = q.get("photo") or len(poll_question) > 250 or '\n' in q['question'] or len(q['question']) > 200
+        if needs_separate_msg:
+            if q.get("photo"):
+                try:
+                    m1 = await context.bot.send_photo(chat_id, q["photo"], caption=f"📝 *Q{idx + 1}/{len(questions)}*\n{escape_markdown(tagged_question)[:1000]}", parse_mode="Markdown")
+                    session["sent_msgs"].append(m1.message_id)
+                except Exception as error:
+                    logger.warning(f"Could not post prompt image for quiz {quiz_id}, Q{idx + 1}: {error}")
+            else:
+                try:
+                    m1 = await context.bot.send_message(chat_id, f"📝 *Q{idx + 1}/{len(questions)}*\n{escape_markdown(tagged_question)}", parse_mode="Markdown")
+                    session["sent_msgs"].append(m1.message_id)
+                except Exception as error:
+                    logger.warning(f"Could not post prompt for quiz {quiz_id}, Q{idx + 1}: {error}")
+            poll_question = f"Q{idx + 1}/{len(questions)}: Select correct option."
+        for attempt_no in range(1, 5):
+            try:
+                poll = await context.bot.send_poll(
+                    chat_id=chat_id, question=poll_question,
+                    options=[str(x)[:100] for x in q["options"]],
+                    type="quiz", correct_option_id=q["correct"],
+                    explanation=q.get("explanation", "Correct Answer!")[:200],
+                    is_anonymous=False
+                )
+                active_polls[poll.poll.id] = {"sid": sid, "index": idx}
+                session["sent_msgs"].append(poll.message_id)
+                sent_count += 1
+                needs_save = True
+                break
+            except RetryAfter as error:
+                retry_wait = max(1, float(getattr(error, "retry_after", 2))) + 1
+                logger.warning(f"Direct poll rate limited for quiz {quiz_id}, Q{idx + 1}; retrying in {retry_wait:.1f}s")
+                await asyncio.sleep(retry_wait)
+            except (NetworkError, TimeoutError, OSError) as error:
+                if attempt_no >= 4:
+                    logger.error(f"Direct poll send failed for quiz {quiz_id}, Q{idx + 1}: {error}")
+                else:
+                    await asyncio.sleep(min(2 ** attempt_no, 8))
+            except Exception as error:
+                logger.error(f"Direct poll send failed for quiz {quiz_id}, Q{idx + 1}: {error}")
+                failed_questions.append(idx + 1)
+                break
+        else:
+            failed_questions.append(idx + 1)
+        # Telegram flood control is handled above; this steady pacing also
+        # prevents long direct-poll batches from overwhelming a group chat.
+        await asyncio.sleep(2.5)
+    try:
+        completion = f"📋 Direct poll upload finished: {sent_count}/{len(questions)} questions posted."
+        if failed_questions:
+            completion += "\n⚠️ Could not post: " + ", ".join(f"Q{x}" for x in failed_questions)
+        result_msg = await context.bot.send_message(chat_id=chat_id, text=completion)
+        session["sent_msgs"].append(result_msg.message_id)
+    except Exception as error:
+        logger.warning(f"Could not send direct poll completion summary for quiz {quiz_id}: {error}")
+    await asyncio.sleep(5)
+    session["session_id"] = sid
+    for player_uid, player in session.get("players", {}).items():
+        try:
+            uid_int = int(player_uid)
+        except (TypeError, ValueError):
+            continue
+        user = ensure_user(uid_int, player.get("name", "Unknown"))
+        quiz_history = user.setdefault("quiz_history", [])
+        quiz_history.append(build_quiz_attempt_record(quiz, session, player))
+        current_month = datetime.datetime.now(IST_TZ).strftime("%Y-%m")
+        if user.get("last_month") != current_month:
+            user["monthly_xp"] = 0
+            user["monthly_played"] = 0
+            user["last_month"] = current_month
+        user["played"] = int(user.get("played", 0)) + 1
+        user["monthly_played"] = int(user.get("monthly_played", 0)) + 1
+        user["correct_answers"] = int(user.get("correct_answers", 0)) + int(player.get("correct", 0))
+        user["wrong_answers"] = int(user.get("wrong_answers", 0)) + int(player.get("wrong", 0))
+        user["questions_solved"] = int(user.get("questions_solved", 0)) + int(player.get("correct", 0)) + int(player.get("wrong", 0))
+        user["fast_answers"] = int(user.get("fast_answers", 0)) + int(player.get("fast_count", 0))
+        user["last_quiz_title"] = quiz.get("title", quiz.get("topic", "Quiz"))
+        user["last_quiz_score"] = float(player.get("score", 0))
+        user["last_quiz_correct"] = int(player.get("correct", 0))
+        user["last_quiz_wrong"] = int(player.get("wrong", 0))
+    needs_save = True
+    auto_del_val = int(quiz.get("auto_delete", 0))
+    delay_secs = auto_del_val if str(auto_del_val).isdigit() else 0
+    if delay_secs > 0:
+        asyncio.create_task(delayed_delete_task(chat_id, session.get("sent_msgs", []), delay_secs, context))
+    group_sessions.pop(sid, None)
+    needs_save = True
+
+async def show_history(update: Update, context: ContextTypes.DEFAULT_TYPE, page: int = 0, filter_cat: str = None):
+    uid = update.effective_user.id
+    is_admin = uid == ADMIN_ID
+    if filter_cat:
+        mine = [(qid, q) for qid, q in quizzes.items() if (str(q.get("owner")) == str(uid) or is_admin) and q.get("subject", "Uncategorized")[:40] == filter_cat]
+        title_text = f"📂 Category: {escape_markdown(filter_cat)}"
+    else:
+        mine = [(qid, q) for qid, q in quizzes.items() if str(q.get("owner")) == str(uid) or is_admin]
+        title_text = "📚 MY QUIZZES (ALL)"
+    target = update.callback_query.message if update.callback_query else update.effective_message
+    if not mine:
+        text = f"{title_text}\n\n❌ No quizzes found here."
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")]])
+        if update.callback_query:
+            await target.edit_text(text, parse_mode="Markdown", reply_markup=markup)
+        else:
+            msg = await target.reply_text(text, parse_mode="Markdown", reply_markup=markup)
+            track_msg(uid, msg.message_id)
+        return
+    mine.reverse()
+    total_pages = max(1, (len(mine) + HISTORY_PAGE_SIZE - 1) // HISTORY_PAGE_SIZE)
+    page = max(0, min(page, total_pages - 1))
+    chunk = mine[page * HISTORY_PAGE_SIZE:(page + 1) * HISTORY_PAGE_SIZE]
+    buttons = [[InlineKeyboardButton(f"📚 {escape_markdown(q.get('subject', 'Uncategorized'))} - {escape_markdown(q.get('topic', 'General'))}"[:40], callback_data=f"quizview|{qid}")] for qid, q in chunk]
+    nav = []
+    if page > 0:
+        nav_data = f"catpage|{page - 1}|{filter_cat}" if filter_cat else f"histpage|{page - 1}"
+        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data=nav_data))
+    if page < total_pages - 1:
+        nav_data = f"catpage|{page + 1}|{filter_cat}" if filter_cat else f"histpage|{page + 1}"
+        nav.append(InlineKeyboardButton("➡️ Next", callback_data=nav_data))
+    if nav:
+        buttons.append(nav)
+    if filter_cat:
+        buttons.append([InlineKeyboardButton("🔙 Categories", callback_data="categories")])
+    buttons.append([InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")])
+    text = f"{title_text} — Page {page + 1}/{total_pages}\n\n👇 Select a quiz."
+    markup = InlineKeyboardMarkup(buttons)
+    if update.callback_query:
+        try:
+            await target.edit_text(text, parse_mode="Markdown", reply_markup=markup)
+        except Exception:
+            msg = await target.reply_text(text, parse_mode="Markdown", reply_markup=markup)
+            track_msg(uid, msg.message_id)
+    else:
+        msg = await target.reply_text(text, parse_mode="Markdown", reply_markup=markup)
+        track_msg(uid, msg.message_id)
+
+async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    is_admin = uid == ADMIN_ID
+    target = update.callback_query.message if update.callback_query else update.effective_message
+    cats = set()
+    for q in quizzes.values():
+        if str(q.get("owner")) == str(uid) or is_admin:
+            cats.add(q.get("subject", "Uncategorized")[:40])
+    cats = sorted(list(cats))
+    if not cats:
+        text = "📂 *BROWSE BY CATEGORY*\n\n❌ You haven't created any quizzes yet."
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")]])
+        await target.edit_text(text, parse_mode="Markdown", reply_markup=markup)
+        return
+    buttons = [[InlineKeyboardButton(f"📁 {cat}", callback_data=f"catview|{cat}")] for cat in cats]
+    buttons.append([InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")])
+    text = "📂 *BROWSE BY CATEGORY*\n\n👇 Select a Subject/Category:"
+    await target.edit_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+
+async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global needs_save, system_data
+    query = update.callback_query
+    await query.answer()
+    uid = query.from_user.id
+    if await is_banned(uid):
+        return
+    data = query.data or ""
+
+    if data == "ai_manager" or data.startswith(("ai_provider|", "ai_key|", "ai_key_delete|", "ai_model|", "ai_base|", "ai_activate|")) or data == "ai_public_toggle":
+        if uid != ADMIN_ID or query.message.chat.type != "private":
+            await query.answer("Admin private chat only.", show_alert=True)
+            return
+        if data == "ai_manager":
+            creation[uid] = {"mode": "done"}
+            await query.edit_message_text("🤖 *AI Providers & Horticulture Master Assistant*\n\nAdd a key in this private admin chat. Keys are encrypted in persistent storage and never displayed. Choose a provider:", parse_mode="Markdown", reply_markup=ai_manager_keyboard())
+            return
+        if data.startswith("ai_provider|"):
+            provider = data.split("|", 1)[1]
+            if provider not in AI_PROVIDER_PRESETS: return
+            cfg = ai_provider_config(provider)
+            state, markup = ai_provider_keyboard(provider)
+            await query.edit_message_text(f"*{cfg['label']}*\nKey: {state}\nModel: `{escape_markdown(cfg.get('model') or 'not set')}`\nEndpoint: `{escape_markdown(cfg.get('base_url') or 'not set')}`", parse_mode="Markdown", reply_markup=markup)
+            return
+        if data.startswith("ai_key|"):
+            provider = data.split("|", 1)[1]
+            if provider not in AI_PROVIDER_PRESETS: return
+            creation[uid] = {"mode": "wait_ai_key", "ai_provider": provider}
+            await query.edit_message_text(f"Send the {AI_PROVIDER_PRESETS[provider]['label']} API key in this private chat. The bot will encrypt it, delete the key message when possible, and never echo it.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Cancel", callback_data="ai_manager")]]))
+            return
+        if data.startswith("ai_key_delete|"):
+            provider = data.split("|", 1)[1]
+            if provider not in AI_PROVIDER_PRESETS: return
+            ai_assistant_settings()["providers"][provider]["encrypted_key"] = ""
+            if ai_assistant_settings().get("active_provider") == provider:
+                ai_assistant_settings()["public_enabled"] = False
+            needs_save = True
+            cfg = ai_provider_config(provider)
+            state, markup = ai_provider_keyboard(provider)
+            await query.edit_message_text(f"*{cfg['label']}*\nKey: {state}\nModel: `{escape_markdown(cfg.get('model') or 'not set')}`\nEndpoint: `{escape_markdown(cfg.get('base_url') or 'not set')}`", parse_mode="Markdown", reply_markup=markup)
+            return
+        if data.startswith("ai_model|"):
+            provider = data.split("|", 1)[1]
+            if provider not in AI_PROVIDER_PRESETS: return
+            creation[uid] = {"mode": "wait_ai_model", "ai_provider": provider}
+            await query.edit_message_text("Send the exact model ID from the provider dashboard.")
+            return
+        if data.startswith("ai_base|"):
+            provider = data.split("|", 1)[1]
+            if provider not in AI_PROVIDER_PRESETS: return
+            creation[uid] = {"mode": "wait_ai_base", "ai_provider": provider}
+            await query.edit_message_text("Send the HTTPS API base URL. For providers using the default endpoint, send the listed value unchanged.")
+            return
+        if data.startswith("ai_activate|"):
+            provider = data.split("|", 1)[1]
+            if provider not in AI_PROVIDER_PRESETS: return
+            ai_assistant_settings()["active_provider"] = provider
+            needs_save = True
+            cfg = ai_provider_config(provider)
+            state, markup = ai_provider_keyboard(provider)
+            await query.edit_message_text(f"*{cfg['label']}*\nKey: {state}\nModel: `{escape_markdown(cfg.get('model') or 'not set')}`\nEndpoint: `{escape_markdown(cfg.get('base_url') or 'not set')}`", parse_mode="Markdown", reply_markup=markup)
+            return
+        settings = ai_assistant_settings()
+        active = settings.get("active_provider")
+        cfg = ai_provider_config(active) if active else None
+        if not settings.get("public_enabled") and (not cfg or not cfg.get("encrypted_key") or not cfg.get("model") or not cfg.get("base_url")):
+            await query.edit_message_text("Select an active provider and configure its key, model and endpoint before enabling public access.", reply_markup=ai_manager_keyboard())
+            return
+        settings["public_enabled"] = not settings.get("public_enabled", False)
+        buttons = system_data.setdefault("public_menu_buttons", [])
+        if settings["public_enabled"] and "assistant" not in buttons:
+            buttons.append("assistant")
+        if not settings["public_enabled"]:
+            system_data["public_menu_buttons"] = [key for key in buttons if key != "assistant"]
+        needs_save = True
+        await query.edit_message_text("🌐 Public access updated. The assistant responds in private chats only; daily usage is limited to 5 requests per user. Public calls may incur charges from the selected provider.", reply_markup=ai_manager_keyboard())
+        return
+
+    if data == "assistant":
+        if query.message.chat.type != "private":
+            await query.answer("Open the bot in private chat to use the assistant.", show_alert=True)
+            return
+        if uid != ADMIN_ID and not ai_assistant_settings().get("public_enabled"):
+            await query.answer("The assistant is private to the admin.", show_alert=True)
+            return
+        creation[uid] = {"mode": "wait_assistant_prompt"}
+        await query.edit_message_text("🌿 *Horticulture Master Assistant*\n\nSend your horticulture question (up to 2,000 characters).", parse_mode="Markdown")
+        return
+
+    if data == "mainmenu":
+        is_prem = await is_premium(uid) or uid == ADMIN_ID
+        await query.edit_message_text(
+            "🌱 *Horticulture Master Prime* v36.0\n\n👇 Select an option:",
+            parse_mode="Markdown", reply_markup=main_menu(uid, is_prem)
+        )
+        return
+
+    if data == "public_menu":
+        await query.edit_message_text(
+            "🌐 *Public / Guest Menu*\n\n"
+            "These features are free for everyone.\n"
+            "Private tools (Create Quiz, Schedule, Broadcast…) need *Prime*.",
+            parse_mode="Markdown",
+            reply_markup=public_menu()
+        )
+        return
+
+    if data == "private_locked":
+        await query.answer(
+            "🔒 Private features are only for Prime members.\nBuy Prime with Stars or contact Admin.",
+            show_alert=True
+        )
+        return
+
+    if data == "show_profile":
+        await profile_cmd(update, context)
+        return
+
+    if data == "my_quiz_history" or data.startswith("quiz_history_page|"):
+        if query.message.chat.type != "private":
+            await query.answer("Open the bot in private chat to view your personal quiz history.", show_alert=True)
+            return
+        page = int(data.split("|", 1)[1]) if "|" in data else 0
+        await show_quiz_history(update, context, page)
+        return
+
+    if data == "my_quiz_export":
+        if query.message.chat.type != "private":
+            await query.answer("Open the bot in private chat to export your personal quiz history.", show_alert=True)
+            return
+        if not ensure_user_quiz_history(uid):
+            await query.answer("No completed quiz attempts are saved yet.", show_alert=True)
+            return
+        report = await asyncio.to_thread(sync_create_user_quiz_xlsx, uid)
+        if report:
+            filename = f"HMP_Quiz_History_{uid}.xlsx"
+            report.name = filename
+            await context.bot.send_document(query.message.chat_id, document=report, filename=filename,
+                                            caption="Your quiz attempts, question answers, and overall totals.")
+            await query.answer("Excel workbook created.")
+        else:
+            await query.answer("Could not generate the Excel workbook.", show_alert=True)
+        return
+
+    if data == "question_search":
+        creation[uid] = {"mode": "wait_question_search"}
+        await query.edit_message_text("🔍 Send a word or phrase to search in approved questions and your own quizzes.")
+        return
+
+    if data == "question_of_day":
+        if not system_data.get("feat_question_of_day", True):
+            await query.answer("Question of the Day is turned off.", show_alert=True)
+            return
+        day_key = datetime.datetime.now(IST_TZ).date().isoformat()
+        pool = [(qid, index, question) for qid, quiz in quizzes.items()
+                if quiz.get("approved", True) or uid == ADMIN_ID
+                for index, question in enumerate(quiz.get("questions", [])) if len(question.get("options", [])) >= 2]
+        if not pool:
+            await query.answer("No approved questions are available yet.", show_alert=True)
+            return
+        qid, index, question = random.Random(day_key).choice(pool)
+        quiz = quizzes[qid]
+        prompt = f"📅 *Question of the Day*\n{escape_markdown(quiz.get('subject',''))} · {escape_markdown(quiz.get('topic',''))}\n\n{escape_markdown(question.get('question',''))}"
+        buttons = [[InlineKeyboardButton(f"{chr(65+i)}) {str(option)[:50]}", callback_data=f"qod_answer|{qid}|{index}|{i}")]
+                   for i, option in enumerate(question.get("options", []))]
+        await query.edit_message_text(prompt, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("qod_answer|"):
+        parts = data.split("|")
+        if len(parts) != 4: return
+        _, qid, index_text, answer_text = parts
+        quiz = quizzes.get(qid)
+        try: question = quiz["questions"][int(index_text)]
+        except (TypeError, KeyError, IndexError, ValueError): return
+        selected = int(answer_text)
+        if selected < 0 or selected >= len(question.get("options", [])): return
+        user = ensure_user(uid, query.from_user.full_name, query.from_user.username)
+        today = datetime.datetime.now(IST_TZ).date().isoformat()
+        previous = user.setdefault("qod_answers", [])
+        token = f"{today}:{qid}:{index_text}"
+        if token in previous:
+            await query.answer("You already answered today's question.", show_alert=True)
+            return
+        previous.append(token); user["qod_answers"] = previous[-30:]
+        correct = int(question.get("correct", 0))
+        is_correct = selected == correct
+        if is_correct and system_data.get("feat_gamification", True):
+            user["xp"] = int(user.get("xp", 0)) + 5
+            user["coins"] = int(user.get("coins", 0)) + 1
+        needs_save = True
+        answer_caption = "✅ Correct" if is_correct else f"❌ Correct answer: {chr(65+correct)}"
+        explanation = str(question.get("explanation", ""))[:180]
+        feedback = f"{answer_caption}\n\n{explanation}"
+        if query.message.chat.type == "private":
+            await query.edit_message_text(feedback)
+        else:
+            await query.answer(feedback[:190], show_alert=True)
+        return
+
+    if data == "student_report_card":
+        if query.message.chat.type != "private":
+            await query.answer("Open the bot in private chat to download your report card.", show_alert=True)
+            return
+        output = await asyncio.to_thread(sync_create_student_report_card, uid)
+        if output:
+            output.name = f"HMP_Student_Report_Card_{uid}.docx"
+            await context.bot.send_document(query.message.chat_id, document=output, filename=output.name, caption="Your personal Horticulture Master report card.")
+        else:
+            await query.answer("Could not generate the report card. Please try again later.", show_alert=True)
+        return
+
+    if data == "daily_challenge":
+        if not system_data.get("feat_daily_challenge", True):
+            await query.answer("Daily challenge disabled.", show_alert=True)
+            return
+        qid = system_data.get("daily_challenge_quiz_id")
+        # fallback: pick latest quiz
+        if not qid or qid not in quizzes:
+            if quizzes:
+                qid = sorted(quizzes.keys(), key=lambda k: quizzes[k].get("created", 0), reverse=True)[0]
+        if not qid or qid not in quizzes:
+            await query.edit_message_text(
+                "📅 *Daily Challenge*\n\nNo quiz available yet. Admin can set one from My Quizzes → set as Daily.",
+                parse_mode="Markdown",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Menu", callback_data="mainmenu")]])
+            )
+            return
+        quiz = quizzes[qid]
+        await query.edit_message_text(
+            f"📅 *Daily Challenge*\n\n"
+            f"📚 {escape_markdown(quiz.get('subject',''))} – {escape_markdown(quiz.get('topic',''))}\n"
+            f"❓ {len(quiz.get('questions',[]))} questions\n\n"
+            f"Share this quiz to a registered group to play live, or use Practice Mode.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("📢 Share / Run in Group", callback_data=f"share|{qid}")],
+                [InlineKeyboardButton("🎯 Practice this quiz", callback_data=f"practice_qid|{qid}")],
+                [InlineKeyboardButton("🔙 Menu", callback_data="mainmenu")]
+            ])
+        )
+        return
+
+    if data == "practice_mode" or data.startswith("practice_qid|"):
+        if not system_data.get("feat_practice_mode", True):
+            await query.answer("Practice mode disabled.", show_alert=True)
+            return
+        qid = None
+        if data.startswith("practice_qid|"):
+            qid = data.split("|", 1)[1]
+        else:
+            # list user quizzes
+            mine = [(qid, q) for qid, q in quizzes.items() if str(q.get("owner")) == str(uid) or uid == ADMIN_ID]
+            if not mine:
+                await query.edit_message_text("🎯 No quizzes yet. Create one first.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙", callback_data="mainmenu")]]))
+                return
+            mine = sorted(mine, key=lambda x: x[1].get("created", 0), reverse=True)[:10]
+            btns = [[InlineKeyboardButton(f"{q.get('subject','Q')[:20]} - {q.get('topic','')[:15]}", callback_data=f"practice_qid|{qid}")] for qid, q in mine]
+            btns.append([InlineKeyboardButton("🔙 Menu", callback_data="mainmenu")])
+            await query.edit_message_text("🎯 *Practice Mode* – pick a quiz (no timer, self-study):", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(btns))
+            return
+        quiz = quizzes.get(qid)
+        if not quiz:
+            await query.answer("Quiz not found", show_alert=True)
+            return
+        # send first 3 questions as text practice
+        lines = [f"🎯 *Practice:* {escape_markdown(quiz.get('title',''))}\n"]
+        for i, q in enumerate(quiz.get("questions", [])[:5], 1):
+            lines.append(f"*Q{i}.* {escape_markdown(q.get('question',''))[:200]}")
+            for j, opt in enumerate(q.get("options", [])):
+                mark = "✅" if j == q.get("correct") else f"{chr(65+j)})"
+                lines.append(f"  {mark} {escape_markdown(str(opt)[:80])}")
+            exp = q.get("explanation") or ""
+            if exp and exp != "No explanation provided.":
+                lines.append(f"  _Exp: {escape_markdown(exp[:120])}_")
+            lines.append("")
+        more = len(quiz.get("questions", [])) - 5
+        if more > 0:
+            lines.append(f"_…+{more} more in full quiz_")
+        text = "\n".join(lines)[:3900]
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("📢 Run Live in Group", callback_data=f"share|{qid}")],
+            [InlineKeyboardButton("🔙 Menu", callback_data="mainmenu")]
+        ]))
+        return
+
+    if data == "revision_pack":
+        u = ensure_user(uid)
+        bank = u.get("wrong_bank") or []
+        if not bank:
+            await query.edit_message_text(
+                "♻️ *Fix My Mistakes*\n\nNo saved wrong answers yet.\nPlay live quizzes — wrong questions will collect here.",
+                parse_mode="Markdown",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Menu", callback_data="mainmenu")]])
+            )
+            return
+        lines = ["♻️ *Your wrong-answer pack*\n"]
+        for i, item in enumerate(bank[-10:], 1):
+            lines.append(f"{i}. {escape_markdown(str(item.get('q',''))[:120])}")
+        await query.edit_message_text("\n".join(lines)[:3900], parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Menu", callback_data="mainmenu")]]))
+        return
+
+    if data == "weak_topics":
+        u = ensure_user(uid)
+        stats = u.get("topic_stats") or {}
+        if not stats:
+            await query.edit_message_text("📉 Play more quizzes to see weak topics.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙", callback_data="mainmenu")]]))
+            return
+        rows = []
+        for top, d in stats.items():
+            cor = d.get("correct", 0)
+            tot = cor + d.get("wrong", 0)
+            if tot >= 3:
+                acc = cor / tot * 100
+                rows.append((top, acc, tot))
+        rows.sort(key=lambda x: x[1])
+        text = "📉 *Weak → Strong topics*\n\n"
+        for top, acc, tot in rows[:10]:
+            text += f"• {escape_markdown(top)}: *{acc:.0f}%* ({tot} Qs)\n"
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙", callback_data="mainmenu")]]))
+        return
+
+    if data == "referral_lb":
+        lb = sorted(users_data.values(), key=lambda x: x.get("referrals_count", 0), reverse=True)
+        text = f"🎁 *Referral Leaderboard*\nReward: *{REFERRAL_REWARD_COINS} coins* / friend\n\n"
+        for i, p in enumerate(lb[:10], 1):
+            if p.get("referrals_count", 0) <= 0:
+                continue
+            text += f"{i}. {clean_markdown_name(p.get('name'))} — `{p.get('referrals_count',0)}` invites\n"
+        text += f"\nYour invites: *{ensure_user(uid).get('referrals_count',0)}* · Coins: *{ensure_user(uid).get('coins',0)}*"
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("🔗 My Invite Link", callback_data="show_invite")],
+            [InlineKeyboardButton("🔙 Menu", callback_data="mainmenu")]
+        ]))
+        return
+
+    if data == "my_bookmarks":
+        u = ensure_user(uid)
+        bm = u.get("bookmarks") or []
+        if not bm:
+            await query.edit_message_text("🔖 No bookmarks yet.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙", callback_data="mainmenu")]]))
+            return
+        text = "🔖 *Bookmarks*\n\n" + "\n".join(f"• {escape_markdown(str(x)[:100])}" for x in bm[-15:])
+        await query.edit_message_text(text[:3900], parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙", callback_data="mainmenu")]]))
+        return
+
+    if data == "set_college":
+        creation[uid] = {"mode": "wait_college", "start_time": time.time()}
+        await query.edit_message_text("🏫 Send your *College / Batch* name (e.g. RVSKVV Indore):", parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]]))
+        return
+
+    if data == "stars_packages":
+        await query.edit_message_text(
+            f"⭐ *Telegram Stars Packages*\n\n"
+            f"• *50★* → 7 days Prime\n"
+            f"• *100★* → 30 days Prime (standard)\n"
+            f"• *250★* → 90 days Prime\n\n"
+            f"Tap below to pay *100★* (1 month). For other packs contact @{ADMIN_USERNAME}.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("⭐ Pay 100 Stars (1 Month)", callback_data="buy_prime_stars")],
+                [InlineKeyboardButton("👤 Contact Admin", url=f"https://t.me/{ADMIN_USERNAME}")],
+                [InlineKeyboardButton("🔙 Menu", callback_data="mainmenu")]
+            ])
+        )
+        return
+
+    if data == "admin_pending_quizzes":
+        if uid != ADMIN_ID:
+            return
+        pending = [(qid, q) for qid, q in quizzes.items() if not q.get("approved", True)]
+        if not pending:
+            await query.edit_message_text("✅ No pending quizzes.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]]))
+            return
+        btns = []
+        for qid, q in pending[:20]:
+            btns.append([InlineKeyboardButton(f"✅ {q.get('title','quiz')[:30]}", callback_data=f"approve_quiz|{qid}")])
+            btns.append([InlineKeyboardButton(f"❌ Reject {qid[-6:]}", callback_data=f"reject_quiz|{qid}")])
+        btns.append([InlineKeyboardButton("🔙 Admin", callback_data="admin_control")])
+        await query.edit_message_text(f"📥 *Pending quizzes:* {len(pending)}", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(btns))
+        return
+
+    if data == "admin_group_health":
+        if uid != ADMIN_ID:
+            return
+        text = "📊 *Group Health*\n\n"
+        if not saved_groups:
+            text += "No groups registered."
+        else:
+            for gid, info in list(saved_groups.items())[:25]:
+                text += f"• {escape_markdown(info.get('title', gid))}\n  🆔 `{gid}`\n"
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]]))
+        return
+
+    if data == "admin_gemini_keys":
+        if uid != ADMIN_ID: return
+        await query.edit_message_text("🤖 *AI Providers & Horticulture Master Assistant*\n\nConfigure providers and submit API keys in this private admin chat. Keys are encrypted and never displayed.", parse_mode="Markdown", reply_markup=ai_manager_keyboard())
+        return
+
+    if data == "admin_rotate_gemini":
+        if uid != ADMIN_ID:
+            return
+        cfg = ai_provider_config("gemini")
+        state, markup = ai_provider_keyboard("gemini")
+        await query.edit_message_text(f"*{cfg['label']}*\nKey: {state}\nModel: `{escape_markdown(cfg.get('model') or 'not set')}`\nEndpoint: `{escape_markdown(cfg.get('base_url') or 'not set')}`", parse_mode="Markdown", reply_markup=markup)
+        return
+
+    if data == "admin_pip_guide":
+        if uid != ADMIN_ID:
+            return
+        await query.edit_message_text(
+            "📦 *Server install commands*\n\n"
+            "```\n"
+            "pip install google-generativeai\n"
+            "pip install python-telegram-bot==21.6\n"
+            "pip install python-docx PyPDF2 pytesseract pillow\n"
+            "```\n"
+            "On PythonAnywhere: open *Bash* console, run the lines, then restart the bot.\n"
+            "Gemini key: paste in chat via Admin → Gemini API Keys.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙", callback_data="admin_gemini_keys")]])
+        )
+        return
+
+
+    if data == "buy_prime_stars":
+        if not system_data.get("feat_stars_prime", True):
+            await query.answer("Stars payment is currently disabled by Admin.", show_alert=True)
+            return
+        # Telegram Stars invoice (XTR)
+        try:
+            from telegram import LabeledPrice
+            prices = [LabeledPrice("Prime Membership – 1 Month", STARS_PRIME_COST)]
+            await context.bot.send_invoice(
+                chat_id=query.message.chat_id,
+                title="Horticulture Master Prime – 1 Month",
+                description="Unlock full features for 1 month (Create Quiz, Live tools, Revision, Reports).",
+                payload=f"prime_{uid}",
+                provider_token="",  # empty for Stars
+                currency="XTR",
+                prices=prices,
+                start_parameter="prime"
+            )
+            await query.answer()
+        except Exception as e:
+            logger.error(f"Stars invoice error: {e}")
+            await query.edit_message_text(
+                f"⭐ *Buy Prime with Telegram Stars*\n\n"
+                f"Cost: *{STARS_PRIME_COST} Stars* for 1 month.\n\n"
+                f"If invoice fails, contact Admin @{ADMIN_USERNAME} and pay via QR / other method.\n"
+                f"Error: `{str(e)[:120]}`",
+                parse_mode="Markdown",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("👤 Contact Admin", url=f"https://t.me/{ADMIN_USERNAME}")],
+                    [InlineKeyboardButton("🔙 Back", callback_data="mainmenu")]
+                ])
+            )
+        return
+
+    if data.startswith("approve_quiz|"):
+        if uid != ADMIN_ID:
+            return
+        qid = data.split("|", 1)[1]
+        if qid in quizzes:
+            quizzes[qid]["approved"] = True
+            needs_save = True
+            owner = quizzes[qid].get("owner")
+            await query.edit_message_text(f"✅ Quiz `{qid}` approved.")
+            try:
+                await context.bot.send_message(owner, f"✅ Your quiz *{escape_markdown(quizzes[qid].get('title',''))}* has been approved by Admin. You can now share it in groups!", parse_mode="Markdown")
+            except Exception:
+                pass
+        return
+
+    if data.startswith("reject_quiz|"):
+        if uid != ADMIN_ID:
+            return
+        qid = data.split("|", 1)[1]
+        if qid in quizzes:
+            title = quizzes[qid].get("title", "")
+            owner = quizzes[qid].get("owner")
+            quizzes.pop(qid, None)
+            needs_save = True
+            await query.edit_message_text(f"❌ Quiz rejected & removed.")
+            try:
+                await context.bot.send_message(owner, f"❌ Your quiz *{escape_markdown(title)}* was not approved by Admin.", parse_mode="Markdown")
+            except Exception:
+                pass
+        return
+
+    if data.startswith("extend_time|"):
+        # User spends coins to extend current question timer
+        if not system_data.get("feat_extend_time", True):
+            await query.answer("Extend Time is disabled by Admin.", show_alert=True)
+            return
+        parts = data.split("|")
+        if len(parts) < 2:
+            return
+        sid = parts[1]
+        session = group_sessions.get(sid)
+        if not session or not session.get("running"):
+            await query.answer("Quiz not running.", show_alert=True)
+            return
+        u = ensure_user(uid)
+        if u.get("coins", 0) < EXTEND_TIME_COST:
+            await query.answer(f"Need {EXTEND_TIME_COST} coins. You have {u.get('coins',0)}.", show_alert=True)
+            return
+        u["coins"] -= EXTEND_TIME_COST
+        needs_save = True
+        # Cancel old timer and start new with extra time
+        task = session.get("timer_task")
+        if task:
+            task.cancel()
+        session["timer_task"] = asyncio.create_task(group_timer(sid, context, EXTEND_TIME_SECONDS))
+        await query.answer(f"✅ +{EXTEND_TIME_SECONDS}s added! (-{EXTEND_TIME_COST} coins)", show_alert=True)
+        try:
+            await context.bot.send_message(
+                session["chat_id"],
+                f"⏱️ *{clean_markdown_name(query.from_user.full_name)}* extended time by *{EXTEND_TIME_SECONDS}s* (spent {EXTEND_TIME_COST} coins)!",
+                parse_mode="Markdown"
+            )
+        except Exception:
+            pass
+        return
+
+    if data == "cancel":
+        await query.edit_message_text("❌ Cancelled.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")]]))
+        return
+
+    if data == "clearchat_main":
+        await clear_chat_action(uid, query.message.chat_id, context)
+        msg = await context.bot.send_message(
+            query.message.chat_id,
+            "🌱 *Horticulture Master Prime* v36.0\n\n👇 Select an option:",
+            parse_mode="Markdown", reply_markup=main_menu(uid)
+        )
+        track_msg(uid, msg.message_id)
+        return
+
+    if data == "verify_channel":
+        if await is_channel_member(context, uid) and await is_required_group_member(context, uid):
+            await query.edit_message_text("✅ Channel and group membership verified! Sending menu...")
+            # re-trigger start logic without deep link
+            context.args = []
+            await start(update, context)
+        else:
+            await query.answer("Pehle channel subscribe karein aur group join karein, phir verify karein.", show_alert=True)
+        return
+
+    if data.startswith("service_mode|"):
+        if uid != ADMIN_ID: return
+        mode = data.split("|", 1)[1]
+        if mode not in ("private_bot", "private_premium", "public"): return
+        system_data["service_mode"] = mode
+        needs_save = True
+        labels = {"private_bot": "Private Bot", "private_premium": "Private + Premium", "public": "Public"}
+        await query.answer(f"Mode: {labels[mode]}", show_alert=True)
+        return
+
+    if data == "show_invite":
+        await invite_cmd(update, context)
+        return
+
+    # ==================== ADMIN CONTROL ====================
+    if data == "anim_manager":
+        if uid != ADMIN_ID:
+            return
+        await query.edit_message_text("🎬 *Animations & Effects Library*", parse_mode="Markdown", reply_markup=animation_manager_keyboard())
+        return
+
+    if data == "anim_master":
+        if uid != ADMIN_ID: return
+        settings = animation_settings()
+        settings["enabled"] = not settings.get("enabled", True)
+        needs_save = True
+        await query.edit_message_text("🎬 *Animations & Effects Library*", parse_mode="Markdown", reply_markup=animation_manager_keyboard())
+        return
+
+    if data.startswith("anim_select|"):
+        if uid != ADMIN_ID: return
+        key = data.split("|", 1)[1]
+        item = animation_settings()["library"].get(key)
+        if not item: return
+        await query.edit_message_text(
+            f"🎬 *{escape_markdown(item.get('name', key))}*\nType: {item.get('type')} · Emoji: {item.get('emoji')}\n"
+            f"State: {'ON' if item.get('enabled') else 'OFF'} · Speed: {item.get('speed')} · Duration: {item.get('duration')}s · Quantity: {item.get('quantity')}\n"
+            f"Direction: {item.get('direction')} · Frequency: {item.get('frequency')}",
+            parse_mode="Markdown", reply_markup=animation_editor_keyboard(key))
+        return
+
+    if data.startswith("anim_preview|"):
+        if uid != ADMIN_ID: return
+        key = data.split("|", 1)[1]
+        item = animation_settings()["library"].get(key)
+        path = render_animation_gif(key, item) if item else None
+        if path:
+            with open(path, "rb") as preview_file:
+                await context.bot.send_animation(query.message.chat_id, animation=preview_file, caption=item.get("caption") or item.get("name"))
+            await query.answer("Preview sent below.")
+        else:
+            await query.answer("GIF preview needs Pillow (install requirements.txt).", show_alert=True)
+        return
+
+    if data.startswith("anim_toggle|"):
+        if uid != ADMIN_ID: return
+        key = data.split("|", 1)[1]
+        item = animation_settings()["library"].get(key)
+        if item:
+            item["enabled"] = not item.get("enabled", True)
+            needs_save = True
+        await query.edit_message_text("🎬 *Animation setting*", parse_mode="Markdown", reply_markup=animation_editor_keyboard(key))
+        return
+
+    if data.startswith("anim_edit|"):
+        if uid != ADMIN_ID: return
+        key = data.split("|", 1)[1]
+        fields = [("type", "Animation type"),
+                  ("emoji", "Emoji"), ("speed", "Speed 0.35–3"), ("duration", "Duration in seconds (1–5)"),
+                  ("quantity", "Quantity (5–45)"), ("direction", "Direction: up/down/left/right"),
+                  ("frequency", "Frequency 0–1"), ("caption", "Caption (send '-' to clear)"),
+                  ("background", "Background: transparent/dark/light")]
+        buttons = [[InlineKeyboardButton(label, callback_data=f"anim_field|{key}|{field}")] for field, label in fields]
+        buttons.append([InlineKeyboardButton("🔙 Back", callback_data=f"anim_select|{key}")])
+        await query.edit_message_text("Choose a setting. Send its new value in the next message:", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("anim_field|"):
+        if uid != ADMIN_ID: return
+        _, key, field = data.split("|", 2)
+        creation[uid] = {"mode": "wait_animation_value", "animation_key": key, "animation_field": field}
+        choices = ", ".join(preset[0] for preset in ANIMATION_PRESETS) if field == "type" else ""
+        prompt = f"Send the new value for {field}: {choices}" if choices else f"Send the new value for {field}:"
+        await query.edit_message_text(prompt, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Cancel", callback_data=f"anim_select|{key}")]]))
+        return
+
+    if data == "anim_add":
+        if uid != ADMIN_ID: return
+        creation[uid] = {"mode": "wait_animation_name"}
+        await query.edit_message_text("Send a short name for the new animation:")
+        return
+
+    if data.startswith("anim_delete|"):
+        if uid != ADMIN_ID: return
+        key = data.split("|", 1)[1]
+        settings = animation_settings()
+        settings["library"].pop(key, None)
+        for event, assigned in list(settings["assignments"].items()):
+            if assigned == key: settings["assignments"][event] = ""
+        try: os.remove(os.path.join(ANIMATION_ASSET_DIR, f"{key}.gif"))
+        except OSError: pass
+        needs_save = True
+        await query.edit_message_text("Animation removed.", reply_markup=animation_manager_keyboard())
+        return
+
+    if data == "anim_assign":
+        if uid != ADMIN_ID: return
+        settings = animation_settings()
+        buttons = []
+        for event, label in ANIMATION_EVENTS.items():
+            assigned = settings["assignments"].get(event)
+            buttons.append([InlineKeyboardButton(f"{label}: {settings['library'].get(assigned, {}).get('name', 'Off')}", callback_data=f"anim_event|{event}")])
+        buttons.append([InlineKeyboardButton("🔙 Library", callback_data="anim_manager")])
+        await query.edit_message_text("Choose an event to assign its animation:", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("anim_event|"):
+        if uid != ADMIN_ID: return
+        event = data.split("|", 1)[1]
+        buttons = [[InlineKeyboardButton("Off", callback_data=f"anim_set|{event}|-")]]
+        buttons.extend([[InlineKeyboardButton(item.get("name", key), callback_data=f"anim_set|{event}|{key}")]
+                        for key, item in animation_settings()["library"].items()])
+        buttons.append([InlineKeyboardButton("🔙 Events", callback_data="anim_assign")])
+        await query.edit_message_text(f"Select the animation for {ANIMATION_EVENTS.get(event, event)}:", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("anim_set|"):
+        if uid != ADMIN_ID: return
+        _, event, key = data.split("|", 2)
+        animation_settings()["assignments"][event] = "" if key == "-" else key
+        needs_save = True
+        query.data = "anim_assign"
+        await callback_handler(update, context)
+        return
+
+    if data == "public_menu_manage":
+        if uid != ADMIN_ID:
+            return
+        selected = set(system_data.get("public_menu_buttons", []))
+        buttons = [[InlineKeyboardButton(
+            f"{'✅' if key in selected else '▫️'} {label}",
+            callback_data=f"public_menu_toggle|{key}")]
+            for key, label in PUBLIC_MENU_CHOICES]
+        buttons.extend([
+            [InlineKeyboardButton("✅ Show all safe buttons", callback_data="public_menu_all")],
+            [InlineKeyboardButton("🔒 Default public buttons", callback_data="public_menu_default")],
+            [InlineKeyboardButton("🔙 Admin Control", callback_data="admin_control")],
+        ])
+        await query.edit_message_text(
+            "🎨 *Public Menu Buttons*\nToggle what regular users can see. Admin and AI controls are not part of this list and remain private.",
+            parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("public_menu_toggle|"):
+        if uid != ADMIN_ID:
+            return
+        key = data.split("|", 1)[1]
+        valid_keys = {choice[0] for choice in PUBLIC_MENU_CHOICES}
+        if key not in valid_keys:
+            return
+        selected = set(system_data.get("public_menu_buttons", []))
+        if key in selected:
+            selected.remove(key)
+        else:
+            selected.add(key)
+        system_data["public_menu_buttons"] = sorted(selected)
+        needs_save = True
+        query.data = "public_menu_manage"
+        await callback_handler(update, context)
+        return
+
+    if data == "public_menu_all":
+        if uid != ADMIN_ID:
+            return
+        system_data["public_menu_buttons"] = [key for key, _ in PUBLIC_MENU_CHOICES]
+        needs_save = True
+        query.data = "public_menu_manage"
+        await callback_handler(update, context)
+        return
+
+    if data == "public_menu_default":
+        if uid != ADMIN_ID:
+            return
+        system_data["public_menu_buttons"] = [
+            "daily_challenge", "question_of_day", "question_search", "practice_mode",
+            "show_rank", "show_profile", "student_report_card", "show_invite",
+            "buy_prime_stars", "stars_packages", "public_menu", "channel_link", "group_link",
+            "admin_contact", "private_locked", "mainmenu"]
+        needs_save = True
+        query.data = "public_menu_manage"
+        await callback_handler(update, context)
+        return
+
+    if data == "admin_menu_manage":
+        if uid != ADMIN_ID or query.message.chat.type != "private":
+            await query.answer("Admin private chat only.", show_alert=True)
+            return
+        selected = set(admin_menu_selection())
+        choices = [InlineKeyboardButton(f"{'✅' if key in selected else '▫️'} {label}", callback_data=f"admin_menu_toggle|{key}")
+                   for key, label in ADMIN_MENU_CHOICES]
+        rows = [choices[i:i + 2] for i in range(0, len(choices), 2)]
+        rows.extend([
+            [InlineKeyboardButton("✅ Put all in Main Menu", callback_data="admin_menu_default")],
+            [InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")],
+        ])
+        await query.edit_message_text(
+            "🎨 *Admin Menu Layout*\n\nToggle buttons to choose what stays on the main menu. Unselected buttons appear under *Other*.",
+            parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(rows)
+        )
+        return
+
+    if data.startswith("admin_menu_toggle|"):
+        if uid != ADMIN_ID or query.message.chat.type != "private": return
+        key = data.split("|", 1)[1]
+        valid = {item[0] for item in ADMIN_MENU_CHOICES}
+        if key not in valid: return
+        selected = set(admin_menu_selection())
+        if key in selected:
+            selected.remove(key)
+        else:
+            selected.add(key)
+        system_data["admin_main_menu_buttons"] = [item for item, _ in ADMIN_MENU_CHOICES if item in selected]
+        needs_save = True
+        query.data = "admin_menu_manage"
+        await callback_handler(update, context)
+        return
+
+    if data == "admin_menu_default":
+        if uid != ADMIN_ID or query.message.chat.type != "private": return
+        system_data["admin_main_menu_buttons"] = [key for key, _ in ADMIN_MENU_CHOICES]
+        needs_save = True
+        query.data = "admin_menu_manage"
+        await callback_handler(update, context)
+        return
+
+    if data == "admin_other_menu":
+        if uid != ADMIN_ID: return
+        selected = set(admin_menu_selection())
+        other = [InlineKeyboardButton(label, callback_data=key) for key, label in ADMIN_MENU_CHOICES if key not in selected]
+        rows = [other[i:i + 2] for i in range(0, len(other), 2)]
+        rows.extend([
+            [InlineKeyboardButton("🎨 Customize Admin Menu", callback_data="admin_menu_manage")],
+            [InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")],
+        ])
+        text = "📂 *Other admin buttons*\nTap a button to open it." if other else "Everything is already on the main menu."
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(rows))
+        return
+
+    if data.startswith("eq_tags|") or data.startswith("eq_tags_page|"):
+        parts = data.split("|")
+        quiz_id = parts[1]
+        quiz = quizzes.get(quiz_id)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            await query.answer("You cannot edit this quiz.", show_alert=True)
+            return
+        page = int(parts[2]) if len(parts) > 2 else 0
+        markup, page, page_count = question_tags_keyboard(quiz_id, quiz, page)
+        await query.edit_message_text(
+            f"🏷 Question Tags · Page {page + 1}/{page_count}\nSelect a question to set or clear its tag.",
+            reply_markup=markup
+        )
+        return
+
+    if data.startswith("eq_tag_edit|"):
+        _, quiz_id, index_text = data.split("|", 2)
+        quiz = quizzes.get(quiz_id)
+        index = int(index_text)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)) or not (0 <= index < len(quiz.get("questions", []))):
+            await query.answer("You cannot edit this question.", show_alert=True)
+            return
+        current = quiz["questions"][index].get("tag", "")
+        creation[uid] = {"mode": "wait_q_tag", "qid": quiz_id, "edit_idx": index}
+        question_text = str(quiz["questions"][index].get("question", ""))[:500]
+        await query.edit_message_text(
+            f"🏷 Question {index + 1}\n\n{question_text}\n\nCurrent tag: {current or 'None'}\nSend the new tag, or send - to clear it.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Cancel", callback_data=f"eq_tags|{quiz_id}")]])
+        )
+        return
+
+    if data == "split_manager":
+        if uid != ADMIN_ID: return
+        buttons = [[InlineKeyboardButton(f"{quiz.get('title', quiz.get('topic', 'Quiz'))[:42]} · {len(quiz.get('questions', []))} Qs", callback_data=f"split_choose|{qid}")]
+                   for qid, quiz in list(quizzes.items())[:35] if quiz.get("questions") and not quiz.get("split_parent")]
+        if not buttons: buttons.append([InlineKeyboardButton("No quizzes available", callback_data="admin_control")])
+        for split_id, cfg in list(system_data.get("quiz_splits", {}).items())[-10:]:
+            source = quizzes.get(cfg.get("source_quiz_id"), {})
+            buttons.append([InlineKeyboardButton(f"📦 {source.get('topic', 'Split')} · {len(cfg.get('part_ids', []))} parts", callback_data=f"split_view|{split_id}")])
+        buttons.append([InlineKeyboardButton("🔙 Admin Control", callback_data="admin_control")])
+        await query.edit_message_text("✂️ *Quiz Split Manager*\nSelect an original quiz to preview an equal or custom split. The source quiz is retained unchanged.", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("split_choose|"):
+        if uid != ADMIN_ID: return
+        qid = data.split("|", 1)[1]
+        quiz = quizzes.get(qid)
+        if not quiz: return
+        buttons = [[InlineKeyboardButton("Automatic parts by question count", callback_data=f"split_mode|{qid}|size")],
+                    [InlineKeyboardButton("Equal number of parts", callback_data=f"split_mode|{qid}|parts")],
+                    [InlineKeyboardButton("Custom unequal sizes", callback_data=f"split_mode|{qid}|sizes")],
+                    [InlineKeyboardButton("Manual question ranges", callback_data=f"split_mode|{qid}|ranges")],
+                    [InlineKeyboardButton("🔙 Split Manager", callback_data="split_manager")]]
+        await query.edit_message_text(f"Split *{escape_markdown(quiz.get('title', quiz.get('topic','Quiz')))}* ({len(quiz.get('questions', []))} questions). Choose a method:", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("split_mode|"):
+        if uid != ADMIN_ID: return
+        _, qid, method = data.split("|", 2)
+        if qid not in quizzes or method not in ("size", "parts", "sizes", "ranges"): return
+        prompts = {"size": "Send the maximum question count per part (for example, 30). The last part may be smaller.",
+                   "parts": "Send the number of equal parts to create.",
+                   "sizes": "Send comma-separated part sizes that sum to the total (example: 25,25,35,35).",
+                   "ranges": "Send consecutive inclusive ranges (example: 1-25,26-50,51-95)."}
+        creation[uid] = {"mode": "wait_split_input", "split_source_id": qid, "split_mode": method}
+        await query.edit_message_text(prompts[method], reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Cancel", callback_data="split_manager")]]))
+        return
+
+    if data == "split_save":
+        if uid != ADMIN_ID: return
+        st = creation.get(uid, {})
+        if st.get("mode") != "split_preview" or not st.get("split_draft_ranges"):
+            await query.answer("No split preview is waiting to be saved.", show_alert=True)
+            return
+        try:
+            split_id = save_quiz_split(st["split_source_id"], [tuple(pair) for pair in st["split_draft_ranges"]])
+            st["mode"] = "done"
+            needs_save = True
+            await query.edit_message_text("✅ Split saved as separate quizzes. Original quiz and its questions remain intact.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Open Split", callback_data=f"split_view|{split_id}")], [InlineKeyboardButton("Split Manager", callback_data="split_manager")]]))
+        except ValueError as exc:
+            await query.answer(str(exc), show_alert=True)
+        return
+
+    if data.startswith("split_view|"):
+        if uid != ADMIN_ID: return
+        split_id = data.split("|", 1)[1]
+        cfg = system_data.get("quiz_splits", {}).get(split_id)
+        if not cfg: return
+        source = quizzes.get(cfg.get("source_quiz_id"), {})
+        ranges = cfg.get("ranges", [])
+        rows = [f"Part {i}: Q{first}–{last}" for i, (first, last) in enumerate(ranges, 1)]
+        buttons = [[InlineKeyboardButton(f"Share Part {i}", callback_data=f"split_share|{split_id}|{i-1}")] for i in range(len(cfg.get("part_ids", [])))]
+        buttons.append([InlineKeyboardButton("🚀 Share Part 1 to start sequence", callback_data=f"split_start|{split_id}")])
+        buttons.append([InlineKeyboardButton(f"Auto-start next: {'ON' if cfg.get('auto_continue') else 'OFF'}", callback_data=f"split_toggle_auto|{split_id}")])
+        buttons.append([InlineKeyboardButton(f"Countdown: {cfg.get('countdown_seconds', 0)}s", callback_data=f"split_countdown|{split_id}")])
+        buttons.append([InlineKeyboardButton("Delete Generated Parts", callback_data=f"split_delete_confirm|{split_id}")])
+        buttons.append([InlineKeyboardButton("🔙 Split Manager", callback_data="split_manager")])
+        await query.edit_message_text(f"✂️ *{escape_markdown(source.get('title', source.get('topic', 'Quiz')))}*\n\n" + "\n".join(rows) + "\n\nShared settings are copied to every part. The original is preserved.", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("split_share|"):
+        if uid != ADMIN_ID: return
+        _, split_id, part_number = data.split("|", 2)
+        cfg = system_data.get("quiz_splits", {}).get(split_id, {})
+        parts = cfg.get("part_ids", [])
+        try: part_id = parts[int(part_number)]
+        except (ValueError, IndexError): return
+        query.data = f"share|{part_id}"
+        await callback_handler(update, context)
+        return
+
+    if data.startswith("split_start|"):
+        if uid != ADMIN_ID: return
+        split_id = data.split("|", 1)[1]
+        query.data = f"split_share|{split_id}|0"
+        await callback_handler(update, context)
+        return
+
+    if data.startswith("split_toggle_auto|"):
+        if uid != ADMIN_ID: return
+        split_id = data.split("|", 1)[1]
+        cfg = system_data.get("quiz_splits", {}).get(split_id)
+        if cfg:
+            cfg["auto_continue"] = not bool(cfg.get("auto_continue", False))
+            needs_save = True
+            query.data = f"split_view|{split_id}"
+            await callback_handler(update, context)
+        return
+
+    if data.startswith("split_countdown|"):
+        if uid != ADMIN_ID: return
+        split_id = data.split("|", 1)[1]
+        cfg = system_data.get("quiz_splits", {}).get(split_id)
+        if not cfg: return
+        buttons = [[InlineKeyboardButton(f"{label}", callback_data=f"split_set_countdown|{split_id}|{seconds}")] for label, seconds in [("No countdown", 0), ("10 seconds", 10), ("30 seconds", 30), ("1 minute", 60), ("2 minutes", 120), ("5 minutes", 300), ("10 minutes", 600), ("15 minutes", 900), ("30 minutes", 1800)]]
+        buttons.append([InlineKeyboardButton("🔙 Split", callback_data=f"split_view|{split_id}")])
+        await query.edit_message_text("Set the gap before the next part. Auto-start can be enabled in the split settings.", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("split_set_countdown|"):
+        if uid != ADMIN_ID: return
+        _, split_id, seconds = data.split("|", 2)
+        cfg = system_data.get("quiz_splits", {}).get(split_id)
+        if cfg:
+            cfg["countdown_seconds"] = int(seconds); needs_save = True
+            query.data = f"split_view|{split_id}"
+            await callback_handler(update, context)
+        return
+
+    if data.startswith("split_delete_confirm|"):
+        if uid != ADMIN_ID: return
+        split_id = data.split("|", 1)[1]
+        await query.edit_message_text("Delete only the generated split quizzes? The original quiz is preserved.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Confirm delete parts", callback_data=f"split_delete|{split_id}")], [InlineKeyboardButton("Cancel", callback_data=f"split_view|{split_id}")]]))
+        return
+
+    if data.startswith("split_delete|"):
+        if uid != ADMIN_ID: return
+        split_id = data.split("|", 1)[1]
+        cfg = system_data.get("quiz_splits", {}).get(split_id)
+        if cfg:
+            for part_id in cfg.get("part_ids", []): quizzes.pop(part_id, None)
+            system_data["quiz_splits"].pop(split_id, None)
+            needs_save = True
+        await query.edit_message_text("Generated parts removed; original quiz is unchanged.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Split Manager", callback_data="split_manager")]]))
+        return
+
+    if data == "document_customizer":
+        if uid != ADMIN_ID: return
+        get_document_settings()
+        await query.edit_message_text("🎨 *Customize Documents & Branding*\nSettings are independent for each document type. Upload only your original approved assets.", parse_mode="Markdown", reply_markup=document_customizer_keyboard())
+        return
+
+    if data.startswith("doc_type|"):
+        if uid != ADMIN_ID: return
+        doc_type = data.split("|", 1)[1]
+        if doc_type not in DOCUMENT_TYPES: return
+        current = get_document_settings()["types"][doc_type]
+        summary = "\n".join(f"{key}: {value}" for key, value in current.items())
+        await query.edit_message_text(f"📄 *{DOCUMENT_TYPES[doc_type]} Settings*\n\n{escape_markdown(summary)}", parse_mode="Markdown", reply_markup=document_type_keyboard(doc_type))
+        return
+
+    if data.startswith("doc_field|"):
+        if uid != ADMIN_ID: return
+        _, doc_type, field = data.split("|", 2)
+        if doc_type not in DOCUMENT_TYPES or field not in get_document_settings()["types"].get(doc_type, {}): return
+        if field in ("include_answers", "include_explanations"):
+            values = get_document_settings()["types"][doc_type]
+            values[field] = not bool(values.get(field, True))
+            needs_save = True
+            query.data = f"doc_type|{doc_type}"
+            await callback_handler(update, context)
+            return
+        creation[uid] = {"mode": "wait_document_setting", "document_type": doc_type, "document_field": field}
+        await query.edit_message_text(f"Send the new value for {field}. Send '-' to clear optional text fields.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Cancel", callback_data=f"doc_type|{doc_type}")]]))
+        return
+
+    if data == "doc_assets":
+        if uid != ADMIN_ID: return
+        settings = get_document_settings()["assets"]
+        slots = [("main_logo", "Main logo"), ("whatsapp_qr", "WhatsApp QR"),
+                 ("question_signature", "Question bank signature"), ("report_branding", "Report card branding image"),
+                 ("verified_signature", "Report card verification image")]
+        buttons = [[InlineKeyboardButton(f"📤 {label} {'✅' if settings.get(key) else '—'}", callback_data=f"doc_asset_upload|{key}"),
+                    InlineKeyboardButton("🗑", callback_data=f"doc_asset_delete|{key}")] for key, label in slots]
+        buttons.append([InlineKeyboardButton("🔙 Customizer", callback_data="document_customizer")])
+        await query.edit_message_text("🖼 *Original image assets*\nUpload the supplied asset for its named purpose. Files are validated and stored on the persistent disk.", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("doc_asset_upload|"):
+        if uid != ADMIN_ID: return
+        slot = data.split("|", 1)[1]
+        if slot not in DEFAULT_DOCUMENT_SETTINGS["assets"]: return
+        creation[uid] = {"mode": "wait_document_asset", "document_asset_slot": slot}
+        await query.edit_message_text(f"Upload the original image for {slot.replace('_', ' ')} as PNG, JPG, or WEBP (maximum 5 MB).", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Cancel", callback_data="doc_assets")]]))
+        return
+
+    if data.startswith("doc_asset_delete|"):
+        if uid != ADMIN_ID: return
+        slot = data.split("|", 1)[1]
+        path = get_document_settings()["assets"].get(slot, "")
+        if path and os.path.isfile(path):
+            try: os.remove(path)
+            except OSError: pass
+        if slot in get_document_settings()["assets"]:
+            get_document_settings()["assets"][slot] = ""
+        needs_save = True
+        query.data = "doc_assets"
+        await callback_handler(update, context)
+        return
+
+    if data == "doc_links":
+        if uid != ADMIN_ID: return
+        links = get_document_settings()["links"]
+        text = "🔗 *Document Links*\n\n" + ("\n".join(f"{i+1}. {escape_markdown(link.get('title',''))} — {escape_markdown(link.get('url',''))} ({', '.join(link.get('targets', []))})" for i, link in enumerate(links)) or "No links configured.")
+        buttons = [[InlineKeyboardButton(f"🗑 Remove {i+1}: {link.get('title','')[:24]}", callback_data=f"doc_link_delete|{i}")] for i, link in enumerate(links)]
+        buttons.extend([[InlineKeyboardButton("➕ Add link", callback_data="doc_link_add")], [InlineKeyboardButton("🔙 Customizer", callback_data="document_customizer")]])
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data == "doc_link_add":
+        if uid != ADMIN_ID: return
+        creation[uid] = {"mode": "wait_document_link"}
+        await query.edit_message_text("Send: Title | https://example.org | word_question_bank,pdf_question_bank,word_report,student_report_card")
+        return
+
+    if data.startswith("doc_link_delete|"):
+        if uid != ADMIN_ID: return
+        try:
+            index = int(data.split("|", 1)[1])
+            del get_document_settings()["links"][index]
+            needs_save = True
+        except (ValueError, IndexError):
+            pass
+        query.data = "doc_links"
+        await callback_handler(update, context)
+        return
+
+    if data == "doc_save":
+        if uid != ADMIN_ID: return
+        needs_save = True
+        await save_db_sync()
+        await query.answer("Document settings saved to SQLite.", show_alert=True)
+        return
+
+    if data == "doc_restore_confirm":
+        if uid != ADMIN_ID: return
+        await query.edit_message_text("Restore all document customization settings to defaults? Uploaded image files will be kept.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Confirm", callback_data="doc_restore"), InlineKeyboardButton("Cancel", callback_data="document_customizer")]]))
+        return
+
+    if data == "doc_restore":
+        if uid != ADMIN_ID: return
+        system_data["document_customization"] = copy.deepcopy(DEFAULT_DOCUMENT_SETTINGS)
+        needs_save = True
+        await query.edit_message_text("Document settings restored. Uploaded assets remain available in the asset panel.", reply_markup=document_customizer_keyboard())
+        return
+
+    if data.startswith("doc_preview|"):
+        if uid != ADMIN_ID: return
+        doc_type = data.split("|", 1)[1]
+        sample = {"subject": "Fruit Science", "topic": "Guava", "questions": [{"question": "Sample question", "options": ["Option A", "Option B", "Option C", "Option D"], "correct": 1, "explanation": "Sample explanation."}], "leaderboard": []}
+        if doc_type == "pdf_question_bank":
+            output = await asyncio.to_thread(sync_generate_pdf_question_bank, sample)
+            filename = "HMP_document_preview.pdf"
+        elif doc_type == "student_report_card":
+            sample_uid = str(uid)
+            original = users_data.get(sample_uid)
+            if not original:
+                users_data[sample_uid] = {"name": "Sample Student", "topic_stats": {"Guava": {"correct": 8, "wrong": 2}}, "played": 1, "xp": 50, "coins": 10}
+            output = await asyncio.to_thread(sync_create_student_report_card, uid)
+            if original is None: users_data.pop(sample_uid, None)
+            filename = "HMP_report_card_preview.docx"
+        elif doc_type == "word_report":
+            output = await asyncio.to_thread(sync_create_word_report, sample, sample["questions"], [{"uid": uid, "name": "Sample Student", "score": 20, "correct": 1, "wrong": 0, "fast": 1, "time": 8}])
+            filename = "HMP_quiz_report_preview.docx"
+        else:
+            output = await asyncio.to_thread(sync_generate_word_doc, sample, {})
+            filename = "HMP_document_preview.docx"
+        if output:
+            output.name = filename
+            await context.bot.send_document(query.message.chat_id, document=output, filename=filename, caption="Preview generated with current document settings.")
+            await query.answer("Preview sent.")
+        else:
+            await query.answer("Preview unavailable. Install the document dependencies.", show_alert=True)
+        return
+
+    if data == "security_dashboard":
+        if uid != ADMIN_ID: return
+        status = await asyncio.to_thread(clamav_status)
+        stats = system_data.get("security_stats", {})
+        text = ("🛡️ *Horticulture Master Prime Security*\n\n"
+                f"Protection: {'ON' if system_data.get('security_enabled') else 'OFF'}\n"
+                f"Scanner: {escape_markdown(status)}\nMode: {system_data.get('security_mode', 'monitor_only')}\n"
+                f"Group: {system_data.get('security_group_id') or 'Not configured'}\n\n"
+                f"Scanned: {stats.get('scanned', 0)} · Confirmed: {stats.get('detected', 0)}\n"
+                f"Quarantined: {stats.get('quarantined', 0)} · Failed/inconclusive: {stats.get('failed', 0)}\n"
+                f"Logs: {len(system_data.get('security_logs', []))}\n\n"
+                "Default mode is Monitor Only. Scanner unavailable means protection is degraded; no files are treated as clean.")
+        buttons = [
+            [InlineKeyboardButton("Turn ON / OFF", callback_data="security_toggle")],
+            [InlineKeyboardButton("Set Group ID", callback_data="security_group_set"), InlineKeyboardButton("Change Mode", callback_data="security_mode_menu")],
+            [InlineKeyboardButton("Test Scanner", callback_data="security_test"), InlineKeyboardButton("Update Signatures", callback_data="security_update")],
+            [InlineKeyboardButton("View Logs", callback_data="security_logs"), InlineKeyboardButton("Quarantine", callback_data="security_quarantine")],
+            [InlineKeyboardButton("Edit ON Message", callback_data="security_message|security_activation_message"), InlineKeyboardButton("Edit OFF Message", callback_data="security_message|security_deactivation_message")],
+            [InlineKeyboardButton("🔙 Admin Control", callback_data="admin_control")],
+        ]
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data == "achievement_manager":
+        if uid != ADMIN_ID: return
+        status = system_data.setdefault("achievement_status", {})
+        buttons = [[InlineKeyboardButton(f"{'✅' if status.get(key, True) else '▫️'} {title}", callback_data=f"achievement_toggle|{key}")]
+                   for key, (title, metric, threshold) in ACHIEVEMENT_DEFINITIONS.items()]
+        buttons.extend([[InlineKeyboardButton("➕ Add Level Threshold", callback_data="level_threshold_add")],
+                        [InlineKeyboardButton("🔙 Admin Control", callback_data="admin_control")]])
+        await query.edit_message_text(f"🏅 *Achievements & Levels*\nFeature: {'ON' if system_data.get('feat_gamification', True) else 'OFF'}\nLevels: {system_data.get('level_thresholds', {})}\n\nToggle badge awards or edit level thresholds.", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("achievement_toggle|"):
+        if uid != ADMIN_ID: return
+        key = data.split("|", 1)[1]
+        if key not in ACHIEVEMENT_DEFINITIONS: return
+        state = system_data.setdefault("achievement_status", {})
+        state[key] = not state.get(key, True); needs_save = True
+        query.data = "achievement_manager"
+        await callback_handler(update, context)
+        return
+
+    if data == "level_threshold_add":
+        if uid != ADMIN_ID: return
+        creation[uid] = {"mode": "wait_level_threshold"}
+        await query.edit_message_text("Send: Level Name | XP threshold\nExample: Expert | 800")
+        return
+
+    if data == "security_toggle":
+        if uid != ADMIN_ID: return
+        enabled = not bool(system_data.get("security_enabled", False))
+        system_data["security_enabled"] = enabled
+        needs_save = True
+        group_id = system_data.get("security_group_id")
+        if group_id:
+            status = await asyncio.to_thread(clamav_status)
+            notice = system_data.get("security_activation_message" if enabled else "security_deactivation_message", "")
+            if enabled and not status.startswith("available"):
+                notice += "\n⚠️ Scanner unavailable; protection is degraded and files will not be changed."
+            try: await context.bot.send_message(int(group_id), notice)
+            except Exception as exc: logger.warning("Security group notification failed: %s", exc)
+        query.data = "security_dashboard"
+        await callback_handler(update, context)
+        return
+
+    if data == "security_group_set":
+        if uid != ADMIN_ID: return
+        creation[uid] = {"mode": "wait_security_group"}
+        await query.edit_message_text("Send the numeric group ID. To receive notifications the bot must be able to post in that group.")
+        return
+
+    if data == "security_mode_menu":
+        if uid != ADMIN_ID: return
+        buttons = [[InlineKeyboardButton(label, callback_data=f"security_mode|{mode}")] for mode, label in [
+            ("monitor_only", "Monitor Only (default)"), ("admin_approval", "Admin Approval"), ("strict_confirmed", "Strict: confirmed malware only")]]
+        buttons.append([InlineKeyboardButton("🔙 Dashboard", callback_data="security_dashboard")])
+        await query.edit_message_text("Choose a mode. Normal files, polls, and all PDFs remain protected from removal.", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("security_mode|"):
+        if uid != ADMIN_ID: return
+        mode = data.split("|", 1)[1]
+        if mode not in ("monitor_only", "admin_approval", "strict_confirmed"): return
+        system_data["security_mode"] = mode; needs_save = True
+        query.data = "security_dashboard"
+        await callback_handler(update, context)
+        return
+
+    if data == "security_test":
+        if uid != ADMIN_ID: return
+        status = await asyncio.to_thread(clamav_status)
+        await query.answer("ClamAV " + status, show_alert=True)
+        return
+
+    if data == "security_update":
+        if uid != ADMIN_ID: return
+        try:
+            proc = await asyncio.create_subprocess_exec("freshclam", "--quiet", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=60)
+            message_text = "Signature update completed." if proc.returncode == 0 else "freshclam failed: " + (stderr or stdout).decode("utf-8", errors="replace")[:240]
+        except Exception as exc:
+            message_text = f"Signature updater unavailable: {exc.__class__.__name__}. Install and configure ClamAV/freshclam on the host."
+        await query.answer(message_text[:190], show_alert=True)
+        return
+
+    if data == "security_logs":
+        if uid != ADMIN_ID: return
+        logs = system_data.get("security_logs", [])[-12:]
+        lines = [f"{entry.get('timestamp','')} · {entry.get('status','')} · {entry.get('filename','')} · {entry.get('detection','')}" for entry in logs]
+        await query.edit_message_text("🛡️ *Recent Security Logs*\n\n" + ("\n".join(escape_markdown(x) for x in lines) or "No scan records."), parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Dashboard", callback_data="security_dashboard")]]))
+        return
+
+    if data == "security_quarantine":
+        if uid != ADMIN_ID: return
+        entries = system_data.get("security_quarantine", [])[-10:]
+        buttons = [[InlineKeyboardButton(f"📦 {i+1}. {entry.get('filename','attachment')[:32]}", callback_data=f"security_restore|{i}")] for i, entry in enumerate(entries)]
+        buttons.append([InlineKeyboardButton("🔙 Dashboard", callback_data="security_dashboard")])
+        await query.edit_message_text("Quarantine contains only files positively identified by ClamAV. Restoring sends the original bytes to this admin chat.", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("security_restore|"):
+        if uid != ADMIN_ID: return
+        entries = system_data.get("security_quarantine", [])[-10:]
+        try: entry = entries[int(data.split("|", 1)[1])]
+        except (ValueError, IndexError): return
+        path = entry.get("quarantine_path", "")
+        if os.path.isfile(path):
+            with open(path, "rb") as quarantine_file:
+                await context.bot.send_document(ADMIN_ID, document=quarantine_file, filename=entry.get("filename", "quarantined.bin"), caption="Quarantined item. Review before sharing.")
+        else:
+            await query.answer("Quarantine file is missing.", show_alert=True)
+        return
+
+    if data.startswith("security_remove|"):
+        if uid != ADMIN_ID: return
+        try: entry = system_data.get("security_logs", [])[int(data.split("|", 1)[1])]
+        except (ValueError, IndexError): return
+        filename = str(entry.get("filename", ""))
+        if entry.get("status") != "confirmed_malware" or filename.lower().endswith(".pdf"):
+            await query.answer("This item is not eligible for removal.", show_alert=True)
+            return
+        try:
+            await context.bot.delete_message(chat_id=int(entry["chat_id"]), message_id=int(entry["message_id"]))
+            entry["status"] = "admin_removed_confirmed_malware"
+            needs_save = True
+            await query.edit_message_text("Confirmed infected attachment removed. No other messages were affected.")
+        except Exception as exc:
+            await query.answer(f"Could not remove message: {exc.__class__.__name__}", show_alert=True)
+        return
+
+    if data.startswith("security_message|"):
+        if uid != ADMIN_ID: return
+        field = data.split("|", 1)[1]
+        if field not in ("security_activation_message", "security_deactivation_message"): return
+        creation[uid] = {"mode": "wait_security_message", "security_message_field": field}
+        await query.edit_message_text("Send the notification text to use when protection is toggled.")
+        return
+
+    if data == "admin_control":
+        if uid != ADMIN_ID:
+            return
+        prem_status = "🟢 ON" if system_data.get("premium_required", True) else "🔴 OFF"
+        ch_force = "🟢 ON" if system_data.get("feat_channel_force", True) else "🔴 OFF"
+        text = (
+            f"🛠 *ADMIN CONTROL PANEL*\n\n"
+            f"⭐ Premium Required: *{prem_status}*\n"
+            f"📢 Channel Force Join: *{ch_force}*\n"
+            f"👥 Premium Members: *{len(premium_members)}*\n"
+            f"📷 QR Saved: *{'Yes' if system_data.get('qr_file_id') else 'No'}*\n"
+            f"🤖 AI Provider: *{AI_PROVIDER_PRESETS.get(ai_assistant_settings().get('active_provider'), {}).get('label', 'Not selected')}*\n\n"
+            f"Select an option:"
+        )
+        buttons = [
+            [InlineKeyboardButton("➕ Add Premium", callback_data="admin_add_prem"),
+             InlineKeyboardButton("➖ Remove Premium", callback_data="admin_rem_prem")],
+            [InlineKeyboardButton("📋 Premium List", callback_data="admin_list_prem")],
+            [InlineKeyboardButton("📷 Set / Update Payment QR", callback_data="admin_set_qr")],
+            [InlineKeyboardButton(f"🔄 Toggle Premium ({prem_status})", callback_data="admin_toggle_prem")],
+            [InlineKeyboardButton("⚙️ Feature Toggles", callback_data="admin_features")],
+            [InlineKeyboardButton("🎬 Animations & Effects", callback_data="anim_manager")],
+            [InlineKeyboardButton("🎨 Public Menu Buttons", callback_data="public_menu_manage")],
+            [InlineKeyboardButton("🎨 Customize Documents & Branding", callback_data="document_customizer")],
+            [InlineKeyboardButton("🛡️ Security Status", callback_data="security_dashboard")],
+            [InlineKeyboardButton("✂️ Quiz Split Manager", callback_data="split_manager")],
+            [InlineKeyboardButton("🏅 Achievements & Levels", callback_data="achievement_manager")],
+            [InlineKeyboardButton("🤖 AI Providers & Assistant", callback_data="ai_manager")],
+            [InlineKeyboardButton("📝 Set Group Welcome", callback_data="admin_set_gwelcome")],
+            [InlineKeyboardButton("📝 Set Channel Welcome", callback_data="admin_set_cwelcome")],
+            [InlineKeyboardButton("🏆 Default Leaderboard Mode", callback_data="admin_lb_mode")],
+            [InlineKeyboardButton("📊 Full Stats", callback_data="admin_full_stats")],
+            [InlineKeyboardButton("📢 Active Groups / Channels", callback_data="admin_active_groups")],
+            [InlineKeyboardButton("💬 Message a User", callback_data="admin_msg_user")],
+            [InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")]
+        ]
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data == "admin_features":
+        if uid != ADMIN_ID:
+            return
+        def st(key):
+            return "🟢 ON" if system_data.get(key, True) else "🔴 OFF"
+        # All toggleable features
+        feats = [
+            ("feat_channel_force", "Channel force join"),
+            ("feat_guest_one_free", "Guest 1 free live → Prime"),
+            ("feat_extend_time", "Extend time (coins)"),
+            ("feat_speed_bonus", "Speed bonus"),
+            ("feat_ms_word_reports", "MS Word reports"),
+            ("feat_auto_scheduler", "Auto scheduler"),
+            ("feat_broadcast", "Broadcast to groups"),
+            ("feat_share_groups", "Share quiz → Groups"),
+            ("feat_share_channel", "Forward → Channel"),
+            ("feat_create_quiz", "Create quiz"),
+            ("feat_ai_quiz", "AI Quiz (Gemini)"),
+            ("feat_ai_tutor", "Private Prime AI tutor"),
+            ("feat_question_of_day", "Question of the Day"),
+            ("feat_daily_challenge", "Daily challenge"),
+            ("feat_practice_mode", "Practice mode"),
+            ("feat_revision_pack", "Fix my mistakes"),
+            ("feat_revision_mode", "Revision mode"),
+            ("feat_bookmarks", "Bookmarks"),
+            ("feat_referral", "Referral / invite"),
+            ("feat_rank", "Global rank"),
+            ("feat_stars_prime", "Stars → Prime"),
+            ("feat_stars_packages", "Stars packages"),
+            ("feat_guest_stars_quiz", "Guest Stars quiz"),
+            ("feat_quiz_admin_approval", "Quiz admin approval"),
+            ("feat_group_welcome", "Group welcome msg"),
+            ("feat_privacy", "Privacy commands"),
+            ("feat_college", "College tag"),
+            ("feat_profile", "Profile"),
+            ("feat_gamification", "Achievements, levels and streaks"),
+        ]
+        text = "⚙️ *ALL FEATURE TOGGLES*\n\nTap a button to ON/OFF.\n"
+        buttons = []
+        for key, label in feats:
+            if key not in system_data:
+                system_data[key] = True
+            buttons.append([InlineKeyboardButton(
+                f"{st(key)} {label}",
+                callback_data=f"tog_{key}"
+            )])
+        buttons.append([InlineKeyboardButton("🔙 Admin Control", callback_data="admin_control")])
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("tog_feat_"):
+        if uid != ADMIN_ID:
+            return
+        feat_key = data.replace("tog_", "")
+        # allow toggling any feat_* key
+        system_data[feat_key] = not system_data.get(feat_key, True)
+        needs_save = True
+        await query.answer(f"{feat_key}: {'ON' if system_data[feat_key] else 'OFF'}")
+        query.data = "admin_features"
+        await callback_handler(update, context)
+        return
+
+    if data == "admin_add_prem":
+        if uid != ADMIN_ID:
+            return
+        creation[uid] = {"mode": "wait_add_premium"}
+        await query.edit_message_text(
+            "➕ *Add Premium Member*\n\nSend: `USER_ID [mobile]`\nExample: `5183668353 9876543210`",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="admin_control")]])
+        )
+        return
+
+    if data == "admin_rem_prem":
+        if uid != ADMIN_ID:
+            return
+        if not premium_members:
+            await query.edit_message_text("❌ No premium members yet.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]]))
+            return
+        buttons = []
+        for uid_str, info in list(premium_members.items())[:30]:
+            buttons.append([InlineKeyboardButton(f"❌ {info.get('name', 'Unknown')[:20]} ({uid_str})", callback_data=f"admin_do_rem|{uid_str}")])
+        buttons.append([InlineKeyboardButton("🔙 Admin", callback_data="admin_control")])
+        await query.edit_message_text("➖ *Select member to remove:*", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("admin_do_rem|"):
+        if uid != ADMIN_ID:
+            return
+        target_uid = data.split("|")[1]
+        if target_uid in premium_members:
+            name = premium_members[target_uid].get("name", "Unknown")
+            premium_members.pop(target_uid, None)
+            try:
+                tid = int(target_uid)
+                if tid in approved_users:
+                    approved_users.remove(tid)
+            except Exception:
+                pass
+            needs_save = True
+            await query.edit_message_text(f"✅ *{clean_markdown_name(name)}* removed from Premium.", parse_mode="Markdown",
+                                          reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]]))
+        return
+
+    if data == "admin_list_prem":
+        if uid != ADMIN_ID:
+            return
+        if not premium_members:
+            await query.edit_message_text("❌ No premium members yet.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]]))
+            return
+        text = "⭐ *PREMIUM MEMBERS LIST*\n\n"
+        for i, (uid_str, info) in enumerate(premium_members.items(), 1):
+            text += f"{i}. *{clean_markdown_name(info.get('name', 'Unknown'))}*\n   🆔 `{info.get('uid')}`\n   📱 {info.get('mobile', 'N/A')}\n   📅 {info.get('date', 'N/A')}\n\n"
+        if len(text) > 4000:
+            text = text[:3900] + "\n... (truncated)"
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]]))
+        return
+
+    if data == "admin_set_qr":
+        if uid != ADMIN_ID:
+            return
+        creation[uid] = {"mode": "wait_qr_photo"}
+        if system_data.get("qr_file_id"):
+            try:
+                await context.bot.send_photo(query.message.chat_id, photo=system_data["qr_file_id"], caption="📷 *Current Payment QR*\nSend new photo to update.", parse_mode="Markdown")
+            except Exception:
+                pass
+        await query.edit_message_text(
+            "📷 *Set / Update Payment QR*\n\nSend the QR code photo now.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="admin_control")]])
+        )
+        return
+
+    if data == "admin_toggle_prem":
+        if uid != ADMIN_ID:
+            return
+        current = system_data.get("premium_required", True)
+        system_data["premium_required"] = not current
+        needs_save = True
+        new_status = "🟢 ON" if system_data["premium_required"] else "🔴 OFF"
+        await query.edit_message_text(
+            f"✅ Premium requirement is now *{new_status}*.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]])
+        )
+        return
+
+    if data == "admin_set_gemini":
+        if uid != ADMIN_ID:
+            return
+        if query.message.chat.type != "private":
+            await query.answer("Set provider keys only in the admin private chat.", show_alert=True)
+            return
+        creation[uid] = {"mode": "wait_ai_key", "ai_provider": "gemini"}
+        await query.edit_message_text(
+            "🤖 *Set Gemini API Key*\n\nSend your Gemini API key in this private chat. The key is encrypted and the message is deleted when possible.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="admin_control")]])
+        )
+        return
+
+    if data == "admin_set_gwelcome":
+        if uid != ADMIN_ID:
+            return
+        creation[uid] = {"mode": "wait_group_welcome"}
+        await query.edit_message_text(
+            "📝 *Set Group Welcome Message*\n\nSend the text that will be shown when bot is added to a group.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="admin_control")]])
+        )
+        return
+
+    if data == "admin_set_cwelcome":
+        if uid != ADMIN_ID:
+            return
+        creation[uid] = {"mode": "wait_channel_welcome"}
+        await query.edit_message_text(
+            "📝 *Set Channel Welcome Message*\n\nSend the text.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="admin_control")]])
+        )
+        return
+
+    if data == "admin_lb_mode":
+        if uid != ADMIN_ID:
+            return
+        current = system_data.get("default_leaderboard_mode", "top10")
+        buttons = [
+            [InlineKeyboardButton("Top 10" + (" ✅" if current == "top10" else ""), callback_data="set_lb|top10")],
+            [InlineKeyboardButton("Top 20" + (" ✅" if current == "top20" else ""), callback_data="set_lb|top20")],
+            [InlineKeyboardButton("All Participants" + (" ✅" if current == "all" else ""), callback_data="set_lb|all")],
+            [InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]
+        ]
+        await query.edit_message_text("🏆 *Default Leaderboard Mode after quiz ends:*", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("set_lb|"):
+        if uid != ADMIN_ID:
+            return
+        mode = data.split("|")[1]
+        system_data["default_leaderboard_mode"] = mode
+        needs_save = True
+        await query.edit_message_text(f"✅ Default leaderboard set to *{mode}*.", parse_mode="Markdown",
+                                      reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]]))
+        return
+
+    if data == "admin_full_stats":
+        if uid != ADMIN_ID:
+            return
+        text = (
+            f"📊 *FULL BOT STATS*\n\n"
+            f"👥 Total Users: {len(users_data)}\n"
+            f"⭐ Premium: {len(premium_members)}\n"
+            f"📢 Groups: {len(saved_groups)}\n"
+            f"📚 Quizzes: {len(quizzes)}\n"
+            f"🚫 Banned: {len(banned_users)}\n"
+            f"🪙 Total Coins distributed (approx): {sum(u.get('coins',0) for u in users_data.values())}\n"
+        )
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]]))
+        return
+
+    if data == "admin_active_groups":
+        if uid != ADMIN_ID:
+            return
+        text = "📢 *ACTIVE REGISTERED GROUPS / CHANNELS*\n\n"
+        if not saved_groups:
+            text += "None yet. Users can /register in groups."
+        else:
+            for i, (gid, info) in enumerate(saved_groups.items(), 1):
+                text += f"{i}. {escape_markdown(info.get('title', gid))}\n   🆔 `{gid}`\n"
+        await query.edit_message_text(text, parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]]))
+        return
+
+    if data == "admin_msg_user":
+        if uid != ADMIN_ID:
+            return
+        creation[uid] = {"mode": "wait_admin_dm"}
+        await query.edit_message_text(
+            "💬 *Message a User*\n\n"
+            "Send in this format:\n"
+            "`USER_ID Your message here`\n\n"
+            "Example:\n`5183668353 Hello, welcome to Prime!`",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="admin_control")]])
+        )
+        return
+
+    # AI Quiz start
+    if data == "ai_quiz_start":
+        if uid != ADMIN_ID:
+            return
+        if not system_data.get("feat_ai_quiz", True):
+            await query.answer("AI Quiz feature is disabled.", show_alert=True)
+            return
+        creation[uid] = {"mode": "wait_ai_topic"}
+        await query.edit_message_text(
+            "🤖 *AI Quiz Creator (Gemini)*\n\nSend the topic (e.g. Vegetable Breeding, Fruit Science, Plant Pathology):",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]])
+        )
+        return
+
+    # Broadcast
+    if data == "broadcast_setup":
+        if uid != ADMIN_ID:
+            return
+        if not system_data.get("feat_broadcast", True):
+            await query.answer("Broadcast is disabled.", show_alert=True)
+            return
+        creation[uid] = {"mode": "wait_broadcast"}
+        await query.edit_message_text(
+            "📢 *Broadcast Mode*\n\nSend any message, photo or poll. Then you will get a forward button.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]])
+        )
+        return
+
+    if data.startswith("fw_bcast|"):
+        if uid != ADMIN_ID:
+            return
+        msg_id = int(data.split("|")[1])
+        sent = 0
+        failed = 0
+        for gid in saved_groups:
+            try:
+                await context.bot.copy_message(chat_id=gid, from_chat_id=query.message.chat_id, message_id=msg_id)
+                await send_effect(context, gid, "announcement")
+                sent += 1
+                await asyncio.sleep(0.4)
+            except Exception:
+                failed += 1
+        await query.edit_message_text(f"✅ Broadcast Complete!\n📤 Sent: {sent}\n❌ Failed: {failed}", parse_mode="Markdown",
+                                      reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")]]))
+        return
+
+    if data.startswith("fw_doc|"):
+        if uid != ADMIN_ID:
+            return
+        if not system_data.get("feat_share_groups", True):
+            await query.answer("Share to groups disabled.", show_alert=True)
+            return
+        sent = 0
+        for gid in saved_groups:
+            try:
+                await context.bot.copy_message(chat_id=gid, from_chat_id=query.message.chat_id, message_id=query.message.message_id)
+                sent += 1
+                await asyncio.sleep(0.4)
+            except Exception:
+                pass
+        await query.answer(f"✅ Shared with {sent} groups!", show_alert=True)
+        return
+
+    if data.startswith("fw_doc_ch|"):
+        if uid != ADMIN_ID:
+            return
+        if not system_data.get("feat_share_channel", True):
+            await query.answer("Forward to channel is disabled by Admin.", show_alert=True)
+            return
+        try:
+            # Forward only this document/message content — not a bot invite
+            await context.bot.copy_message(
+                chat_id=CHANNEL_USERNAME,
+                from_chat_id=query.message.chat_id,
+                message_id=query.message.message_id
+            )
+            await query.answer("✅ Content forwarded to Channel (not bot share)!", show_alert=True)
+        except Exception as e:
+            await query.answer(f"❌ Failed: {e}", show_alert=True)
+        return
+
+    # Auto schedule, newquiz, myquizzes, categories, rank, groups – same logic as original
+    if data == "autoschedule_start":
+        buttons = [[InlineKeyboardButton(f"📢 {info.get('title', gid)[:20]}", callback_data=f"autosched_g|{gid}")] for gid, info in saved_groups.items() if uid == ADMIN_ID or info.get("registered_by") == uid]
+        buttons.append([InlineKeyboardButton("🔙 Back", callback_data="mainmenu")])
+        if len(buttons) == 1:
+            await query.edit_message_text("❌ No registered groups. Use /register first.")
+        else:
+            await query.edit_message_text("📅 *Auto-Scheduler*\n\nSelect group:", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("autosched_g|"):
+        gid = data.split("|")[1]
+        group = saved_groups.get(gid)
+        if not group:
+            return
+        cats = set()
+        for q in quizzes.values():
+            if str(q.get("owner")) == str(uid) or uid == ADMIN_ID:
+                cats.add(q.get("subject", "Uncategorized")[:40])
+        buttons = [[InlineKeyboardButton("🎲 Pure Random", callback_data=f"autosched_c|{gid}|Random")]]
+        for cat in sorted(list(cats)):
+            buttons.append([InlineKeyboardButton(f"📁 {cat}", callback_data=f"autosched_c|{gid}|{cat}")])
+        buttons.append([InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")])
+        await query.edit_message_text(f"📅 Group: {group.get('title')}\n\nSelect category:", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("autosched_c|"):
+        _, gid, cat = data.split("|", 2)
+        group = saved_groups.get(gid)
+        creation[uid] = {"mode": "wait_auto_count", "auto_gid": gid, "auto_gname": group.get("title"), "auto_cat": cat}
+        await query.edit_message_text(f"📅 Category: {cat}\n\nSend number of questions (e.g. 10, 20, 50):", parse_mode="Markdown",
+                                      reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]]))
+        return
+
+    if data == "newquiz":
+        if not system_data.get("feat_create_quiz", True) and uid != ADMIN_ID:
+            await query.answer("Create quiz is disabled by Admin.", show_alert=True)
+            return
+        creation[uid] = {
+            "mode": "wait_subject", "start_time": time.time(),
+            "subject": "", "topic": "", "questions": [],
+            "timer": 30, "mark_correct": 4, "mark_wrong": -1,
+            "shuffle": "none", "quiz_mode": "live", "auto_delete": 0, "chat_msgs": [],
+            "difficulty": "mixed", "qtype": "mixed"
+        }
+        m = await context.bot.send_message(query.message.chat_id, "📝 *Please send the Category/Subject:*", parse_mode="Markdown")
+        creation[uid]["chat_msgs"].append(m.message_id)
+        track_msg(uid, m.message_id)
+        return
+
+    if data == "myquizzes":
+        await show_history(update, context)
+        return
+
+    if data == "categories":
+        await show_categories(update, context)
+        return
+
+    if data.startswith("catview|"):
+        cat_name = data.split("|", 1)[1]
+        await show_history(update, context, page=0, filter_cat=cat_name)
+        return
+
+    if data.startswith("catpage|"):
+        parts = data.split("|", 2)
+        try:
+            page = int(parts[1])
+        except Exception:
+            page = 0
+        cat_name = parts[2] if len(parts) > 2 else None
+        await show_history(update, context, page=page, filter_cat=cat_name)
+        return
+
+    if data == "show_rank":
+        await rank_cmd(update, context)
+        return
+
+    if data.startswith("histpage|"):
+        try:
+            page = int(data.split("|", 1)[1])
+        except Exception:
+            page = 0
+        await show_history(update, context, page)
+        return
+
+    if data == "groups":
+        visible = {gid: info for gid, info in saved_groups.items() if uid == ADMIN_ID or info.get("registered_by") == uid}
+        text = "👥 *REGISTERED GROUPS*\n\n"
+        if visible:
+            for i, (gid, info) in enumerate(visible.items(), 1):
+                text += f"{i}. {escape_markdown(info.get('title', gid))}\n"
+        else:
+            text += "❌ No registered groups."
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")]]))
+        return
+
+    # Question building buttons
+    if data == "addmore":
+        st = creation.get(uid)
+        if st:
+            st["mode"] = "questions"
+            m = await context.bot.send_message(query.message.chat_id, "⚡ *Send more questions (or upload file).*", parse_mode="Markdown", reply_markup=question_menu())
+            st.setdefault("chat_msgs", []).append(m.message_id)
+            track_msg(uid, m.message_id)
+        return
+
+    if data == "editlast":
+        st = creation.get(uid)
+        if not st or not st["questions"]:
+            await query.answer("❌ No questions found.", show_alert=True)
+            return
+        st["mode"] = "edit"
+        m = await context.bot.send_message(query.message.chat_id, "✏️ *Send the corrected version of the last question.*", parse_mode="Markdown")
+        st.setdefault("chat_msgs", []).append(m.message_id)
+        track_msg(uid, m.message_id)
+        return
+
+    if data == "undolast":
+        st = creation.get(uid)
+        if st and st["questions"]:
+            st["questions"].pop()
+            await query.edit_message_text(f"↩️ Last question removed.\n\nTotal: {len(st['questions'])}", reply_markup=question_menu())
+        return
+
+    if data.startswith("rem_q|"):
+        st = creation.get(uid)
+        if not st or not st.get("questions"):
+            return
+        try:
+            idx = int(data.split("|")[1])
+            if 0 <= idx < len(st["questions"]):
+                removed = st["questions"].pop(idx)
+                await query.edit_message_text(
+                    f"🗑 Removed Q{idx+1}: {removed['question'][:50]}...\n\n📚 Total now: {len(st['questions'])}",
+                    reply_markup=question_menu()
+                )
+            else:
+                await query.answer("Invalid index", show_alert=True)
+        except Exception:
+            await query.answer("Error", show_alert=True)
+        return
+
+    if data == "clearchat_qs":
+        st = creation.get(uid)
+        if st and "chat_msgs" in st:
+            for mid in st["chat_msgs"]:
+                try:
+                    await context.bot.delete_message(chat_id=query.message.chat_id, message_id=mid)
+                except Exception:
+                    pass
+            st["chat_msgs"] = []
+            await query.answer("🧹 Chat cleared. Questions are still saved.", show_alert=True)
+            m = await context.bot.send_message(query.message.chat_id, f"🧹 Chat view cleared.\n\n📚 Total saved: {len(st.get('questions', []))}", reply_markup=question_menu())
+            st["chat_msgs"].append(m.message_id)
+            track_msg(uid, m.message_id)
+        return
+
+    if data == "clearall":
+        await query.edit_message_text(
+            "⚠️ *Are you sure you want to clear all questions?*",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("✅ Yes, Clear", callback_data="confirm_clearall"), InlineKeyboardButton("❌ Cancel", callback_data="cancel_clearall")]
+            ])
+        )
+        return
+
+    if data == "confirm_clearall":
+        st = creation.get(uid)
+        if st:
+            st["questions"] = []
+            await query.edit_message_text("🗑️ All questions cleared.", reply_markup=question_menu())
+        return
+
+    if data == "cancel_clearall":
+        st = creation.get(uid)
+        if st:
+            await query.edit_message_text(f"✅ Cancelled. Total Questions: {len(st.get('questions', []))}", reply_markup=question_menu())
+        return
+
+    if data == "done":
+        st = creation.get(uid)
+        if not st or not st["questions"]:
+            await query.answer("❌ At least 1 question required.", show_alert=True)
+            return
+        # Show questions preview + options to continue
+        qlist = ""
+        for i, q in enumerate(st["questions"][:15], 1):
+            qlist += f"{i}. {q['question'][:60]}{'...' if len(q['question'])>60 else ''}\n"
+        if len(st["questions"]) > 15:
+            qlist += f"... +{len(st['questions'])-15} more\n"
+        await query.edit_message_text(
+            f"✅ *{len(st['questions'])} Questions Ready*\n\n{qlist}\n"
+            f"You can still *Add More* or continue.\n\n"
+            f"📊 Select *Difficulty Level* for this quiz:",
+            parse_mode="Markdown",
+            reply_markup=difficulty_menu()
+        )
+        return
+
+    if data.startswith("diff_"):
+        st = creation.get(uid)
+        if not st:
+            return
+        st["difficulty"] = data.replace("diff_", "")
+        await query.edit_message_text(
+            f"📊 Difficulty: *{st['difficulty'].title()}*\n\n"
+            f"📝 Select *Question Type*:",
+            parse_mode="Markdown",
+            reply_markup=qtype_menu()
+        )
+        return
+
+    if data.startswith("qtype_"):
+        st = creation.get(uid)
+        if not st:
+            return
+        st["qtype"] = data.replace("qtype_", "")
+        await query.edit_message_text(
+            f"📝 Type: *{st['qtype'].title()}*\n\n⏱️ *Select Timer:*",
+            parse_mode="Markdown",
+            reply_markup=timer_menu()
+        )
+        return
+
+    if data == "timer_custom":
+        st = creation.get(uid)
+        if not st:
+            return
+        st["mode"] = "wait_custom_timer"
+        await query.edit_message_text("✏️ *Send custom timer in seconds* (e.g. 15, 90):", parse_mode="Markdown")
+        return
+
+    if data.startswith("timer_"):
+        st = creation.get(uid)
+        if not st:
+            return
+        try:
+            st["timer"] = int(data.split("_")[1])
+        except Exception:
+            st["timer"] = 30
+        await query.edit_message_text(f"⏱️ Timer: *{st['timer']} seconds*\n\n📊 Select marking scheme:", parse_mode="Markdown", reply_markup=marking_menu())
+        return
+
+    if data.startswith("mark_"):
+        st = creation.get(uid)
+        if not st:
+            return
+        parts = data.split("_")
+        st["mark_correct"] = float(parts[1])
+        st["mark_wrong"] = float(parts[2])
+        await query.edit_message_text(f"✅ Marking: +{st['mark_correct']:g} / {st['mark_wrong']:g}\n\n🔀 Select Shuffle:", reply_markup=shuffle_menu())
+        return
+
+    if data.startswith("shuffle_"):
+        st = creation.get(uid)
+        if not st:
+            return
+        st["shuffle"] = data.replace("shuffle_", "")
+        await query.edit_message_text("🔀 Shuffle selected.\n\nSelect Quiz Mode:", reply_markup=mode_menu())
+        return
+
+    if data.startswith("mode_"):
+        st = creation.get(uid)
+        if not st:
+            return
+        st["quiz_mode"] = data.replace("mode_", "")
+        await query.edit_message_text(
+            "🗑️ *Auto-Delete feature:*\n\nDelete quiz polls after finish?",
+            parse_mode="Markdown", reply_markup=autodel_menu()
+        )
+        return
+
+    if data.startswith("autodel_"):
+        st = creation.get(uid)
+        if not st:
+            return
+        st["auto_delete"] = int(data.replace("autodel_", ""))
+        st["mode"] = "wait_schedule"
+        await query.edit_message_text(
+            "🕤 *Scheduled Start:*\n\nSend time (e.g. `09:30 PM`) or skip.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Skip / Manual Start", callback_data="skip_schedule")]])
+        )
+        return
+
+    if data == "skip_schedule":
+        st = creation.get(uid)
+        if not st:
+            return
+        st["schedule_time"] = "Off"
+        st["mode"] = "wait_end_msg"
+        await query.edit_message_text(
+            "📝 *Final Message:*\n\nSend a message to show after report, or Skip.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Skip", callback_data="skip_end_msg")]])
+        )
+        return
+
+    if data == "skip_end_msg":
+        st = creation.get(uid)
+        if not st:
+            return
+        st["end_message"] = ""
+        await finalize_quiz(uid, context, query.message)
+        return
+
+    if data.startswith("ready|"):
+        sid = data.split("|", 1)[1]
+        session = group_sessions.get(sid)
+        if not session or session.get("state") != "lobby":
+            await query.answer("Lobby is closed.", show_alert=True)
+            return
+        if uid not in session.setdefault("ready_users", []):
+            session["ready_users"].append(uid)
+        quiz = quizzes.get(session.get("quiz_id")) or {}
+        ready_n = len(session["ready_users"])
+        markup = InlineKeyboardMarkup([
+            [InlineKeyboardButton(f"✅ I'M READY — {ready_n}", callback_data=f"ready|{sid}")],
+            [InlineKeyboardButton("🚀 START QUIZ", callback_data=f"startquiz|{sid}")]
+        ])
+        try:
+            await query.edit_message_text(
+                get_lobby_text(quiz, ready_n),
+                parse_mode="Markdown",
+                reply_markup=markup
+            )
+        except Exception:
+            try:
+                await query.edit_message_reply_markup(reply_markup=markup)
+            except Exception:
+                pass
+        await query.answer(f"Ready! ({ready_n})")
+        return
+
+    if data.startswith("startquiz|"):
+        sid = data.split("|", 1)[1]
+        session = group_sessions.get(sid)
+        if not session:
+            await query.answer("Session not found.", show_alert=True)
+            return
+        if session.get("state") != "lobby":
+            await query.answer("Quiz already started or closed.", show_alert=True)
+            return
+        # Owner, bot Admin, or group admin can start
+        can_start = (
+            uid == session.get("owner")
+            or uid == ADMIN_ID
+            or await is_group_admin(context, session["chat_id"], uid)
+        )
+        if not can_start:
+            await query.answer("Only quiz owner / group admin can start.", show_alert=True)
+            return
+        await query.answer("Starting quiz…")
+        await start_quiz_from_lobby(sid, context, query.message)
+        return
+
+    if data.startswith("sendgroup|"):
+        parts = data.split("|")
+        if len(parts) != 3:
+            return
+        quiz_id, gid = parts[1], parts[2]
+        quiz, group = quizzes.get(quiz_id), saved_groups.get(gid)
+        if not quiz or not group:
+            await query.edit_message_text("❌ Quiz or group not found.")
+            return
+        if uid != ADMIN_ID and group.get("registered_by") != uid and str(quiz.get("owner")) != str(uid):
+            await query.edit_message_text("❌ Not authorized for this group.")
+            return
+        if system_data.get("feat_quiz_admin_approval", True) and not quiz.get("approved", True) and uid != ADMIN_ID:
+            await query.edit_message_text(
+                "⏳ This quiz is *waiting for Admin approval*.\n"
+                f"Once @{ADMIN_USERNAME} approves it, you can run it in groups.",
+                parse_mode="Markdown"
+            )
+            return
+        chat_id = int(gid)
+        prepared = prepare_quiz_for_run(quiz)
+        if not prepared:
+            await query.edit_message_text("❌ This quiz has no valid questions (need ≥2 options each).")
+            return
+        if quiz.get("mode") == "direct":
+            asyncio.create_task(send_direct_polls_task(chat_id, quiz_id, context))
+            await query.edit_message_text(
+                f"🚀 *Direct polls started*\n📢 {escape_markdown(group.get('title', gid))}",
+                parse_mode="Markdown",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Quiz", callback_data=f"quizview|{quiz_id}")]])
+            )
+            return
+        sid = f"s_{int(time.time() * 1000)}_{random.randint(100, 999)}"
+        group_sessions[sid] = {
+            "chat_id": chat_id,
+            "quiz_id": quiz_id,
+            "split_id": quiz.get("split_id"),
+            "split_part": quiz.get("split_part"),
+            "split_total": quiz.get("split_total"),
+            "questions": prepared,
+            "index": 0,
+            "players": {},
+            "answered": {},
+            "running": False,
+            "state": "lobby",
+            "ready_users": [],
+            "owner": uid,
+            "timer": quiz.get("timer", 30),
+            "mark_correct": quiz.get("mark_correct", 4),
+            "mark_wrong": quiz.get("mark_wrong", -1),
+            "question_start": 0,
+            "sent_msgs": []
+        }
+        if quiz.get("split_id"):
+            cfg = system_data.get("quiz_splits", {}).get(quiz["split_id"])
+            if cfg:
+                cfg["group_id"] = chat_id
+        needs_save = True
+        markup = InlineKeyboardMarkup([
+            [InlineKeyboardButton("✅ I'M READY — 0", callback_data=f"ready|{sid}")],
+            [InlineKeyboardButton("🚀 START QUIZ", callback_data=f"startquiz|{sid}")]
+        ])
+        try:
+            msg = await context.bot.send_message(
+                chat_id,
+                get_lobby_text(quiz, 0),
+                parse_mode="Markdown",
+                reply_markup=markup
+            )
+            group_sessions[sid]["lobby_msg_id"] = msg.message_id
+            group_sessions[sid]["sent_msgs"].append(msg.message_id)
+        except Exception as e:
+            logger.error("Group send error: %s", e)
+            group_sessions.pop(sid, None)
+            await query.edit_message_text(
+                f"❌ *Cannot post in that group.*\n\n"
+                f"Make sure:\n"
+                f"1. Bot is *member* of the group\n"
+                f"2. Bot can *send messages* & *polls*\n"
+                f"3. Group is registered with /register\n\n"
+                f"`{str(e)[:120]}`",
+                parse_mode="Markdown"
+            )
+            return
+        await query.edit_message_text(
+            f"🚀 *Lobby opened in group!*\n\n"
+            f"📢 {escape_markdown(group.get('title', gid))}\n"
+            f"❓ {len(prepared)} questions ready\n\n"
+            f"Players tap *I'M READY*, then owner/admin taps *START QUIZ*.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("🔙 Back to Quiz", callback_data=f"quizview|{quiz_id}")]
+            ])
+        )
+        return
+
+    if data.startswith("quizview|"):
+        quiz_id = data.split("|", 1)[1]
+        quiz = quizzes.get(quiz_id)
+        if not quiz:
+            await query.edit_message_text("❌ Quiz not found.")
+            return
+        if uid != ADMIN_ID and str(quiz.get("owner")) != str(uid):
+            await query.edit_message_text("❌ This quiz doesn't belong to you.")
+            return
+        buttons = [
+            [InlineKeyboardButton("📢 Share / Run in Group", callback_data=f"share|{quiz_id}")],
+            [InlineKeyboardButton("⚙️ Edit Settings & Qs", callback_data=f"editquiz|{quiz_id}")],
+            [InlineKeyboardButton("🗑️ Delete Quiz", callback_data=f"delquiz|{quiz_id}")],
+            [InlineKeyboardButton("🔙 Back to My Quizzes", callback_data="myquizzes")]
+        ]
+        del_val = int(quiz.get("auto_delete", 0))
+        del_str = "OFF" if del_val == 0 else f"{del_val // 60} mins"
+        appr = quiz.get("approved", True)
+        appr_txt = "✅ Approved" if appr else "⏳ Pending Admin approval"
+        text = (
+            f"📚 *{escape_markdown(quiz.get('subject', 'Uncategorized'))}*\n"
+            f"📌 *{escape_markdown(quiz.get('topic', 'General'))}*\n\n"
+            f"📝 Questions: *{len(quiz['questions'])}*\n"
+            f"📊 Level: *{str(quiz.get('difficulty','mixed')).title()}* · Type: *{str(quiz.get('qtype','mixed')).title()}*\n"
+            f"⏱️ Timer: *{quiz.get('timer', 30)}s*\n"
+            f"🎯 Marking: *+{quiz.get('mark_correct', 4):g} / {quiz.get('mark_wrong', -1):g}*\n"
+            f"🔀 Shuffle: {quiz.get('shuffle', 'none')} · Mode: {quiz.get('mode', 'live').title()}\n"
+            f"🕘 Schedule: {quiz.get('schedule_time', 'Off')}\n"
+            f"🗑️ Auto-Delete: {del_str}\n"
+            f"🔐 Status: *{appr_txt}*\n"
+        )
+        if quiz.get("ai_generated"):
+            text += "\n🤖 *AI Generated Quiz*"
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("editquiz|"):
+        quiz_id = data.split("|", 1)[1]
+        quiz = quizzes.get(quiz_id)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            await query.answer("❌ Access Denied.", show_alert=True)
+            return
+        buttons = [
+            [InlineKeyboardButton("➕ Add Qs", callback_data=f"q_add|{quiz_id}"), InlineKeyboardButton("🎲 Random Qs", callback_data=f"eq_auto_rand|{quiz_id}")],
+            [InlineKeyboardButton("🗑️ Delete Qs (Bulk)", callback_data=f"q_bulk|{quiz_id}"), InlineKeyboardButton("✏️ Specific Q", callback_data=f"eq_spec_q|{quiz_id}")],
+            [InlineKeyboardButton("🏷 Question Tags", callback_data=f"eq_tags|{quiz_id}")],
+            [InlineKeyboardButton("✏️ Category", callback_data=f"eq_menu_sub|{quiz_id}"), InlineKeyboardButton("✏️ Topic", callback_data=f"eq_menu_top|{quiz_id}")],
+            [InlineKeyboardButton("⏱️ Timer", callback_data=f"eq_menu_timer|{quiz_id}"), InlineKeyboardButton("📊 Marking", callback_data=f"eq_menu_mark|{quiz_id}")],
+            [InlineKeyboardButton("🔀 Shuffle", callback_data=f"eq_menu_shuf|{quiz_id}"), InlineKeyboardButton("🔄 Mode", callback_data=f"eq_menu_mode|{quiz_id}")],
+            [InlineKeyboardButton("🕤 Schedule", callback_data=f"eq_menu_sch|{quiz_id}"), InlineKeyboardButton("🗑️ Auto-Delete", callback_data=f"eq_menu_autodel|{quiz_id}")],
+            [InlineKeyboardButton("🏁 End Message", callback_data=f"eq_menu_end|{quiz_id}")],
+            [InlineKeyboardButton("📄 MS Word QBank", callback_data=f"eq_dl_word|{quiz_id}")],
+            [InlineKeyboardButton("📕 PDF Question Bank", callback_data=f"eq_dl_pdf|{quiz_id}")],
+            [InlineKeyboardButton("🔙 Back to Quiz", callback_data=f"quizview|{quiz_id}")]
+        ]
+        if uid == ADMIN_ID:
+            buttons.insert(2, [InlineKeyboardButton("✂ Split Quiz", callback_data=f"split_choose|{quiz_id}")])
+        auto_del_val = int(quiz.get('auto_delete', 0))
+        auto_del_str = 'OFF' if auto_del_val == 0 else f"{auto_del_val // 60} mins"
+        await query.edit_message_text(
+            f"⚙️ *Edit Quiz*\n\n"
+            f"📖 Category: *{escape_markdown(quiz.get('subject', 'Uncategorized'))}*\n"
+            f"📌 Topic: *{escape_markdown(quiz.get('topic', 'General'))}*\n\n"
+            f"📝 Total Qs: {len(quiz['questions'])}\n"
+            f"⏱️ Timer: {quiz.get('timer', 30)}s\n"
+            f"📊 Marking: +{quiz.get('mark_correct', 4):g} / {quiz.get('mark_wrong', -1):g}\n"
+            f"🔀 Shuffle: {quiz.get('shuffle', 'none')}\n"
+            f"🔄 Mode: {quiz.get('mode', 'live').title()}\n"
+            f"🕤 Schedule: {quiz.get('schedule_time', 'Off')}\n"
+            f"🗑️ Auto-Delete: {auto_del_str}",
+            parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons)
+        )
+        return
+
+    # remaining edit helpers (eq_*, q_*, delquiz, share) – kept functional
+    if data.startswith("eq_auto_rand|"):
+        quiz_id = data.split("|", 1)[1]
+        buttons = [
+            [InlineKeyboardButton("🔄 Reset & Replace All", callback_data=f"eq_ar_mode|{quiz_id}|replace")],
+            [InlineKeyboardButton("➕ Append to Existing", callback_data=f"eq_ar_mode|{quiz_id}|append")],
+            [InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]
+        ]
+        await query.edit_message_text("🎲 *Add Random Questions*\n\nReplace or Append?", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("eq_ar_mode|"):
+        _, quiz_id, rand_mode = data.split("|")
+        creation[uid] = {"mode": "wait_auto_rand_count", "qid": quiz_id, "rand_mode": rand_mode}
+        await query.edit_message_text("🎲 Send number of random questions to pull:", parse_mode="Markdown",
+                                      reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]]))
+        return
+
+    if data.startswith("eq_dl_word|"):
+        quiz_id = data.split("|", 1)[1]
+        quiz = quizzes.get(quiz_id)
+        if quiz:
+            asyncio.create_task(generate_word_doc(quiz, context, query.message.chat_id))
+        return
+
+    if data.startswith("eq_dl_pdf|"):
+        quiz_id = data.split("|", 1)[1]
+        quiz = quizzes.get(quiz_id)
+        if quiz and (uid == ADMIN_ID or str(quiz.get("owner")) == str(uid)):
+            asyncio.create_task(generate_pdf_question_bank(quiz, context, query.message.chat_id))
+        return
+
+    if data.startswith("eq_menu_timer|"):
+        quiz_id = data.split("|", 1)[1]
+        buttons = [
+            [InlineKeyboardButton("20 sec", callback_data=f"eq_val_timer|{quiz_id}|20"), InlineKeyboardButton("30 sec", callback_data=f"eq_val_timer|{quiz_id}|30")],
+            [InlineKeyboardButton("40 sec", callback_data=f"eq_val_timer|{quiz_id}|40"), InlineKeyboardButton("45 sec", callback_data=f"eq_val_timer|{quiz_id}|45")],
+            [InlineKeyboardButton("60 sec", callback_data=f"eq_val_timer|{quiz_id}|60"), InlineKeyboardButton("✏️ Custom", callback_data=f"eq_val_timer|{quiz_id}|custom")],
+            [InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]
+        ]
+        await query.edit_message_text("⏱️ *Select New Timer:*", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("eq_menu_mark|"):
+        quiz_id = data.split("|", 1)[1]
+        buttons = [
+            [InlineKeyboardButton("➕4 / ➖1", callback_data=f"eq_val_mark|{quiz_id}|4|-1")],
+            [InlineKeyboardButton("➕1 / ➖0.25", callback_data=f"eq_val_mark|{quiz_id}|1|-0.25")],
+            [InlineKeyboardButton("➕1 / 0", callback_data=f"eq_val_mark|{quiz_id}|1|0")],
+            [InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]
+        ]
+        await query.edit_message_text("📊 *Select New Marking:*", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("eq_menu_shuf|"):
+        quiz_id = data.split("|", 1)[1]
+        buttons = [
+            [InlineKeyboardButton("❌ No Shuffle", callback_data=f"eq_val_shuf|{quiz_id}|none")],
+            [InlineKeyboardButton("🔀 Questions", callback_data=f"eq_val_shuf|{quiz_id}|questions")],
+            [InlineKeyboardButton("🔀 Answers", callback_data=f"eq_val_shuf|{quiz_id}|answers")],
+            [InlineKeyboardButton("🔀 All", callback_data=f"eq_val_shuf|{quiz_id}|all")],
+            [InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]
+        ]
+        await query.edit_message_text("🔀 *Select Shuffle:*", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("eq_menu_mode|"):
+        quiz_id = data.split("|", 1)[1]
+        buttons = [
+            [InlineKeyboardButton("🏆 Live Quiz", callback_data=f"eq_val_mode|{quiz_id}|live")],
+            [InlineKeyboardButton("📝 Direct Polls", callback_data=f"eq_val_mode|{quiz_id}|direct")],
+            [InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]
+        ]
+        await query.edit_message_text("🔄 *Select Mode:*", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("eq_menu_autodel|"):
+        quiz_id = data.split("|", 1)[1]
+        buttons = [
+            [InlineKeyboardButton("1 min", callback_data=f"eq_val_autodel|{quiz_id}|60")],
+            [InlineKeyboardButton("5 min", callback_data=f"eq_val_autodel|{quiz_id}|300")],
+            [InlineKeyboardButton("15 min", callback_data=f"eq_val_autodel|{quiz_id}|900")],
+            [InlineKeyboardButton("30 min", callback_data=f"eq_val_autodel|{quiz_id}|1800")],
+            [InlineKeyboardButton("50 min", callback_data=f"eq_val_autodel|{quiz_id}|3000")],
+            [InlineKeyboardButton("120 min", callback_data=f"eq_val_autodel|{quiz_id}|7200")],
+            [InlineKeyboardButton("❌ OFF", callback_data=f"eq_val_autodel|{quiz_id}|0")],
+            [InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]
+        ]
+        await query.edit_message_text("🗑️ *Auto-Delete Time:*", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("eq_menu_sub|"):
+        quiz_id = data.split("|", 1)[1]
+        creation[uid] = {"mode": "eq_spec_sub", "qid": quiz_id}
+        await query.edit_message_text("📝 Send new *Category*:", parse_mode="Markdown",
+                                      reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]]))
+        return
+
+    if data.startswith("eq_menu_top|"):
+        quiz_id = data.split("|", 1)[1]
+        creation[uid] = {"mode": "eq_spec_top", "qid": quiz_id}
+        await query.edit_message_text("📌 Send new *Topic*:", parse_mode="Markdown",
+                                      reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]]))
+        return
+
+    if data.startswith("eq_menu_sch|"):
+        quiz_id = data.split("|", 1)[1]
+        creation[uid] = {"mode": "eq_spec_sch", "qid": quiz_id}
+        await query.edit_message_text("🕤 Send new schedule time or `Off`:", parse_mode="Markdown",
+                                      reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]]))
+        return
+
+    if data.startswith("eq_menu_end|"):
+        quiz_id = data.split("|", 1)[1]
+        creation[uid] = {"mode": "eq_spec_end", "qid": quiz_id}
+        await query.edit_message_text("🏁 Send new End Message (or `Skip`):", parse_mode="Markdown",
+                                      reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]]))
+        return
+
+    if data.startswith("eq_val_timer|"):
+        _, quiz_id, val = data.split("|")
+        if val == "custom":
+            creation[uid] = {"mode": "eq_wait_custom_timer", "qid": quiz_id}
+            await query.edit_message_text("✏️ Send custom timer in seconds:", parse_mode="Markdown",
+                                          reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]]))
+            return
+        if quiz_id in quizzes:
+            quizzes[quiz_id]["timer"] = int(val)
+            needs_save = True
+        await query.answer("✅ Timer Updated!")
+        query.data = f"editquiz|{quiz_id}"
+        await callback_handler(update, context)
+        return
+
+    if data.startswith("eq_val_mark|"):
+        _, quiz_id, c, w = data.split("|")
+        if quiz_id in quizzes:
+            quizzes[quiz_id]["mark_correct"] = float(c)
+            quizzes[quiz_id]["mark_wrong"] = float(w)
+            needs_save = True
+        await query.answer("✅ Marking Updated!")
+        query.data = f"editquiz|{quiz_id}"
+        await callback_handler(update, context)
+        return
+
+    if data.startswith("eq_val_shuf|"):
+        _, quiz_id, val = data.split("|")
+        if quiz_id in quizzes:
+            quizzes[quiz_id]["shuffle"] = val
+            needs_save = True
+        await query.answer("✅ Shuffle Updated!")
+        query.data = f"editquiz|{quiz_id}"
+        await callback_handler(update, context)
+        return
+
+    if data.startswith("eq_val_mode|"):
+        _, quiz_id, val = data.split("|")
+        if quiz_id in quizzes:
+            quizzes[quiz_id]["mode"] = val
+            needs_save = True
+        await query.answer("✅ Mode Updated!")
+        query.data = f"editquiz|{quiz_id}"
+        await callback_handler(update, context)
+        return
+
+    if data.startswith("eq_val_autodel|"):
+        _, quiz_id, val = data.split("|")
+        if quiz_id in quizzes:
+            quizzes[quiz_id]["auto_delete"] = int(val)
+            needs_save = True
+        await query.answer("✅ Auto-Delete Updated!")
+        query.data = f"editquiz|{quiz_id}"
+        await callback_handler(update, context)
+        return
+
+    if data.startswith("eq_spec_q|"):
+        quiz_id = data.split("|", 1)[1]
+        quiz = quizzes.get(quiz_id)
+        if not quiz:
+            return
+        creation[uid] = {"mode": "wait_eq_num", "qid": quiz_id}
+        await query.edit_message_text(
+            f"✏️ *Edit Specific Question*\n\nThis quiz has {len(quiz['questions'])} questions.\nSend the question number (e.g. 5):",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]])
+        )
+        return
+
+    if data.startswith("q_bulk|"):
+        quiz_id = data.split("|", 1)[1]
+        quiz = quizzes.get(quiz_id)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            return
+        creation[uid] = {"mode": "bulk_rem_q", "qid": quiz_id}
+        await query.edit_message_text(
+            "🗑️ *Bulk Delete*\n\nSend numbers: `1, 4, 5` or `2-6`",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]])
+        )
+        return
+
+    if data.startswith("q_add|"):
+        quiz_id = data.split("|", 1)[1]
+        quiz = quizzes.get(quiz_id)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            return
+        creation[uid] = {"mode": "append_q", "qid": quiz_id}
+        await query.edit_message_text(
+            "⚡ Send questions or upload TXT, CSV, PDF, or DOCX. Include at least two labeled options; Answer, Explanation, Tag, and image are optional. They will be added to this quiz.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]])
+        )
+        return
+
+    if data.startswith("delquiz|"):
+        quiz_id = data.split("|", 1)[1]
+        await query.edit_message_text(
+            "⚠️ *ARE YOU SURE?*\n\nPermanently delete this quiz?",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("✅ Yes, Delete", callback_data=f"confirmdel|{quiz_id}")],
+                [InlineKeyboardButton("❌ Cancel", callback_data=f"quizview|{quiz_id}")]
+            ])
+        )
+        return
+
+    if data.startswith("confirmdel|"):
+        quiz_id = data.split("|", 1)[1]
+        quiz = quizzes.get(quiz_id)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            return
+        quizzes.pop(quiz_id, None)
+        needs_save = True
+        await query.edit_message_text("🗑️ *Quiz Deleted.*", parse_mode="Markdown",
+                                      reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 My Quizzes", callback_data="myquizzes")]]))
+        return
+
+    if data.startswith("share|"):
+        if not system_data.get("feat_share_groups", True):
+            await query.answer("Share to groups is disabled by Admin.", show_alert=True)
+            return
+        quiz_id = data.split("|", 1)[1]
+        # Only share QUIZ lobby to groups — never share the bot itself
+        buttons = [[InlineKeyboardButton(
+            f"📢 Run quiz in {info.get('title', gid)[:22]}",
+            callback_data=f"sendgroup|{quiz_id}|{gid}"
+        )] for gid, info in saved_groups.items() if uid == ADMIN_ID or info.get("registered_by") == uid]
+        buttons.append([InlineKeyboardButton("🔙 Back", callback_data=f"quizview|{quiz_id}")])
+        if len(buttons) == 1:
+            await query.edit_message_text(
+                "❌ No registered groups.\nUse /register inside a group (bot already added there)."
+            )
+        else:
+            await query.edit_message_text(
+                "📢 *Run this QUIZ in a group*\n\n"
+                "Only the *quiz lobby* is posted in the group.\n"
+                "Bot is *not* shared / promoted.",
+                parse_mode="Markdown",
+                reply_markup=InlineKeyboardMarkup(buttons)
+            )
+        return
+
+async def error_handler(update, context):
+    if isinstance(context.error, BadRequest) and "Message is not modified" in str(context.error):
+        return
+    logger.error("BOT ERROR: %r", context.error)
+
+# =========================================================
+# BOT ADDED TO GROUP / CHANNEL → NOTIFY ADMIN
+# =========================================================
+
+async def my_chat_member_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """When bot is added / removed from a group or channel."""
+    result: ChatMemberUpdated = update.my_chat_member
+    if not result:
+        return
+    chat = result.chat
+    old = result.old_chat_member
+    new = result.new_chat_member
+    # Bot was added
+    if new.status in (ChatMember.MEMBER, ChatMember.ADMINISTRATOR) and old.status in (ChatMember.LEFT, ChatMember.BANNED):
+        try:
+            await context.bot.send_message(
+                ADMIN_ID,
+                f"🔔 *BOT ADDED TO {'CHANNEL' if chat.type == 'channel' else 'GROUP'}*\n\n"
+                f"📢 Title: {escape_markdown(chat.title or 'Unknown')}\n"
+                f"🆔 Chat ID: `{chat.id}`\n"
+                f"👤 Type: {chat.type}\n"
+                f"👤 Added by: {result.from_user.full_name} (`{result.from_user.id}`)",
+                parse_mode="Markdown"
+            )
+        except Exception:
+            pass
+        # Optional welcome
+        if system_data.get("feat_group_welcome", True) and chat.type in ("group", "supergroup"):
+            try:
+                await context.bot.send_message(chat.id, system_data.get("group_welcome_text", "Welcome!"))
+                await send_effect(context, chat.id, "welcome")
+            except Exception:
+                pass
+        if chat.type == "channel" and system_data.get("channel_welcome_text"):
+            try:
+                await context.bot.send_message(chat.id, system_data["channel_welcome_text"])
+            except Exception:
+                pass
+    # Bot was removed
+    elif new.status in (ChatMember.LEFT, ChatMember.BANNED) and old.status in (ChatMember.MEMBER, ChatMember.ADMINISTRATOR):
+        try:
+            await context.bot.send_message(
+                ADMIN_ID,
+                f"⚠️ *BOT REMOVED FROM {'CHANNEL' if chat.type == 'channel' else 'GROUP'}*\n\n"
+                f"📢 {escape_markdown(chat.title or 'Unknown')}\n🆔 `{chat.id}`",
+                parse_mode="Markdown"
+            )
+        except Exception:
+            pass
+
+# =========================================================
+# SCHEDULER
+# =========================================================
+
+async def schedule_checker(app: Application):
+    while True:
+        await asyncio.sleep(2)
+        try:
+            now_ist = datetime.datetime.now(IST_TZ)
+            curr_time_str = now_ist.strftime("%I:%M %p").upper()
+            curr_full_str = now_ist.strftime("%d/%m/%Y %I:%M %p").upper()
+            for sid, session in list(group_sessions.items()):
+                if session.get("state") == "lobby" and not session.get("running"):
+                    quiz = quizzes.get(session.get("quiz_id"))
+                    if not quiz:
+                        continue
+                    stime = str(quiz.get("schedule_time", "Off")).upper()
+                    if curr_time_str == stime or curr_full_str == stime:
+                        logger.info(f"Triggering scheduled quiz {sid}")
+                        await start_quiz_from_lobby(sid, app, None)
+            pending_splits = system_data.setdefault("pending_split_runs", [])
+            for job in list(pending_splits):
+                if float(job.get("due_at", 0)) > time.time():
+                    continue
+                cfg = system_data.get("quiz_splits", {}).get(job.get("split_id"))
+                if not cfg or not cfg.get("active", True):
+                    pending_splits.remove(job); needs_save = True; continue
+                part_number = int(job.get("part_number", 0))
+                part_ids = cfg.get("part_ids", [])
+                if part_number >= len(part_ids):
+                    pending_splits.remove(job); needs_save = True; continue
+                already_running = any(s.get("split_id") == job.get("split_id") and s.get("split_part") == part_number + 1 and s.get("chat_id") == job.get("chat_id") for s in group_sessions.values())
+                if already_running:
+                    pending_splits.remove(job); needs_save = True; continue
+                part_id = part_ids[part_number]
+                part_quiz = quizzes.get(part_id)
+                if not part_quiz:
+                    pending_splits.remove(job); needs_save = True; continue
+                chat_id = int(job["chat_id"])
+                sid = f"split_{job['split_id']}_{part_number+1}_{int(time.time())}"
+                group_sessions[sid] = {"chat_id": chat_id, "quiz_id": part_id,
+                    "split_id": job["split_id"], "split_part": part_number+1, "split_total": len(part_ids),
+                    "questions": prepare_quiz_for_run(part_quiz), "index": 0, "players": {}, "answered": {},
+                    "running": False, "state": "lobby", "ready_users": [], "owner": part_quiz.get("owner", ADMIN_ID),
+                    "timer": part_quiz.get("timer", 30), "mark_correct": part_quiz.get("mark_correct", 4),
+                    "mark_wrong": part_quiz.get("mark_wrong", -1), "question_start": 0, "sent_msgs": []}
+                try:
+                    msg = await app.bot.send_message(chat_id, f"🎯 Split Part {part_number+1}/{len(part_ids)} is starting now.\nQuestions {cfg['ranges'][part_number][0]}–{cfg['ranges'][part_number][1]}\n\n" + get_lobby_text(part_quiz, 0), parse_mode="Markdown")
+                    group_sessions[sid]["lobby_msg_id"] = msg.message_id
+                    group_sessions[sid]["sent_msgs"].append(msg.message_id)
+                    pending_splits.remove(job)
+                    needs_save = True
+                    await start_quiz_from_lobby(sid, app, msg)
+                except Exception as exc:
+                    group_sessions.pop(sid, None)
+                    job["due_at"] = time.time() + 60
+                    logger.error("Split part launch failed; retrying in 60 seconds: %s", exc)
+            to_remove_auto = []
+            if "auto_schedules" not in system_data:
+                system_data["auto_schedules"] = []
+            for i, sched in enumerate(system_data["auto_schedules"]):
+                stime = sched.get("trigger_time", "").upper()
+                if curr_time_str == stime or curr_full_str == stime:
+                    logger.info(f"Triggering Auto-Schedule for Group {sched['group_id']}")
+                    quiz_id = sched["quiz_id"]
+                    quiz = quizzes.get(quiz_id)
+                    chat_id = int(sched["group_id"])
+                    if quiz and str(chat_id) in saved_groups:
+                        sid = f"s_{int(time.time() * 1000)}_{random.randint(100, 999)}"
+                        group_sessions[sid] = {
+                            "chat_id": chat_id, "quiz_id": quiz_id,
+                            "questions": prepare_quiz_for_run(quiz),
+                            "index": 0, "players": {}, "answered": {},
+                            "running": False, "state": "lobby", "ready_users": [],
+                            "owner": sched["owner"], "timer": quiz.get("timer", 30),
+                            "mark_correct": quiz.get("mark_correct", 4),
+                            "mark_wrong": quiz.get("mark_wrong", -1), "question_start": 0
+                        }
+                        try:
+                            msg = await app.bot.send_message(chat_id, get_lobby_text(quiz, 0), parse_mode="Markdown")
+                            group_sessions[sid]["lobby_msg_id"] = msg.message_id
+                            await start_quiz_from_lobby(sid, app, None)
+                        except Exception as e:
+                            logger.error(f"Failed to auto-start: {e}")
+                    to_remove_auto.append(i)
+            for i in reversed(to_remove_auto):
+                system_data["auto_schedules"].pop(i)
+                needs_save = True
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            logger.error(f"Schedule checker error: {e}")
+
+# =========================================================
+# MAIN
+# =========================================================
+
+
+async def precheckout_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.pre_checkout_query
+    await query.answer(ok=True)
+
+async def successful_payment_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle Telegram Stars payment for Prime."""
+    global needs_save
+    payment = update.message.successful_payment
+    uid = update.effective_user.id
+    payload = payment.invoice_payload or ""
+    if payload.startswith("prime_"):
+        uid_str = str(uid)
+        ensure_user(uid, update.effective_user.full_name, update.effective_user.username)
+        premium_members[uid_str] = {
+            "name": update.effective_user.full_name,
+            "date": datetime.datetime.now(IST_TZ).strftime("%d-%m-%Y"),
+            "mobile": "Stars",
+            "uid": uid,
+            "status": "active",
+            "via": "stars",
+            "stars_paid": payment.total_amount
+        }
+        if uid not in approved_users:
+            approved_users.append(uid)
+        u = ensure_user(uid, update.effective_user.full_name, update.effective_user.username)
+        u["stars_prime"] = True
+        u["is_premium"] = True
+        needs_save = True
+        await update.message.reply_text(
+            f"🟢 *Payment successful!*\n\n"
+            f"You paid *{payment.total_amount} Stars*.\n"
+            f"⭐ *Prime Membership* activated for 1 month.\n\n"
+            f"Send /start to open full menu.",
+            parse_mode="Markdown"
+        )
+        await send_effect(context, uid, "prime")
+        try:
+            await context.bot.send_message(
+                ADMIN_ID,
+                f"⭐ *Stars payment received*\n👤 {clean_markdown_name(update.effective_user.full_name)} (`{uid}`)\n💰 {payment.total_amount} Stars",
+                parse_mode="Markdown"
+            )
+        except Exception:
+            pass
+
+"""Small Telegram Mini App backend for v33. Uses Telegram initData on every API call."""
+import hashlib
+import hmac
+import base64
+import json
+import os
+import sqlite3
+import time
+import uuid
+import urllib.request
+from http.server import BaseHTTPRequestHandler
+from urllib.parse import parse_qsl, parse_qs, urlparse
+
+
+def validate_init_data(raw, bot_token, max_age=86400):
+    if not raw or not bot_token:
+        return None
+    fields = dict(parse_qsl(raw, keep_blank_values=True))
+    supplied = fields.pop("hash", "")
+    check = "\n".join(f"{key}={value}" for key, value in sorted(fields.items()))
+    secret = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
+    expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(supplied, expected):
+        return None
+    try:
+        if abs(int(time.time()) - int(fields.get("auth_date", "0"))) > max_age:
+            return None
+        return json.loads(fields["user"])
+    except (ValueError, KeyError, json.JSONDecodeError):
+        return None
+
+
+class MiniAppHandler(BaseHTTPRequestHandler):
+    db_path = ""
+    bot_token = ""
+    admin_id = 0
+    asset_dir = ""
+
+    def log_message(self, fmt, *args):
+        return
+
+    def _json(self, status, value):
+        data = json.dumps(value, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _body(self):
+        size = int(self.headers.get("Content-Length", "0"))
+        if size < 0 or size > 7 * 1024 * 1024:
+            raise ValueError("request_too_large")
+        return json.loads(self.rfile.read(size) or b"{}")
+
+    def _db(self):
+        db = sqlite3.connect(self.db_path, timeout=5)
+        db.row_factory = sqlite3.Row
+        return db
+
+    def _user(self):
+        raw = self.headers.get("X-Telegram-Init-Data", "")
+        user = validate_init_data(raw, self.bot_token)
+        return user if user and str(user.get("id", "")).isdigit() else None
+
+    def _is_admin(self, user):
+        return str(user.get("id")) == str(self.admin_id)
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path in ("/", "/app"):
+            page = '''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><script src="https://telegram.org/js/telegram-web-app.js"></script><title>Horticulture Master</title><style>body{font:16px system-ui;background:var(--tg-theme-bg-color,#f5f7f5);color:var(--tg-theme-text-color,#123);margin:0;padding:16px}.card{padding:16px;margin:10px 0;border-radius:16px;background:var(--tg-theme-secondary-bg-color,#fff)}button{padding:12px;border:0;border-radius:12px;width:100%;font-size:16px;margin:4px 0}.row{display:flex;gap:8px}.row button{flex:1}.opt{display:block;margin:12px 0;padding:12px;background:var(--tg-theme-secondary-bg-color,#fff);border-radius:12px}#timer{font-size:24px;font-weight:bold;color:#b33}</style></head><body><h2>🌿 Horticulture Master</h2><div id="app" class="card">Checking Telegram identity…</div><script>
+const w=window.Telegram.WebApp;w.ready();w.expand();let attempt=null,qs=[],answers={},idx=0,deadline=0,tick=null;
+async function api(path,body){let r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Telegram-Init-Data':w.initData},body:body?JSON.stringify(body):undefined});let d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');return d}
+function esc(s){let e=document.createElement('span');e.textContent=s??'';return e.innerHTML}
+async function home(){try{let d=await api('/api/dashboard');document.querySelector('#app').innerHTML=`Welcome, ${esc(d.name)}<h3>📝 Full-Length Mock Tests</h3><button onclick="tests()">Available Tests</button><button onclick="gallery()">🌟 Gallery</button>${d.admin?'<button onclick="adminPanel()">Admin: Create Mock Test</button>':''}`}catch(e){document.querySelector('#app').textContent='Open this app from Telegram after configuring MINI_APP_URL.'}}
+async function tests(){try{let d=await api('/api/mock/tests');document.querySelector('#app').innerHTML='<h3>Available Tests</h3>'+d.tests.map(t=>`<div class="card"><b>${esc(t.title)}</b><p>${t.questions_count||''} questions · ${t.duration_minutes||120} minutes</p><button onclick="start('${t.id}')">Start</button></div>`).join('')+'<button onclick="home()">Back</button>'}catch(e){alert(e.message)}}
+async function start(id){try{let d=await api('/api/mock/start',{test_id:id});attempt=d.attempt_id;qs=d.questions;answers={};deadline=d.deadline;idx=0;render();tick=setInterval(()=>{let n=Math.max(0,deadline-Math.floor(Date.now()/1000));document.querySelector('#timer').textContent=Math.floor(n/60)+':'+String(n%60).padStart(2,'0');if(!n){clearInterval(tick);submit()}},500)}catch(e){alert(e.message)}}
+function render(){let q=qs[idx];if(!q)return;let key=String(q.id??idx);document.querySelector('#app').innerHTML=`<div id="timer"></div><h3>${esc(q.title||'Mock Test')} · Question ${idx+1}/${qs.length}</h3><p>${esc(q.question||q.text||'')}</p>${(q.options||[]).map((o,i)=>`<label class="opt"><input type="radio" name="a" value="${i}" ${String(answers[key])===String(i)?'checked':''} onchange="save(${idx},${i})"> ${esc(o)}</label>`).join('')}<div class="row"><button onclick="move(-1)">Previous</button><button onclick="move(1)">Next</button></div><button onclick="submit(true)">Submit test</button><div class="row">${qs.map((_,i)=>`<button onclick="idx=${i};render()">${i+1}${answers[String(qs[i].id??i)]!==undefined?' ✓':''}</button>`).join('')}</div>`}
+async function save(i,a){let q=qs[i],key=String(q.id??i);answers[key]=a;try{await api('/api/mock/answer',{attempt_id:attempt,question_id:key,answer:a})}catch(e){alert(e.message)}}function move(n){idx=Math.max(0,Math.min(qs.length-1,idx+n));render()}async function submit(confirmIt){if(confirmIt&&!confirm('Submit this test now?'))return;clearInterval(tick);try{let d=await api('/api/mock/submit',{attempt_id:attempt});document.querySelector('#app').innerHTML=`<h3>Test report</h3><p>Score: ${d.result.score} / ${d.result.maximum}</p><p>Correct: ${d.result.correct} · Incorrect: ${d.result.incorrect} · Unattempted: ${d.result.unattempted}</p><p>Percentage: ${Number(d.result.percentage).toFixed(1)}%</p><button onclick="home()">Home</button>`}catch(e){alert(e.message)}}
+async function gallery(){try{let d=await api('/api/gallery');document.querySelector('#app').innerHTML='<h3>🌟 Horticulture Master Gallery</h3>'+d.items.map(x=>`<div class="card"><b>${esc(x.title)}</b><p>${esc(x.achievement||x.caption||'')}</p></div>`).join('')+'<button onclick="home()">Back</button>'}catch(e){alert(e.message)}}
+async function adminPanel(){let t=prompt('Test title');if(!t)return;let raw=prompt('Questions JSON array. Example: [{"question":"Q?","options":["A","B"],"correct":0}]');if(!raw)return;try{let d=await api('/api/admin/mock-tests',{title:t,questions:JSON.parse(raw),duration_minutes:Number(prompt('Total minutes','120')),marking:{correct:1,incorrect:0}});if(confirm('Publish this mock test now?'))await api('/api/admin/mock-tests/publish',{test_id:d.test_id});alert('Test saved: '+d.test_id);home()}catch(e){alert(e.message)}}home();</script></body></html>'''
+            page_bytes = page.encode("utf-8")
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Security-Policy", "default-src 'self' https://telegram.org; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'"); self.send_header("Content-Length", str(len(page_bytes))); self.end_headers(); self.wfile.write(page_bytes)
+            return
+        user = self._user()
+        if not user:
+            self._json(401, {"error": "invalid_or_expired_init_data"}); return
+        uid = str(user["id"])
+        if path == "/api/dashboard":
+            self._json(200, {"name": user.get("first_name", "Student"), "admin": self._is_admin(user), "modules": ["Home", "Take Quiz", "Full-Length Mock Test", "Practice", "Profile", "Leaderboard", "Horticulture News", "Digital Library", "Prime Membership", "🌟 Gallery", "Achievements", "My Certificates", "Support"]}); return
+        if path == "/api/gallery":
+            with self._db() as db:
+                rows = db.execute("SELECT entry_id,owner_uid,visibility,status,data FROM gallery_entries").fetchall()
+                is_bot = db.execute("SELECT 1 FROM users WHERE uid=?", (uid,)).fetchone() is not None
+                is_prime = db.execute("SELECT 1 FROM premium WHERE uid=?", (uid,)).fetchone() is not None
+            items=[]
+            for row in rows:
+                vis=row["visibility"]
+                if (row["status"] == "published" and vis=="PUBLIC") or (row["status"] == "published" and vis=="BOT_USERS_ONLY" and is_bot) or (row["status"] == "published" and vis=="PRIME_MEMBERS_ONLY" and is_prime) or (vis=="PRIVATE" and row["owner_uid"]==uid) or (uid==str(self.admin_id)):
+                    raw=json.loads(row["data"])
+                    item={key:raw[key] for key in ("title","caption","category","student_name","college","rank","marks","achievement","date") if key in raw}
+                    item["id"]=row["entry_id"]; item["visibility"]=vis; items.append(item)
+            self._json(200, {"items": items}); return
+        if path.startswith("/api/gallery/image/"):
+            eid=path.rsplit("/",1)[-1]
+            with self._db() as db:
+                row=db.execute("SELECT owner_uid,visibility,status,original_path FROM gallery_entries WHERE entry_id=?",(eid,)).fetchone()
+                is_bot=db.execute("SELECT 1 FROM users WHERE uid=?",(uid,)).fetchone() is not None
+                is_prime=db.execute("SELECT 1 FROM premium WHERE uid=?",(uid,)).fetchone() is not None
+            if not row: self._json(404,{"error":"not_found"}); return
+            vis=row["visibility"]
+            allowed=self._is_admin(user) or (row["status"]=="published" and vis=="PUBLIC") or (row["status"]=="published" and vis=="BOT_USERS_ONLY" and is_bot) or (row["status"]=="published" and vis=="PRIME_MEMBERS_ONLY" and is_prime) or (vis=="PRIVATE" and row["owner_uid"]==uid)
+            file_path=row["original_path"] or ""
+            if not allowed or not file_path or not os.path.isfile(file_path): self._json(404,{"error":"not_found"}); return
+            with open(file_path,"rb") as image_file: data=image_file.read(5*1024*1024+1)
+            if len(data)>5*1024*1024: self._json(413,{"error":"image_too_large"}); return
+            self.send_response(200); self.send_header("Content-Type","image/jpeg"); self.send_header("Cache-Control","private, no-store"); self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
+        if path == "/api/mock/tests":
+            with self._db() as db: rows=db.execute("SELECT test_id,data FROM mock_tests WHERE status IN ('published','active','upcoming')").fetchall()
+            items=[]
+            for row in rows:
+                item=json.loads(row["data"]); item["id"]=row["test_id"]; item["questions_count"]=len(item.get("questions",[])); item.pop("questions",None); items.append(item)
+            self._json(200, {"tests":items}); return
+        if path == "/api/mock/resume":
+            aid=urlparse(self.path).query.replace("attempt_id=", "", 1)[:64]
+            with self._db() as db:
+                row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=? AND status='running'",(aid,uid)).fetchone()
+                if not row: self._json(404,{"error":"attempt_unavailable"}); return
+                testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
+            test=json.loads(testrow["data"]); safe=[{k:v for k,v in q.items() if k not in ("correct","answer","answer_key")} for q in test.get("questions",[])]
+            self._json(200,{"attempt_id":aid,"deadline":int(row["deadline_at"]),"answers":json.loads(row["answers_json"] or "{}"),"questions":safe}); return
+        self._json(404, {"error":"not_found"})
+
+    def do_POST(self):
+        user=self._user()
+        if not user: self._json(401,{"error":"invalid_or_expired_init_data"}); return
+        uid=str(user["id"]); path=urlparse(self.path).path
+        try: body=self._body()
+        except Exception: self._json(400,{"error":"invalid_json"}); return
+        if path == "/api/admin/gallery":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            title=str(body.get("title", "")).strip()[:120]
+            visibility=str(body.get("visibility", "UNPUBLISHED"))
+            if not title or visibility not in ("PUBLIC","PRIVATE","BOT_USERS_ONLY","PRIME_MEMBERS_ONLY","UNPUBLISHED"):
+                self._json(400,{"error":"invalid_entry"}); return
+            eid=uuid.uuid4().hex; now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
+            fields={k:str(body.get(k,""))[:300] for k in ("title","caption","category","student_name","college","rank","marks","achievement","date")}
+            image_path=None
+            encoded=body.get("image_base64","")
+            if encoded:
+                if not body.get("consent_recorded") or not body.get("owner_uid"):
+                    self._json(400,{"error":"subject_consent_required"}); return
+                try:
+                    image_bytes=base64.b64decode(encoded,validate=True)
+                    if not 1<=len(image_bytes)<=5*1024*1024: raise ValueError()
+                    from PIL import Image
+                    import io
+                    with Image.open(io.BytesIO(image_bytes)) as im:
+                        if im.format not in ("PNG","JPEG","WEBP") or im.width>5000 or im.height>5000 or im.width<64 or im.height<64: raise ValueError()
+                        im.verify()
+                    image=Image.open(io.BytesIO(image_bytes)).convert("RGB")
+                    os.makedirs(self.asset_dir,exist_ok=True); image_path=os.path.join(self.asset_dir,eid+".jpg"); image.save(image_path,"JPEG",quality=92)
+                except Exception:
+                    self._json(400,{"error":"invalid_image"}); return
+            with self._db() as db:
+                db.execute("INSERT INTO gallery_entries(entry_id,owner_uid,visibility,status,original_path,data,created_at,updated_at) VALUES(?,?,?,'draft',?,?,?,?)",(eid,str(body.get("owner_uid", "")) or None,visibility,image_path,json.dumps(fields),now,now))
+                db.execute("INSERT INTO gallery_audit(entry_id,actor_uid,action,details,created_at) VALUES(?,?,?,?,?)",(eid,uid,"create", "Mini App admin API",now))
+                if image_path:
+                    db.execute("INSERT INTO gallery_consents(consent_id,entry_id,subject_uid,consent_status,recorded_at) VALUES(?,?,?,?,?)",(uuid.uuid4().hex,eid,str(body.get("owner_uid", "")),"requested",now))
+            self._json(201,{"entry_id":eid,"status":"draft","visibility":visibility}); return
+        if path == "/api/gallery/consent":
+            eid=str(body.get("entry_id","")); grant=bool(body.get("grant",False)); now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
+            with self._db() as db:
+                row=db.execute("SELECT owner_uid FROM gallery_entries WHERE entry_id=?",(eid,)).fetchone()
+                if not row or str(row["owner_uid"])!=uid: self._json(404,{"error":"entry_not_found"}); return
+                status="granted" if grant else "revoked"
+                db.execute("INSERT INTO gallery_consents(consent_id,entry_id,subject_uid,consent_status,recorded_at,revoked_at) VALUES(?,?,?,?,?,?)",(uuid.uuid4().hex,eid,uid,status,now,None if grant else now))
+                if not grant: db.execute("UPDATE gallery_entries SET visibility='UNPUBLISHED',status='draft',updated_at=? WHERE entry_id=?",(now,eid))
+            self._json(200,{"entry_id":eid,"consent":status}); return
+        if path == "/api/admin/gallery/publish":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            eid=str(body.get("entry_id","")); visibility=str(body.get("visibility","PUBLIC")); confirm=body.get("confirm") is True
+            if visibility not in ("PUBLIC","BOT_USERS_ONLY","PRIME_MEMBERS_ONLY","PRIVATE","UNPUBLISHED") or not confirm: self._json(400,{"error":"explicit_confirmation_required"}); return
+            with self._db() as db:
+                row=db.execute("SELECT owner_uid,original_path FROM gallery_entries WHERE entry_id=?",(eid,)).fetchone()
+                if not row: self._json(404,{"error":"entry_not_found"}); return
+                if visibility in ("PUBLIC","BOT_USERS_ONLY","PRIME_MEMBERS_ONLY") and row["original_path"]:
+                    consent=db.execute("SELECT 1 FROM gallery_consents WHERE entry_id=? AND consent_status='granted' AND revoked_at IS NULL ORDER BY recorded_at DESC LIMIT 1",(eid,)).fetchone()
+                    if not consent: self._json(403,{"error":"active_subject_consent_required"}); return
+                status="published" if visibility!="UNPUBLISHED" else "draft"
+                db.execute("UPDATE gallery_entries SET visibility=?,status=?,updated_at=? WHERE entry_id=?",(visibility,status,time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),eid))
+                db.execute("INSERT INTO gallery_audit(entry_id,actor_uid,action,details,created_at) VALUES(?,?,?,?,?)",(eid,uid,"visibility_change",visibility,time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())))
+            self._json(200,{"entry_id":eid,"visibility":visibility,"status":status}); return
+        if path == "/api/admin/mock-tests":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            title=str(body.get("title", "")).strip()[:120]; questions=body.get("questions",[]); duration=body.get("duration_minutes",120); marking=body.get("marking",{})
+            if not title or not isinstance(questions,list) or not 1<=len(questions)<=500 or not isinstance(duration,int) or not 1<=duration<=600:
+                self._json(400,{"error":"invalid_test"}); return
+            for q in questions:
+                if not isinstance(q,dict) or not q.get("options") or not isinstance(q.get("correct"),(int,list)):
+                    self._json(400,{"error":"invalid_question"}); return
+            data={"title":title,"questions":questions,"duration_minutes":duration,"marking":{"correct":float(marking.get("correct",1)),"incorrect":max(0,float(marking.get("incorrect",0)))}}
+            tid=uuid.uuid4().hex; now=str(int(time.time()))
+            with self._db() as db: db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,'draft',?,?,?)",(tid,json.dumps(data),now,now))
+            self._json(201,{"test_id":tid,"status":"draft","questions":len(questions)}); return
+        if path == "/api/admin/mock-tests/publish":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            test_id=str(body.get("test_id","")); now=str(int(time.time()))
+            with self._db() as db:
+                cur=db.execute("UPDATE mock_tests SET status='published',updated_at=? WHERE test_id=? AND status='draft'",(now,test_id))
+                if cur.rowcount!=1: self._json(404,{"error":"draft_not_found"}); return
+            self._json(200,{"test_id":test_id,"status":"published"}); return
+        if path=="/api/mock/start":
+            test_id=str(body.get("test_id",""))
+            with self._db() as db:
+                row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
+                if not row or row["status"] not in ("published","active"): self._json(404,{"error":"test_unavailable"}); return
+                test=json.loads(row["data"]); questions=test.get("questions",[]); duration=max(1,min(600,int(test.get("duration_minutes",120))))
+                now=int(time.time()); attempt=uuid.uuid4().hex
+                db.execute("INSERT INTO mock_attempts(attempt_id,test_id,uid,started_at,deadline_at,status,answers_json) VALUES(?,?,?,?,?,'running','{}')",(attempt,test_id,uid,str(now),str(now+duration*60)))
+            safe=[{k:v for k,v in q.items() if k not in ("correct","answer","answer_key")} for q in questions]
+            self._json(201,{"attempt_id":attempt,"deadline":now+duration*60,"questions":safe}); return
+        if path in ("/api/mock/answer","/api/mock/submit"):
+            aid=str(body.get("attempt_id",""))
+            with self._db() as db:
+                row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=?",(aid,uid)).fetchone()
+                if not row or row["status"]!="running": self._json(404,{"error":"attempt_unavailable"}); return
+                answers=json.loads(row["answers_json"] or "{}")
+                if path.endswith("answer"):
+                    if int(time.time())>=int(row["deadline_at"]): path="/api/mock/submit"
+                    else:
+                        qid=str(body.get("question_id","")); answer=body.get("answer")
+                        testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone(); live_questions=json.loads(testrow["data"]).get("questions",[])
+                        valid_ids={str(q.get("id",i)):q for i,q in enumerate(live_questions)}
+                        if qid not in valid_ids or (answer is not None and not isinstance(answer,(int,list))): self._json(400,{"error":"invalid_answer"}); return
+                        options=valid_ids[qid].get("options",[]); choices=answer if isinstance(answer,list) else ([] if answer is None else [answer])
+                        if any(not isinstance(choice,int) or choice<0 or choice>=len(options) for choice in choices): self._json(400,{"error":"invalid_answer_option"}); return
+                        answers[qid]=answer
+                        db.execute("UPDATE mock_attempts SET answers_json=? WHERE attempt_id=?",(json.dumps(answers),aid))
+                        self._json(200,{"saved":True,"deadline":int(row["deadline_at"])}); return
+                testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone(); test=json.loads(testrow["data"]); qs=test.get("questions",[]); marking=test.get("marking",{}); positive=float(marking.get("correct",1)); negative=float(marking.get("incorrect",0)); correct=attempted=0
+                for i,q in enumerate(qs):
+                    ans=answers.get(str(q.get("id",i)))
+                    if ans is None: continue
+                    attempted+=1
+                    expected=q.get("correct",0)
+                    if isinstance(expected,list): ok=set(ans if isinstance(ans,list) else [ans])==set(expected)
+                    else: ok=ans==expected
+                    correct+=int(ok)
+                score=correct*positive-(attempted-correct)*negative; now=int(time.time())
+                result={"total":len(qs),"attempted":attempted,"correct":correct,"incorrect":attempted-correct,"unattempted":len(qs)-attempted,"score":score,"maximum":len(qs)*positive,"percentage":(100*score/(len(qs)*positive)) if qs and positive else 0,"time_taken":max(0,now-int(row["started_at"]))}
+                db.execute("UPDATE mock_attempts SET status='submitted',submitted_at=?,result_json=? WHERE attempt_id=? AND status='running'",(str(now),json.dumps(result),aid))
+            self._json(200,{"result":result}); return
+        self._json(404,{"error":"not_found"})
+
+
+
+def main():
+    """Render-safe startup: bind PORT first, then run Telegram polling."""
+    # 1) Health server FIRST so Render detects an open port
+    class HealthHandler(MiniAppHandler):
+        db_path = DB_FILE
+        bot_token = BOT_TOKEN
+        admin_id = ADMIN_ID
+        asset_dir = os.path.join(RENDER_DISK_PATH, "gallery_originals")
+
+        def do_GET(self):
+            if self.path.startswith("/api/") or self.path in ("/", "/app"):
+                return MiniAppHandler.do_GET(self)
+            ready = self.path.rstrip("/") == "/ready"
+            is_ready = bool(bot_username)
+            status = 200 if (not ready or is_ready) else 503
+            self.send_response(status)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"ready" if is_ready else (b"starting" if ready else b"Horticulture Master Prime Bot is running"))
+
+        def do_POST(self):
+            return MiniAppHandler.do_POST(self)
+
+        def do_HEAD(self):
+            ready = self.path.rstrip("/") == "/ready"
+            self.send_response(200 if (not ready or bool(bot_username)) else 503)
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            return
+
+    port = int(os.getenv("PORT", "10000"))
+    health_server = None
+    try:
+        health_server = HTTPServer(("0.0.0.0", port), HealthHandler)
+        Thread(target=health_server.serve_forever, daemon=True).start()
+        logger.info("Health server listening on 0.0.0.0:%s", port)
+    except Exception as e:
+        logger.error("Health server failed to bind port %s: %s", port, e)
+
+    # 2) Token check
+    token = (BOT_TOKEN or "").strip()
+    if not token:
+        raise RuntimeError("BOT_TOKEN is empty. Set BOT_TOKEN in Render Environment Variables.")
+
+    # 3) Event loop for Python 3.10+ / 3.12 (fixes: no current event loop)
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_closed():
+            raise RuntimeError("closed")
+    except Exception:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
+    async def post_init(application):
+        global bot_username, needs_save
+        await load_all_data()
+        ai_assistant_settings()
+        seed_bundled_branding_assets()
+        if needs_save:
+            await save_db_sync()
+        me = await application.bot.get_me()
+        bot_username = me.username
+        logger.info("Bot username: @%s", bot_username)
+        # Clear any leftover webhook so polling works alone
+        try:
+            await application.bot.delete_webhook(drop_pending_updates=True)
+        except Exception as e:
+            logger.warning("delete_webhook: %s", e)
+        asyncio.create_task(auto_save_loop())
+        asyncio.create_task(cleanup_stale_sessions())
+        asyncio.create_task(schedule_checker(application))
+        asyncio.create_task(resume_active_quizzes(application))
+
+    t_request = HTTPXRequest(
+        connection_pool_size=32,
+        read_timeout=120.0,
+        write_timeout=120.0,
+        connect_timeout=120.0,
+        pool_timeout=60.0,
+    )
+    app = (
+        Application.builder()
+        .token(token)
+        .request(t_request)
+        .post_init(post_init)
+        .build()
+    )
+
+    app.add_handler(TypeHandler(Update, access_middleware), group=-1)
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("guestaccess", guestaccess_cmd))
+    app.add_handler(CommandHandler("invite", invite_cmd))
+    app.add_handler(CommandHandler("profile", profile_cmd))
+    app.add_handler(CommandHandler("quizhistory", quizhistory_cmd))
+    app.add_handler(CommandHandler("tutor", tutor_cmd))
+    app.add_handler(CommandHandler("assistant", assistant_cmd))
+    app.add_handler(CommandHandler("privacy", privacy_cmd))
+    app.add_handler(CommandHandler("deletedata", deletedata_cmd))
+    app.add_handler(CommandHandler("backup", backup_cmd))
+    app.add_handler(CommandHandler("clear", clear_cmd))
+    app.add_handler(CommandHandler("users", list_users_cmd))
+    app.add_handler(CommandHandler("register", register_group))
+    app.add_handler(CommandHandler("unregister", unregister_group))
+    app.add_handler(CommandHandler("history", show_history))
+    app.add_handler(CommandHandler("rank", rank_cmd))
+    app.add_handler(CommandHandler("stats", stats_cmd))
+    app.add_handler(CommandHandler("ban", ban_cmd))
+    app.add_handler(CommandHandler("unban", unban_cmd))
+    app.add_handler(CommandHandler("approve", approve_cmd))
+    app.add_handler(CommandHandler("revoke", revoke_cmd))
+    app.add_handler(CommandHandler("stop", stop_cmd))
+    app.add_handler(PollAnswerHandler(poll_answer_handler))
+    app.add_handler(CallbackQueryHandler(callback_handler))
+    app.add_handler(MessageHandler(filters.SUCCESSFUL_PAYMENT, successful_payment_handler))
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, message_handler))
+    app.add_handler(MessageHandler(filters.Document.ALL, security_scan_handler), group=1)
+    app.add_handler(ChatMemberHandler(my_chat_member_handler, ChatMemberHandler.MY_CHAT_MEMBER))
+    from telegram.ext import PreCheckoutQueryHandler
+    app.add_handler(PreCheckoutQueryHandler(precheckout_handler))
+    app.add_error_handler(error_handler)
+
+    logger.info("🌿 Horticulture Master Prime Bot v36.0 starting polling…")
+    try:
+        app.run_polling(
+            allowed_updates=Update.ALL_TYPES,
+            timeout=60,
+            drop_pending_updates=True,
+            close_loop=False,
+        )
+    finally:
+        if health_server:
+            health_server.shutdown()
+
+
+if __name__ == "__main__":
+    main()
