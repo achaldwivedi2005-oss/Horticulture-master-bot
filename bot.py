@@ -8908,7 +8908,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path in ("/", "/app"):
-            page = '''<!doctype html>
+            page = r'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#07140f"><title>Horticulture Master</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{--bg:#07140f;--panel:#10251b;--panel2:#142d21;--line:#254b36;--green:#a8f078;--mint:#5de0a0;--gold:#f5d47a;--muted:#9bb5a5;--white:#f3fff6}
