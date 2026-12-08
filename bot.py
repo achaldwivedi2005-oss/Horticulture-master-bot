@@ -1105,13 +1105,13 @@ async def access_middleware(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.callback_query.answer()
             await context.bot.send_message(
                 update.effective_chat.id,
-                "⚠️ Please join *Prime Membership* or contact Admin for full access.\n\nAdmin: @" + ADMIN_USERNAME,
+                "⚠️ Please join *Prime Membership* or contact Admin for full access.\n\nAdmin: @" + escape_markdown(ADMIN_USERNAME),
                 parse_mode="Markdown"
             )
             raise ApplicationHandlerStop()
         if update.message:
             await update.message.reply_text(
-                "⚠️ Full features require *Prime Membership*.\nSend /start to see options or contact Admin @" + ADMIN_USERNAME,
+                "⚠️ Full features require *Prime Membership*.\nSend /start to see options or contact Admin @" + escape_markdown(ADMIN_USERNAME),
                 parse_mode="Markdown"
             )
             raise ApplicationHandlerStop()
@@ -2400,7 +2400,7 @@ async def privacy_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Commands:\n"
         "• /deletedata – Request permanent deletion of your data\n"
         "• /privacy – Show this message again\n\n"
-        "For any concern contact Admin: @" + ADMIN_USERNAME
+        "For any concern contact Admin: @" + escape_markdown(ADMIN_USERNAME)
     )
     await update.effective_message.reply_text(text, parse_mode="Markdown")
 
@@ -2575,7 +2575,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "2️⃣ After payment, *send the payment screenshot* here.\n"
             "3️⃣ Admin will verify and activate your ⭐ *Prime Membership*.\n\n"
             "Once activated you will receive a confirmation message.\n\n"
-            f"Contact Admin: @{ADMIN_USERNAME}"
+            f"Contact Admin: @{escape_markdown(ADMIN_USERNAME)}"
         )
         await context.bot.send_message(update.effective_chat.id, msg, parse_mode="Markdown")
         if system_data.get("qr_file_id"):
@@ -2672,7 +2672,7 @@ async def approve_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             await context.bot.send_message(
                 target,
-                f"🟢 *Good News!*\n\nAdmin @{ADMIN_USERNAME} has activated your *⭐ Horticulture Master Prime Membership*.\n\nYou can now use all advanced features. Send /start to begin.",
+                f"🟢 *Good News!*\n\nAdmin @{escape_markdown(ADMIN_USERNAME)} has activated your *⭐ Horticulture Master Prime Membership*.\n\nYou can now use all advanced features. Send /start to begin.",
                 parse_mode="Markdown"
             )
         except Exception:
@@ -4735,7 +4735,7 @@ async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
                         f"You already played *1 free live quiz* as guest.\n"
                         f"Join *Horticulture Master Prime* ⭐ to keep playing.\n\n"
                         f"• *{STARS_PRIME_COST} Telegram Stars* → Buy Prime\n"
-                        f"• Or contact Admin @{ADMIN_USERNAME}\n\n"
+                        f"• Or contact Admin @{escape_markdown(ADMIN_USERNAME)}\n\n"
                         f"Send /start for options.",
                         parse_mode="Markdown"
                     )
@@ -5032,7 +5032,7 @@ async def finish_group(sid, context):
                                     uid_int,
                                     f"✅ *Free live quiz completed!*\n\n"
                                     f"Next live quizzes need *Horticulture Master Prime* ⭐\n"
-                                    f"Pay *{STARS_PRIME_COST} Stars* or contact @{ADMIN_USERNAME}\n"
+                                    f"Pay *{STARS_PRIME_COST} Stars* or contact @{escape_markdown(ADMIN_USERNAME)}\n"
                                     f"Send /start",
                                     parse_mode="Markdown"
                                 )
@@ -6550,7 +6550,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"• *50★* → 7 days Prime\n"
             f"• *100★* → 30 days Prime (standard)\n"
             f"• *250★* → 90 days Prime\n\n"
-            f"Tap below to pay *100★* (1 month). For other packs contact @{ADMIN_USERNAME}.",
+            f"Tap below to pay *100★* (1 month). For other packs contact @{escape_markdown(ADMIN_USERNAME)}.",
             parse_mode="Markdown",
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("⭐ Pay 100 Stars (1 Month)", callback_data="buy_prime_stars")],
@@ -6642,7 +6642,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.edit_message_text(
                 f"⭐ *Buy Prime with Telegram Stars*\n\n"
                 f"Cost: *{STARS_PRIME_COST} Stars* for 1 month.\n\n"
-                f"If invoice fails, contact Admin @{ADMIN_USERNAME} and pay via QR / other method.\n"
+                f"If invoice fails, contact Admin @{escape_markdown(ADMIN_USERNAME)} and pay via QR / other method.\n"
                 f"Error: `{str(e)[:120]}`",
                 parse_mode="Markdown",
                 reply_markup=InlineKeyboardMarkup([
@@ -8197,7 +8197,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if system_data.get("feat_quiz_admin_approval", True) and not quiz.get("approved", True) and uid != ADMIN_ID:
             await query.edit_message_text(
                 "⏳ This quiz is *waiting for Admin approval*.\n"
-                f"Once @{ADMIN_USERNAME} approves it, you can run it in groups.",
+                f"Once @{escape_markdown(ADMIN_USERNAME)} approves it, you can run it in groups.",
                 parse_mode="Markdown"
             )
             return
