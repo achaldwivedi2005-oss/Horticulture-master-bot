@@ -9114,10 +9114,17 @@ createSnow();loadHome();
                 except Exception: profile={}
                 if profile.get("is_blocked"): continue
                 uid0=str(row["uid"]); known_ids.add(uid0)
+                bot_profile=users_data.get(uid0,{})
                 presence=presence_by_uid.get(uid0)
                 display=str(profile.get("name") or profile.get("first_name") or (presence["display_name"] if presence else None) or profile.get("username") or "Horticulture Learner")[:60]
                 best=best_by_user.get(uid0,(0.0,0.0))
-                people.append({"name":display,"username":str(profile.get("username") or "")[:40],"best_percentage":round(best[0],2),"best_score":round(best[1],2),"mock_tests":count_by_user.get(uid0,0),"quiz_points":int(profile.get("quiz_points",0) or 0),"quiz_attempts":int(profile.get("quiz_attempts",0) or 0),"streak":int(profile.get("streak",0) or 0),"played":int(profile.get("played",0) or 0),"online":uid0 in online_ids})
+                people.append({"name":display,"username":str(profile.get("username") or "")[:40],"best_percentage":round(best[0],2),"best_score":round(best[1],2),"mock_tests":count_by_user.get(uid0,0),"quiz_points":int(profile.get("quiz_points",0) or 0)+int(bot_profile.get("xp",0) or 0),"quiz_attempts":int(profile.get("quiz_attempts",0) or 0)+int(bot_profile.get("played",0) or 0),"streak":int(profile.get("streak",0) or 0),"played":int(profile.get("played",0) or 0),"online":uid0 in online_ids})
+            for uid0,bot_profile in users_data.items():
+                uid0=str(uid0)
+                if uid0 in known_ids or not isinstance(bot_profile,dict) or bot_profile.get("is_blocked"): continue
+                known_ids.add(uid0)
+                presence=presence_by_uid.get(uid0)
+                people.append({"name":str(bot_profile.get("name") or (presence["display_name"] if presence else None) or "Horticulture Learner")[:60],"username":str(bot_profile.get("username") or (presence["username"] if presence else ""))[:40],"best_percentage":0.0,"best_score":0.0,"mock_tests":0,"quiz_points":int(bot_profile.get("xp",0) or 0),"quiz_attempts":int(bot_profile.get("played",0) or 0),"streak":int(bot_profile.get("streak",0) or 0),"played":int(bot_profile.get("played",0) or 0),"online":uid0 in online_ids})
             sort_mode=(urllib.parse.parse_qs(urlparse(self.path).query).get("sort") or ["mock"])[0]
             for uid0,presence in presence_by_uid.items():
                 if uid0 in known_ids: continue
