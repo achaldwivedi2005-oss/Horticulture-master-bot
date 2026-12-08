@@ -2370,8 +2370,8 @@ async def assistant_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private":
         await update.effective_message.reply_text("Horticulture Master Assistant works in private chat only.")
         return
-    if uid != ADMIN_ID and not ai_assistant_settings().get("public_enabled"):
-        await update.effective_message.reply_text("Horticulture Master Assistant is currently private to the admin.")
+    if uid != ADMIN_ID:
+        await update.effective_message.reply_text("Horticulture Master Assistant is available to the admin only.")
         return
     question = normalize(" ".join(context.args or []))
     if question:
@@ -2595,7 +2595,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"👋 *Welcome, {name}!*\n\n"
             "🌿 *HORTICULTURE MASTER PRIME*\n"
             "Explore the complete toolkit, grouped by purpose. Each feature includes a short description.\n\n"
-            f"📚 *{feature_count} listed tools* across 5 categories.\n"
+            f"📚 *{feature_count} listed tools* across {len(PRIME_FEATURE_GROUPS)} categories.\n"
             "🔐 Prime membership is needed to activate Prime tools. Your quizzes remain private to their owner.",
             parse_mode="Markdown",
             reply_markup=public_menu()
@@ -6341,8 +6341,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if query.message.chat.type != "private":
             await query.answer("Open the bot in private chat to use the assistant.", show_alert=True)
             return
-        if uid != ADMIN_ID and not ai_assistant_settings().get("public_enabled"):
-            await query.answer("The assistant is private to the admin.", show_alert=True)
+        if uid != ADMIN_ID:
+            await query.answer("The assistant is available to the admin only.", show_alert=True)
             return
         creation[uid] = {"mode": "wait_assistant_prompt"}
         await query.edit_message_text("🌿 *Horticulture Master Assistant*\n\nSend your horticulture question (up to 2,000 characters).", parse_mode="Markdown")
@@ -6415,12 +6415,12 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         accuracy = (correct / total * 100) if total else 0
         answered = user.get("qod_answers", [])
         await query.edit_message_text(
-            "📈 *QUESTION OF THE DAY — MY PROFILE*\\n\\n"
-            f"📝 Questions attempted: *{total}*\\n"
-            f"✅ Correct answers: *{correct}*\\n"
-            f"❌ Incorrect answers: *{max(0, total - correct)}*\\n"
-            f"🎯 Accuracy: *{accuracy:.1f}%*\\n"
-            f"📅 Saved answer records: *{len(answered)}*\\n\\n"
+            "📈 *QUESTION OF THE DAY — MY PROFILE*\n\n"
+            f"📝 Questions attempted: *{total}*\n"
+            f"✅ Correct answers: *{correct}*\n"
+            f"❌ Incorrect answers: *{max(0, total - correct)}*\n"
+            f"🎯 Accuracy: *{accuracy:.1f}%*\n"
+            f"📅 Saved answer records: *{len(answered)}*\n\n"
             "Your QOD progress is private and visible only to you.",
             parse_mode="Markdown",
             reply_markup=InlineKeyboardMarkup([
