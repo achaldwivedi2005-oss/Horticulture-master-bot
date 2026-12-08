@@ -8959,7 +8959,22 @@ createSnow();loadHome();
             def unpack_review(row,kind):
                 try: q=json.loads(row["question_json"] or "{}")
                 except Exception: q={}
-                item={"kind":kind,"id":row["error_id"] if kind=="error" else row["bookmark_id"],"question":q.get("question") or q.get("text","Question"),"options":q.get("options",[]),"explanation":q.get("explanation") or q.get("explanation_text",""),"correct":q.get("correct",q.get("answer",q.get("answer_key"))),"user_answer":row["user_answer"] if kind=="error" else None,"created_at":row["created_at"]}
+                options=q.get("options",[])
+                correct=q.get("correct",q.get("answer",q.get("answer_key")))
+                user_answer=None
+                if kind=="error":
+                    try: correct=json.loads(row["correct_answer"] or "null")
+                    except Exception: pass
+                    try: user_answer=json.loads(row["user_answer"] or "null")
+                    except Exception: user_answer=row["user_answer"]
+                def answer_label(value):
+                    vals=value if isinstance(value,list) else [value]
+                    labels=[]
+                    for v in vals:
+                        if isinstance(v,int) and 0<=v<len(options): labels.append(str(options[v]))
+                        elif v is not None: labels.append(str(v))
+                    return ", ".join(labels) if labels else "Not available"
+                item={"kind":kind,"id":row["error_id"] if kind=="error" else row["bookmark_id"],"question":q.get("question") or q.get("text") or q.get("front","Question"),"options":options,"explanation":q.get("explanation") or q.get("explanation_text") or q.get("back",""),"correct":answer_label(correct),"user_answer":answer_label(user_answer) if kind=="error" else None,"created_at":row["created_at"]}
                 return item
             self._json(200,{"errors":[unpack_review(x,"error") for x in errors],"bookmarks":[unpack_review(x,"bookmark") for x in marks]}); return
         if path == "/api/mock/tests":
