@@ -8783,6 +8783,29 @@ class MiniAppHandler(BaseHTTPRequestHandler):
     def _is_admin(self, user):
         return str(user.get("id")) == str(self.admin_id)
 
+    def _record_study(self, uid, user, points=0, played=0):
+        now=datetime.datetime.now(IST_TZ)
+        today=now.date().isoformat()
+        yesterday=(now.date()-datetime.timedelta(days=1)).isoformat()
+        with self._db() as db:
+            row=db.execute("SELECT data FROM users WHERE uid=?",(uid,)).fetchone()
+            try: profile=json.loads(row["data"] or "{}") if row else {}
+            except Exception: profile={}
+            old_streak=int(profile.get("streak",0) or 0)
+            last=str(profile.get("last_study_date") or "")
+            if last==today: streak=old_streak
+            elif last==yesterday: streak=old_streak+1
+            elif not last: streak=max(1,old_streak)
+            else: streak=1
+            profile["streak"]=streak
+            profile["last_study_date"]=today
+            profile["xp"]=int(profile.get("xp",0) or 0)+max(0,int(points))
+            profile["played"]=int(profile.get("played",0) or 0)+max(0,int(played))
+            profile.setdefault("name",str(user.get("first_name") or "Horticulture Learner")[:80])
+            if user.get("username"): profile["username"]=str(user.get("username"))[:40]
+            if row: db.execute("UPDATE users SET data=? WHERE uid=?",(json.dumps(profile,ensure_ascii=False),uid))
+            else: db.execute("INSERT INTO users(uid,data) VALUES(?,?)",(uid,json.dumps(profile,ensure_ascii=False)))
+
     def do_GET(self):
         path = urlparse(self.path).path
         if path in ("/", "/app"):
@@ -8817,7 +8840,7 @@ function showPractice(){navActive(1);setPage('<button class="back" onclick="home
 function startPractice(topic,query=""){practiceTopic=topic||(query.includes("type=truefalse")?"Horti Rapid Fire":query.includes("type=origin")?"Crop Origin Match":"Previous Year Questions");practiceScore=0;practiceIndex=0;practiceAnswered=false;api("/api/practice/questions?topic="+encodeURIComponent(topic)+query+"&limit=10").then(d=>{practiceQs=d.questions||[];if(!practiceQs.length){alert("No questions available for this selection yet.");return}renderPractice()}).catch(e=>alert(e.message))}
 function renderPractice(){let q=practiceQs[practiceIndex];if(!q)return;setPage('<button class="back" onclick="showPractice()">← Practice Hub</button><div class="sectionhead"><h2>'+esc(practiceTopic)+'</h2><span class="pill">'+(practiceIndex+1)+' / '+practiceQs.length+'</span></div><div class="bar"><i style="width:'+((practiceIndex+1)/practiceQs.length*100)+'%"></i></div><div class="panel"><div class="sub">QUESTION '+(practiceIndex+1)+'</div><div class="qtext">'+esc(q.question||q.text||"")+'</div>'+(q.options||[]).map((o,i)=>'<button class="option" id="pracopt'+i+'" onclick="answerPractice('+i+')">'+String.fromCharCode(65+i)+'. '+esc(o)+'</button>').join("")+'<div id="pracfeedback" class="muted" style="margin-top:12px"></div><button id="pracnext" class="btn" style="width:100%;margin-top:14px" disabled onclick="nextPractice()">'+(practiceIndex===practiceQs.length-1?"Finish drill":"Next question →")+'</button></div>')}
 function answerPractice(i){if(practiceAnswered)return;practiceAnswered=true;let q=practiceQs[practiceIndex],ok=Array.isArray(q.correct)?q.correct.includes(i):Number(q.correct)===i;if(ok)practiceScore++;(q.options||[]).forEach((o,j)=>{let el=document.getElementById("pracopt"+j);if(el){el.disabled=true;if(Array.isArray(q.correct)?q.correct.includes(j):Number(q.correct)===j)el.style.borderColor="#8fe7a1";else if(j===i)el.style.borderColor="#e58f80"}});let fb=document.getElementById("pracfeedback");if(fb)fb.innerHTML=(ok?"<b style=color:#9bea9a>Correct! ✓</b>":"<b style=color:#ffb6a9>Incorrect</b>")+"<p>Correct answer: "+esc(Array.isArray(q.correct)?q.correct.map(x=>q.options[x]).join(", "):q.options[Number(q.correct)]||q.correct)+"</p>"+(q.explanation?'<p>'+esc(q.explanation)+'</p>':"");let n=document.getElementById("pracnext");if(n)n.disabled=false}
-function nextPractice(){if(!practiceAnswered)return;practiceIndex++;practiceAnswered=false;if(practiceIndex>=practiceQs.length){setPage('<button class="back" onclick="showPractice()">← Practice Hub</button><div class="hero"><div class="eyebrow">Drill completed</div><h1>Good work! 🌱</h1><div style="font-size:36px;color:var(--gold);font-weight:900">'+practiceScore+' / '+practiceQs.length+'</div><p>Your practice score</p></div><button class="btn" style="width:100%;margin-top:16px" onclick="startPractice(\''+esc(practiceTopic)+'\')">Retry drill</button>');return}renderPractice()}
+function nextPractice(){if(!practiceAnswered)return;practiceIndex++;practiceAnswered=false;if(practiceIndex>=practiceQs.length){api("/api/practice/complete",{score:practiceScore,total:practiceQs.length}).catch(()=>{});setPage('<button class="back" onclick="showPractice()">← Practice Hub</button><div class="hero"><div class="eyebrow">Drill completed</div><h1>Good work! 🌱</h1><div style="font-size:36px;color:var(--gold);font-weight:900">'+practiceScore+' / '+practiceQs.length+'</div><p>Your practice score</p></div><button class="btn" style="width:100%;margin-top:16px" onclick="startPractice(\''+esc(practiceTopic)+'\')">Retry drill</button>');return}renderPractice()}
 function showPYQ(){setPage('<button class="back" onclick="showPractice()">← Practice Hub</button><h2>📜 Previous Year Questions</h2><p class="muted">Choose exam and year to practice previous papers.</p><select id="pyqexam" class="field"><option value="">All exams</option><option>ICAR JRF</option><option>ICAR SRF</option><option>ASRB NET</option></select><select id="pyqyear" class="field"><option value="">All years</option>'+Array.from({length:15},(_,i)=>'<option>'+(2026-i)+'</option>').join("")+'</select><button class="btn" style="width:100%" onclick="loadPYQ()">Find questions</button><div id="pyqstatus" class="muted"></div>')}
 function loadPYQ(){let e=document.getElementById("pyqexam").value,y=document.getElementById("pyqyear").value;startPractice("",(e?"&exam="+encodeURIComponent(e):"")+(y?"&year="+y:""))}
 function showFlashcards(){api("/api/practice/questions?type=flashcard&limit=50").then(d=>{practiceQs=d.questions||[];practiceIndex=0;if(!practiceQs.length){setPage('<button class="back" onclick="showPractice()">← Practice Hub</button><div class="panel">Flashcards will appear here as the admin uploads scientific names, families, chromosome numbers and varieties.</div>');return}drawFlashcard()}).catch(e=>alert(e.message))}
@@ -9123,6 +9146,15 @@ createSnow();loadHome();
                     db.execute("INSERT INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at) VALUES(?,?,?,?,?,?,?)",(uuid.uuid4().hex,topic,exam or None,int(year) if year not in (None,"") else None,qtype,json.dumps(q,ensure_ascii=False),now))
                     saved+=1
             self._json(201,{"saved":saved,"topic":topic,"question_type":qtype}); return
+        if path == "/api/practice/complete":
+            try:
+                score=int(body.get("score",0)); total=int(body.get("total",0))
+            except Exception:
+                self._json(400,{"error":"invalid_score"}); return
+            if total<1 or total>50 or score<0 or score>total:
+                self._json(400,{"error":"invalid_score"}); return
+            self._record_study(uid,user,points=score*3,played=1)
+            self._json(200,{"saved":True,"score":score,"total":total}); return
         if path == "/api/presence":
             name=str(user.get("first_name") or "Horticulture Learner")[:80]
             username=str(user.get("username") or "")[:40]
@@ -9179,6 +9211,7 @@ createSnow();loadHome();
                 score=correct*positive-(attempted-correct)*negative; now=int(time.time())
                 result={"total":len(qs),"attempted":attempted,"correct":correct,"incorrect":attempted-correct,"unattempted":len(qs)-attempted,"score":score,"maximum":len(qs)*positive,"percentage":(100*score/(len(qs)*positive)) if qs and positive else 0,"time_taken":max(0,now-int(row["started_at"]))}
                 db.execute("UPDATE mock_attempts SET status='submitted',submitted_at=?,result_json=? WHERE attempt_id=? AND status='running'",(str(now),json.dumps(result),aid))
+            self._record_study(uid,user,points=max(0,correct*10-(attempted-correct)*2),played=1)
             self._json(200,{"result":result}); return
         self._json(404,{"error":"not_found"})
 
