@@ -1312,7 +1312,6 @@ PRIME_FEATURE_GROUPS = {
         ("categories", "📂 Subject Categories", "Browse organized horticulture subject and crop categories."),
         ("revision_pack", "♻️ Fix My Mistakes", "Revisit questions you answered incorrectly and strengthen weak areas."),
         ("weak_topics", "📉 Weak Topics", "Identify topics that need more revision from your quiz performance."),
-        ("assistant", "🌿 Horticulture Assistant", "Ask horticulture study and exam-preparation questions."),
     ]),
     "quiz": ("📝 Quiz Creation & Management", [
         ("newquiz", "✍️ Create a Quiz", "Create custom MCQ quizzes with questions, options and correct answers."),
@@ -1320,7 +1319,6 @@ PRIME_FEATURE_GROUPS = {
         ("my_quiz_history", "🗂 Quiz History", "Review your previous quiz activity and saved records."),
         ("my_quiz_export", "📊 Export Quiz Data", "Export supported quiz records and performance data."),
         ("autoschedule_start", "🗓 Schedule Quiz", "Schedule your quiz for a selected date and time."),
-        ("ai_quiz_start", "🤖 AI Quiz Generator", "Generate quiz drafts with the configured AI provider."),
     ]),
     "performance": ("🏆 Performance & Student Tools", [
         ("show_rank", "🏆 Rank & Leaderboard", "Check rankings and compare quiz performance."),
@@ -1334,15 +1332,6 @@ PRIME_FEATURE_GROUPS = {
         ("show_invite", "🔗 Invite Friends", "Invite learners and earn referral rewards where enabled."),
         ("referral_lb", "🎁 Referral Leaderboard", "View referral participation and leaderboard."),
         ("groups", "👥 Groups", "Access connected quiz groups and community information."),
-    ]),
-    "admin": ("🛠 Creator & Admin Tools", [
-        ("broadcast_setup", "📢 Broadcast", "Send approved announcements to bot users."),
-        ("admin_pending_quizzes", "📥 Quiz Approval", "Review pending quiz submissions."),
-        ("admin_group_health", "📈 Group Health", "Inspect connected group activity and status."),
-        ("split_manager", "✂️ Quiz Split Manager", "Split large quizzes into manageable parts."),
-        ("document_customizer", "🎨 Document Branding", "Customize supported report and document branding."),
-        ("security_dashboard", "🛡 Security Status", "Review bot security and access status."),
-        ("ai_manager", "🧠 AI Provider Settings", "Configure supported AI providers and assistant settings."),
     ]),
 }
 
@@ -1362,9 +1351,12 @@ def public_menu():
     """Guest landing page; premium catalogue is organized under one dedicated button."""
     rows = [
         [InlineKeyboardButton("⭐ Prime Features — Explore All Tools", callback_data="guest_folder|prime_features")],
-        [InlineKeyboardButton("👤 Profile / Stats", callback_data="show_profile"),
-         InlineKeyboardButton("🔗 Invite Link", callback_data="show_invite")],
-        [InlineKeyboardButton("👥 Groups", callback_data="groups")],
+        [InlineKeyboardButton("👤 My Profile", callback_data="show_profile"),
+         InlineKeyboardButton("📊 Excel Report Card", callback_data="my_quiz_export")],
+        [InlineKeyboardButton("📅 Question of the Day", callback_data="question_of_day"),
+         InlineKeyboardButton("📈 QOD Profile", callback_data="qod_profile")],
+        [InlineKeyboardButton("🔗 Invite Link", callback_data="show_invite"),
+         InlineKeyboardButton("👥 Groups", callback_data="groups")],
         [InlineKeyboardButton("📢 Official Channel", url=CHANNEL_LINK),
          InlineKeyboardButton("💬 Quiz Group", url=GROUP_LINK)],
     ]
@@ -1918,6 +1910,7 @@ async def profile_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [InlineKeyboardButton("📚 All Quiz Attempts", callback_data="my_quiz_history"),
              InlineKeyboardButton("📊 Export XLSX", callback_data="my_quiz_export")],
             [InlineKeyboardButton("🎓 Download Report Card", callback_data="student_report_card")],
+            [InlineKeyboardButton("📈 Question of the Day Profile", callback_data="qod_profile")],
             [InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")],
         ])
         msg = await update.effective_message.reply_text(text, parse_mode="Markdown", reply_markup=markup)
@@ -6203,7 +6196,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     data = query.data or ""
     guest_prime_keys = {item[0] for _, items in PRIME_FEATURE_GROUPS.values() for item in items}
-    if data in guest_prime_keys and uid != ADMIN_ID and uid not in approved_users and not await is_premium(uid):
+    guest_free_keys = {"show_profile", "student_report_card", "my_quiz_export", "question_of_day", "qod_profile"}
+    if data in guest_prime_keys and data not in guest_free_keys and uid != ADMIN_ID and uid not in approved_users and not await is_premium(uid):
         await query.edit_message_text(
             "🔒 *Prime Membership Required*\\n\\n"
             "This tool is included in Horticulture Master Prime. Explore the feature catalogue or view membership plans below.\\n"
@@ -6414,6 +6408,29 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("🔍 Send a word or phrase to search in approved questions and your own quizzes.")
         return
 
+    if data == "qod_profile":
+        user = ensure_user(uid, query.from_user.full_name, query.from_user.username)
+        total = int(user.get("qod_total_count", 0))
+        correct = int(user.get("qod_correct_count", 0))
+        accuracy = (correct / total * 100) if total else 0
+        answered = user.get("qod_answers", [])
+        await query.edit_message_text(
+            "📈 *QUESTION OF THE DAY — MY PROFILE*\\n\\n"
+            f"📝 Questions attempted: *{total}*\\n"
+            f"✅ Correct answers: *{correct}*\\n"
+            f"❌ Incorrect answers: *{max(0, total - correct)}*\\n"
+            f"🎯 Accuracy: *{accuracy:.1f}%*\\n"
+            f"📅 Saved answer records: *{len(answered)}*\\n\\n"
+            "Your QOD progress is private and visible only to you.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("📅 Answer Question of the Day", callback_data="question_of_day")],
+                [InlineKeyboardButton("👤 My Profile", callback_data="show_profile")],
+                [InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")],
+            ])
+        )
+        return
+
     if data == "question_of_day":
         if not system_data.get("feat_question_of_day", True):
             await query.answer("Question of the Day is turned off.", show_alert=True)
@@ -6452,6 +6469,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         previous.append(token); user["qod_answers"] = previous[-30:]
         correct = int(question.get("correct", 0))
         is_correct = selected == correct
+        user["qod_total_count"] = int(user.get("qod_total_count", 0)) + 1
+        if is_correct:
+            user["qod_correct_count"] = int(user.get("qod_correct_count", 0)) + 1
         if is_correct and system_data.get("feat_gamification", True):
             user["xp"] = int(user.get("xp", 0)) + 5
             user["coins"] = int(user.get("coins", 0)) + 1
