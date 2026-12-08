@@ -473,8 +473,9 @@ def ai_provider_key(provider):
     return decrypt_ai_key(cfg.get("encrypted_key", "")) if cfg else ""
 
 def seed_bundled_branding_assets():
-    """Copy the four supplied originals to persistent storage once, then keep SQLite paths."""
-    if system_data.get("branding_assets_seeded"):
+    """Copy the four supplied originals to persistent storage once, then keep database paths."""
+    global needs_save
+    if system_data.get("branding_assets_seeded"): 
         return
     assets = get_document_settings()["assets"]
     supplied = {
@@ -494,6 +495,7 @@ def seed_bundled_branding_assets():
             shutil.copyfile(source, target)
         assets[slot] = target
     system_data["branding_assets_seeded"] = True
+    needs_save = True
 
 def _post_json(url, payload, headers):
     request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
@@ -665,6 +667,7 @@ async def load_all_data():
                 system_data = data
 
         # ensure all keys exist
+        defaults_added = False
         defaults = {
             "quiz_days": [], "auto_schedules": [], "premium_required": True,
             "guest_access_enabled": True,
@@ -712,18 +715,23 @@ async def load_all_data():
         for k, v in defaults.items():
             if k not in system_data:
                 system_data[k] = v
+                defaults_added = True
         # Migrate any legacy Gemini key into the encrypted provider store.
         legacy_gemini_key = system_data.get("gemini_api_key") or GEMINI_API_KEY
         gemini_cfg = ai_assistant_settings()["providers"]["gemini"]
         if legacy_gemini_key and not gemini_cfg.get("encrypted_key"):
             try:
                 gemini_cfg["encrypted_key"] = encrypt_ai_key(legacy_gemini_key)
+                needs_save = True
             except Exception as exc:
                 logger.error("Could not migrate legacy Gemini key (%s)", exc.__class__.__name__)
-        # Never write provider secrets back into SQLite as plaintext.
+        # Never write provider secrets back into PostgreSQL as plaintext.
+        if system_data.get("gemini_api_key") or system_data.get("gemini_api_keys"):
+            needs_save = True
         system_data["gemini_api_key"] = ""
         system_data["gemini_api_keys"] = []
-        needs_save = True
+        if defaults_added:
+            needs_save = True
         conn.close()
         logger.info("STARTUP_DB: load_all_data complete users=%s quizzes=%s polls=%s", len(users_data), len(quizzes), len(active_polls))
 
@@ -9414,7 +9422,7 @@ def main():
         ai_assistant_settings()
         seed_bundled_branding_assets()
         if needs_save:
-            await save_db_sync()
+            logger.info("STARTUP: startup defaults queued for background autosave; skipping blocking full-database rewrite")
         me = await application.bot.get_me()
         bot_username = me.username
         logger.info("Bot username: @%s", bot_username)
