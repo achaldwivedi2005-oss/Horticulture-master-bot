@@ -1100,21 +1100,10 @@ async def access_middleware(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 pass
             raise ApplicationHandlerStop()
 
-        # Premium required path (when guest access is ON but premium_required)
-        if update.callback_query:
-            await update.callback_query.answer()
-            await context.bot.send_message(
-                update.effective_chat.id,
-                "⚠️ Please join *Prime Membership* or contact Admin for full access.\n\nAdmin: @" + escape_markdown(ADMIN_USERNAME),
-                parse_mode="Markdown"
-            )
-            raise ApplicationHandlerStop()
-        if update.message:
-            await update.message.reply_text(
-                "⚠️ Full features require *Prime Membership*.\nSend /start to see options or contact Admin @" + escape_markdown(ADMIN_USERNAME),
-                parse_mode="Markdown"
-            )
-            raise ApplicationHandlerStop()
+        # Guest access is enabled: public study, profile and community tools remain open.
+        # Prime-only actions enforce permissions at the action itself.
+        return
+
 
 def track_msg(uid, msg_id):
     if uid not in bot_message_tracker:
@@ -1290,19 +1279,11 @@ def main_menu(uid=None, is_prem=False):
         ])
         return InlineKeyboardMarkup(rows)
     if uid != ADMIN_ID:
-        visible = {key for key, _ in PUBLIC_MENU_CHOICES if key not in {"assistant", "newquiz", "myquizzes"}}
-        visible.update({"show_profile", "show_invite"})
-        private_callbacks = {"admin_control", "ai_quiz_start", "admin_pending_quizzes", "admin_group_health", "broadcast_setup", "assistant"}
-        filtered = []
-        for row in buttons:
-            selected = [button for button in row if getattr(button, "callback_data", None) in visible and getattr(button, "callback_data", None) not in private_callbacks]
-            if selected:
-                filtered.append(selected)
-        buttons = filtered
-        if is_prem or uid in approved_users:
-            buttons.append([InlineKeyboardButton("✍️ Create a Manual Quiz", callback_data="newquiz"),
-                            InlineKeyboardButton("📚 My Quiz", callback_data="myquizzes")])
-        if MINI_APP_URL.startswith("https://") and "mini_app" in visible:
+        if not (is_prem or uid in approved_users):
+            return public_menu()
+        buttons.append([InlineKeyboardButton("✍️ Create a Manual Quiz", callback_data="newquiz"),
+                        InlineKeyboardButton("📚 My Quiz", callback_data="myquizzes")])
+        if MINI_APP_URL.startswith("https://"):
             buttons.append([InlineKeyboardButton("📱 Open Horticulture Mini App", web_app=WebAppInfo(url=MINI_APP_URL))])
     if uid == ADMIN_ID:
         if MINI_APP_URL.startswith("https://"):
@@ -1322,28 +1303,62 @@ def main_menu(uid=None, is_prem=False):
         buttons.append([InlineKeyboardButton("🤖 AI Providers & Assistant", callback_data="ai_manager")])
     return InlineKeyboardMarkup(buttons)
 
+GUEST_FEATURE_GROUPS = {
+    "study": ("📚 Study & Practice", [
+        ("daily_challenge", "📅 Daily Challenge"), ("practice_mode", "🎯 Practice Mode"),
+        ("question_of_day", "❓ Question of the Day"), ("question_search", "🔍 Search Questions"),
+        ("categories", "📂 Subject Categories"),
+    ]),
+    "progress": ("📊 My Progress", [
+        ("revision_pack", "♻️ Fix My Mistakes"), ("weak_topics", "📉 Weak Topics"),
+        ("show_rank", "🏆 Rank & Leaderboard"), ("student_report_card", "🎓 Report Card"),
+        ("show_profile", "👤 Profile / Stats"), ("my_bookmarks", "🔖 Bookmarks"),
+        ("set_college", "🏫 Set College"),
+    ]),
+    "community": ("🤝 Community & Rewards", [
+        ("show_invite", "🎁 Invite Friends"), ("referral_lb", "🎁 Referral Leaderboard"),
+        ("groups", "👥 Groups"), ("channel_link", "📢 Official Channel"),
+        ("group_link", "💬 Quiz Group"),
+    ]),
+    "extras": ("🧰 Other Features", [("clearchat_main", "🧹 Clean Chat")]),
+    "prime": ("⭐ Prime Membership", [
+        ("buy_prime_stars", "⭐ Buy Prime with Stars"),
+        ("stars_packages", "🎁 Stars Packages"),
+    ]),
+}
+
+def guest_folder_keyboard(folder):
+    info = GUEST_FEATURE_GROUPS.get(folder)
+    if not info:
+        return InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")]])
+    _, items = info
+    rows = [[InlineKeyboardButton(label, callback_data=key)]
+            for key, label in items if key not in ("channel_link", "group_link")]
+    for key, label in items:
+        if key == "channel_link":
+            rows.append([InlineKeyboardButton(label, url=CHANNEL_LINK)])
+        elif key == "group_link":
+            rows.append([InlineKeyboardButton(label, url=GROUP_LINK)])
+    if folder == "extras" and MINI_APP_URL.startswith("https://"):
+        rows.append([InlineKeyboardButton("📱 Open Horticulture Mini App", web_app=WebAppInfo(url=MINI_APP_URL))])
+    rows.append([InlineKeyboardButton("🔙 All Features", callback_data="mainmenu")])
+    return InlineKeyboardMarkup(rows)
+
 def public_menu():
-    """Guest menu exposes only buttons selected by the administrator."""
-    visible = {key for key, _ in PUBLIC_MENU_CHOICES if key not in {"assistant", "newquiz", "myquizzes"}}
-    # Use the same catalog and allowlist as /start so admin choices behave the
-    # same in both public entry points.
-    catalog = {key: InlineKeyboardButton(label, callback_data=key)
-               for key, label in PUBLIC_MENU_CHOICES}
-    catalog.update({
-        "channel_link": InlineKeyboardButton("📢 Channel Link", url=CHANNEL_LINK),
-        "group_link": InlineKeyboardButton("💬 Quiz Group Link", url=GROUP_LINK),
-        "admin_contact": InlineKeyboardButton("👤 Admin Contact", url=f"https://t.me/{ADMIN_USERNAME}"),
-    })
-    rows = [[catalog[key]] for key, _ in PUBLIC_MENU_CHOICES
-            if key in visible and key in catalog and key not in ("assistant", "mini_app")]
-    if ai_assistant_settings().get("public_enabled") and "assistant" in visible:
-        rows.append([InlineKeyboardButton("🌿 Horticulture Master Assistant", callback_data="assistant")])
-    if MINI_APP_URL.startswith("https://") and "mini_app" in visible:
-        rows.append([InlineKeyboardButton("📱 Horticulture Mini App", web_app=WebAppInfo(url=MINI_APP_URL))])
-    # Keep Profile and Invite Link at the bottom of the guest menu.
+    """Organized guest menu with all safe public features grouped into folders."""
+    rows = [
+        [InlineKeyboardButton("📚 Study & Practice", callback_data="guest_folder|study"),
+         InlineKeyboardButton("📊 My Progress", callback_data="guest_folder|progress")],
+        [InlineKeyboardButton("🤝 Community & Rewards", callback_data="guest_folder|community"),
+         InlineKeyboardButton("🧰 Other Features", callback_data="guest_folder|extras")],
+        [InlineKeyboardButton("⭐ Prime Membership", callback_data="guest_folder|prime")],
+    ]
+    if MINI_APP_URL.startswith("https://"):
+        rows.append([InlineKeyboardButton("📱 Open Horticulture Mini App", web_app=WebAppInfo(url=MINI_APP_URL))])
     rows.append([InlineKeyboardButton("👤 Profile", callback_data="show_profile"),
                  InlineKeyboardButton("🔗 Invite Link", callback_data="show_invite")])
     return InlineKeyboardMarkup(rows)
+
 
 def split_ranges_from_sizes(total, sizes):
     if not sizes or any(int(size) <= 0 for size in sizes) or sum(int(size) for size in sizes) != total:
@@ -2565,46 +2580,21 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             pass
 
-    # Premium required flow
-    if system_data.get("premium_required", True) and not (await is_premium(uid) or uid == ADMIN_ID or uid in approved_users):
-        msg = (
-            "⭐ *HORTICULTURE MASTER PRIME MEMBERSHIP*\n\n"
-            "To unlock full features (Create Quiz, Live Quiz tools, Revision Mode, MS Word reports, AI tools etc.) "
-            "you need to join *Prime Membership*.\n\n"
-            "1️⃣ Make the payment using the QR below (or ask Admin for payment details).\n"
-            "2️⃣ After payment, *send the payment screenshot* here.\n"
-            "3️⃣ Admin will verify and activate your ⭐ *Prime Membership*.\n\n"
-            "Once activated you will receive a confirmation message.\n\n"
-            f"Contact Admin: @{escape_markdown(ADMIN_USERNAME)}"
-        )
-        await context.bot.send_message(update.effective_chat.id, msg, parse_mode="Markdown")
-        if system_data.get("qr_file_id"):
-            try:
-                await context.bot.send_photo(
-                    update.effective_chat.id,
-                    photo=system_data["qr_file_id"],
-                    caption="📲 *Scan & Pay – Then send the payment screenshot here.*",
-                    parse_mode="Markdown"
-                )
-            except Exception:
-                pass
-        else:
-            await context.bot.send_message(
-                update.effective_chat.id,
-                f"⚠️ Payment QR is not set yet. Please contact Admin @{escape_markdown(ADMIN_USERNAME)} for payment details.",
-                parse_mode="Markdown"
-            )
+    # Guest users receive the organized menu immediately; no repeated payment wall.
+    if not (await is_premium(uid) or uid == ADMIN_ID or uid in approved_users):
         name = clean_markdown_name(user.full_name or "Friend")
+        total_features = sum(len(items) for _, items in GUEST_FEATURE_GROUPS.values())
         await context.bot.send_message(
             update.effective_chat.id,
-            f"👋 *Hello {name}!*\n\n"
-            f"👇 *Free buttons for you* (tap any):\n"
-            f"You get *1 free live quiz* in groups after joining the channel.\n"
-            f"Full tools need *Horticulture Master Prime* ⭐",
+            f"👋 *Welcome, {name}!*\n\n"
+            "🌿 *Horticulture Master — Guest Menu*\n"
+            "Explore the folders below. Public study, progress and community tools are open.\n\n"
+            f"🔢 *{total_features} organized features* are available.\n"
+            "🔒 Prime is required for premium tools such as quiz creation, personal quiz management, scheduling, broadcasts and advanced AI/admin tools.\n"
+            "⭐ Membership details are available in the Prime folder.",
             parse_mode="Markdown",
             reply_markup=public_menu()
         )
-        creation[uid] = {"mode": "wait_payment_screenshot", "start_time": time.time()}
         return
 
     # Full access menu – personalized
@@ -6200,6 +6190,19 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await is_banned(uid):
         return
     data = query.data or ""
+    if data.startswith("guest_folder|"):
+        folder = data.split("|", 1)[1]
+        info = GUEST_FEATURE_GROUPS.get(folder)
+        if not info:
+            await query.answer("Folder not found.", show_alert=True)
+            return
+        title, items = info
+        count = len(items) + (1 if folder == "extras" and MINI_APP_URL.startswith("https://") else 0)
+        await query.edit_message_text(
+            f"{title}\n\n{count} features in this folder.\n\nPrime membership is required only for premium-only tools.",
+            reply_markup=guest_folder_keyboard(folder)
+        )
+        return
 
     if data == "ai_manager" or data.startswith(("ai_provider|", "ai_key|", "ai_key_delete|", "ai_model|", "ai_base|", "ai_activate|")) or data == "ai_public_toggle":
         if uid != ADMIN_ID or query.message.chat.type != "private":
