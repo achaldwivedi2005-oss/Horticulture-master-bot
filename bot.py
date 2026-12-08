@@ -797,7 +797,8 @@ async def save_db_sync():
                 "premium": copy.deepcopy(premium_members),
                 "banned": copy.deepcopy(banned_users),
                 "approved": copy.deepcopy(approved_users),
-                "system_data": copy.deepcopy(system_data),            }
+                "system_data": copy.deepcopy(system_data),
+            }
             return await asyncio.to_thread(_write_db_snapshot, snapshot)
         except Exception as exc:
             logger.error("Database snapshot failed: %s", exc)
@@ -1596,7 +1597,8 @@ def parse_question(block):
                 mode = "options"
             elif num_match and mode == "options":
                 prefix = num_match.group(1)
-                if "✓" in prefix or "✅" in prefix:                    answer_idx = len(options)
+                if "✓" in prefix or "✅" in prefix:
+                    answer_idx = len(options)
                 options.append(num_match.group(3).strip())
             else:
                 if mode == "question":
@@ -2395,7 +2397,8 @@ async def privacy_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• Referral information (if any)\n"
         "• Your phone number only if you voluntarily share your own contact through Telegram; it is used for account verification and is not public.\n\n"
         "We do **not** sell data. Group messages are never stored permanently.\n\n"
-        "Commands:\n"        "• /deletedata – Request permanent deletion of your data\n"
+        "Commands:\n"
+        "• /deletedata – Request permanent deletion of your data\n"
         "• /privacy – Show this message again\n\n"
         "For any concern contact Admin: @" + ADMIN_USERNAME
     )
@@ -3194,7 +3197,8 @@ def document_customizer_keyboard():
     ])
     return InlineKeyboardMarkup(rows)
 
-def document_type_keyboard(doc_type):    fields = [("title", "Title"), ("font", "Font"), ("font_size", "Font Size"),
+def document_type_keyboard(doc_type):
+    fields = [("title", "Title"), ("font", "Font"), ("font_size", "Font Size"),
               ("heading_color", "Heading Colour Hex"), ("body_color", "Body Colour Hex"),
               ("margin_inches", "Margins in Inches"), ("header", "Header"), ("footer", "Footer"),
               ("watermark", "Watermark"), ("qr_caption", "QR Caption"),
@@ -3993,7 +3997,8 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         })
         needs_save = True
         await anim.edit_text(
-            f"✅ *Auto-Quiz Scheduled Successfully!*\n\n📢 Group: {st['auto_gname']}\n📚 Category: {st['auto_cat']}\n❓ Questions: {len(selected_qs)}\n🕤 Scheduled For: {schedule_str}",            parse_mode="Markdown"
+            f"✅ *Auto-Quiz Scheduled Successfully!*\n\n📢 Group: {st['auto_gname']}\n📚 Category: {st['auto_cat']}\n❓ Questions: {len(selected_qs)}\n🕤 Scheduled For: {schedule_str}",
+            parse_mode="Markdown"
         )
         st["mode"] = "done"
         return
@@ -4792,7 +4797,8 @@ async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
         topic_stats[quiz_subject]["correct"] += 1
         if system_data.get("feat_speed_bonus", True) and time_spent <= SPEED_BONUS_TIME:
             player["fast_count"] += 1
-    else:        player["wrong"] += 1
+    else:
+        player["wrong"] += 1
         player["score"] += session["mark_wrong"]
         topic_stats[quiz_subject]["wrong"] += 1
         # store for revision pack
@@ -5591,7 +5597,8 @@ def watermark_pil_image(img_bytes):
         w, h = img.size
         text = "© Horticulture Master Prime ⭐"
         draw.text((w / 4, h - (h / 10)), text, fill=(0, 100, 0, 180))
-        out = Image.alpha_composite(img, txt).convert("RGB")        buf = BytesIO()
+        out = Image.alpha_composite(img, txt).convert("RGB")
+        buf = BytesIO()
         out.save(buf, format="JPEG")
         return buf.getvalue()
     except Exception:
@@ -6390,7 +6397,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         output = await asyncio.to_thread(sync_create_student_report_card, uid)
         if output:
-            output.name = f"HMP_Student_Report_Card_{uid}.docx"            await context.bot.send_document(query.message.chat_id, document=output, filename=output.name, caption="Your personal Horticulture Master report card.")
+            output.name = f"HMP_Student_Report_Card_{uid}.docx"
+            await context.bot.send_document(query.message.chat_id, document=output, filename=output.name, caption="Your personal Horticulture Master report card.")
         else:
             await query.answer("Could not generate the report card. Please try again later.", show_alert=True)
         return
@@ -7189,6 +7197,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         buttons.append([InlineKeyboardButton("🔙 Customizer", callback_data="document_customizer")])
         await query.edit_message_text("🖼 *Original image assets*\nUpload the supplied asset for its named purpose. Files are validated and stored on the persistent disk.", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
         return
+
     if data.startswith("doc_asset_upload|"):
         if uid != ADMIN_ID: return
         slot = data.split("|", 1)[1]
@@ -7989,6 +7998,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             st["questions"] = []
             await query.edit_message_text("🗑️ All questions cleared.", reply_markup=question_menu())
         return
+
     if data == "cancel_clearall":
         st = creation.get(uid)
         if st:
@@ -8787,7 +8797,8 @@ async def successful_payment_handler(update: Update, context: ContextTypes.DEFAU
         needs_save = True
         await update.message.reply_text(
             f"🟢 *Payment successful!*\n\n"
-            f"You paid *{payment.total_amount} Stars*.\n"            f"⭐ *Prime Membership* activated for 1 month.\n\n"
+            f"You paid *{payment.total_amount} Stars*.\n"
+            f"⭐ *Prime Membership* activated for 1 month.\n\n"
             f"Send /start to open full menu.",
             parse_mode="Markdown"
         )
@@ -9579,6 +9590,7 @@ def main():
     finally:
         if health_server:
             health_server.shutdown()
+
 
 if __name__ == "__main__":
     main()
