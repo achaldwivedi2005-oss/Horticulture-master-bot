@@ -1353,7 +1353,7 @@ def prime_feature_keyboard(group):
     title, items = info
     rows = []
     for key, label, desc in items:
-        rows.append([InlineKeyboardButton(label, callback_data=f"prime_feature|{key}")])
+        rows.append([InlineKeyboardButton(label, callback_data=key)])
     rows.append([InlineKeyboardButton("⭐ Prime Membership & Plans", callback_data="prime_membership")])
     rows.append([InlineKeyboardButton("🔙 Prime Features", callback_data="guest_folder|prime_features")])
     return InlineKeyboardMarkup(rows)
@@ -6202,6 +6202,19 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await is_banned(uid):
         return
     data = query.data or ""
+    guest_prime_keys = {item[0] for _, items in PRIME_FEATURE_GROUPS.values() for item in items}
+    if data in guest_prime_keys and uid != ADMIN_ID and uid not in approved_users and not await is_premium(uid):
+        await query.edit_message_text(
+            "🔒 *Prime Membership Required*\\n\\n"
+            "This tool is included in Horticulture Master Prime. Explore the feature catalogue or view membership plans below.\\n"
+            "Your quizzes remain private to their owner and are never listed for guests.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("⭐ View Prime Plans", callback_data="prime_membership")],
+                [InlineKeyboardButton("🔙 Feature Catalogue", callback_data="guest_folder|prime_features")],
+            ])
+        )
+        return
     if data == "prime_membership":
         await query.edit_message_text(
             "⭐ *HORTICULTURE MASTER PRIME*\\n\\n"
@@ -6214,23 +6227,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 [InlineKeyboardButton("🏠 Main Menu", callback_data="mainmenu")],
             ])
         )
-        return
-    if data.startswith("prime_feature|"):
-        feature = data.split("|", 1)[1]
-        is_member = await is_premium(uid) or uid == ADMIN_ID or uid in approved_users
-        if not is_member:
-            await query.edit_message_text(
-                "🔒 *Prime Membership Required*\\n\\n"
-                "This tool is included in Horticulture Master Prime. Explore the feature catalogue or view the membership plans below.\\n"
-                "Your private quizzes and saved records are not shared with other users.",
-                parse_mode="Markdown",
-                reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("⭐ View Prime Plans", callback_data="prime_membership")],
-                    [InlineKeyboardButton("🔙 Feature Catalogue", callback_data="guest_folder|prime_features")],
-                ])
-            )
-            return
-        await query.answer("Open this tool from your Prime menu.", show_alert=True)
         return
     if data.startswith("guest_folder|prime_features"):
         total = sum(len(items) for _, items in PRIME_FEATURE_GROUPS.values())
