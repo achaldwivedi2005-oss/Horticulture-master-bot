@@ -46,7 +46,7 @@ from threading import Thread, Lock, BoundedSemaphore
 from io import BytesIO
 from collections import deque
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatMemberUpdated, ChatMember, WebAppInfo, InputFile
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatMemberUpdated, ChatMember, WebAppInfo, InputFile, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.error import BadRequest, RetryAfter, Forbidden, NetworkError
 from telegram.ext import (
     Application, CommandHandler, MessageHandler, CallbackQueryHandler,
@@ -921,6 +921,63 @@ def ensure_user(uid, name="", username=""):
     return users_data[uid_str]
 
 
+async def sharephone_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Offer Telegram's native own-contact sharing in the private bot chat."""
+    message = update.effective_message
+    if not update.effective_chat or update.effective_chat.type != "private":
+        await message.reply_text("Please open the bot in a private chat and send /sharephone.")
+        return
+    keyboard = ReplyKeyboardMarkup(
+        [[KeyboardButton("📱 Share my phone number", request_contact=True)]],
+        resize_keyboard=True,
+        one_time_keyboard=True,
+    )
+    await message.reply_text(
+        "📱 Tap the button below to share your own Telegram phone contact. "
+        "Only your own contact is accepted. You can cancel without sharing.",
+        reply_markup=keyboard,
+    )
+
+
+async def phone_contact_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Persist a phone number only when Telegram confirms it belongs to the sender."""
+    global needs_save
+    user = update.effective_user
+    message = update.effective_message
+    contact = message.contact if message else None
+    if not user or not contact:
+        return
+    if not contact.user_id or int(contact.user_id) != int(user.id):
+        await message.reply_text(
+            "❌ Please use Telegram's Share my phone number button to share your own contact.",
+            reply_markup=ReplyKeyboardRemove(),
+        )
+        return
+    phone = re.sub(r"[^+0-9]", "", str(contact.phone_number or ""))[:32]
+    if len(re.sub(r"\D", "", phone)) < 7:
+        await message.reply_text("❌ Telegram did not provide a valid phone number. Please try again.")
+        return
+    profile = ensure_user(user.id, user.full_name, user.username)
+    profile["phone_number"] = phone
+    profile["phone_verified"] = True
+    profile["phone_verified_at"] = datetime.datetime.now(IST_TZ).isoformat()
+    profile["phone_share_source"] = "telegram_contact"
+    needs_save = True
+    saved = await save_db_sync()
+    if not saved:
+        needs_save = True
+        await message.reply_text(
+            "⚠️ Your contact was received, but saving failed temporarily. Please try again.",
+            reply_markup=ReplyKeyboardRemove(),
+        )
+        return
+    masked = "•••• " + phone[-4:]
+    await message.reply_text(
+        "✅ Phone verified successfully. Saved number: " + masked,
+        reply_markup=ReplyKeyboardRemove(),
+    )
+
+
 async def guestaccess_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Admin only: /guestaccess on | off | status"""
     global needs_save
@@ -978,7 +1035,7 @@ async def access_middleware(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat and update.effective_chat.type == "private":
         text = (update.message.text or "") if update.message else ""
         # Always allow these even when guest access is OFF
-        if text.startswith(("/start", "/invite", "/profile", "/quizhistory", "/privacy", "/deletedata", "/clear", "/guestaccess")):
+        if text.startswith(("/start", "/invite", "/profile", "/quizhistory", "/privacy", "/deletedata", "/clear", "/guestaccess", "/sharephone")) or (update.message and update.message.contact):
             return
         st = creation.get(uid)
         if st and st.get("mode") == "wait_payment_screenshot":
@@ -2297,7 +2354,8 @@ async def privacy_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "We store only the data needed for quizzes and rankings:\n"
         "• Your Telegram ID, name, username\n"
         "• Quiz scores, XP, streak, coins\n"
-        "• Referral information (if any)\n\n"
+        "• Referral information (if any)\n"
+        "• Your phone number only if you voluntarily share your own contact through Telegram; it is used for account verification and is not public.\n\n"
         "We do **not** sell data. Group messages are never stored permanently.\n\n"
         "Commands:\n"
         "• /deletedata – Request permanent deletion of your data\n"
@@ -2317,6 +2375,8 @@ async def deletedata_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     users_data[uid]["username"] = ""
     users_data[uid]["topic_stats"] = {}
     users_data[uid]["quiz_history"] = []
+    for key in ("phone_number", "phone_verified", "phone_verified_at", "phone_share_source"):
+        users_data[uid].pop(key, None)
     global needs_save
     needs_save = True
     await update.effective_message.reply_text(
@@ -8829,13 +8889,26 @@ class MiniAppHandler(BaseHTTPRequestHandler):
 <script>
 const tg=window.Telegram&&window.Telegram.WebApp?window.Telegram.WebApp:{initData:"",ready:function(){},expand:function(){},setHeaderColor:function(){},setBackgroundColor:function(){}};
 tg.ready();tg.expand();try{tg.setHeaderColor("#07140f");tg.setBackgroundColor("#07140f")}catch(e){}
-let userName="Student",isAdmin=false,streak=0,userXP=0,userPlayed=0,tests=[],questions=[],answers={},current=0,attemptId="",deadline=0,timer=null,practiceQs=[],practiceIndex=0,practiceScore=0,practiceTopic="",practiceAnswered=false,gameBoard=["","","","","","","","",""],gameTurn="X";
+let userName="Student",isAdmin=false,streak=0,userXP=0,userPlayed=0,phoneVerified=false,phoneMasked="",tests=[],questions=[],answers={},current=0,attemptId="",deadline=0,timer=null,practiceQs=[],practiceIndex=0,practiceScore=0,practiceTopic="",practiceAnswered=false,gameBoard=["","","","","","","","",""],gameTurn="X";
 function api(path,body){return fetch(path,{method:body?"POST":"GET",headers:{"Content-Type":"application/json","X-Telegram-Init-Data":tg.initData||""},body:body?JSON.stringify(body):undefined}).then(async r=>{let d=await r.json();if(!r.ok)throw Error(d.error||"Request failed");return d})}function pingPresence(){if(document.visibilityState==="visible")api("/api/presence",{}).catch(()=>{})}document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")pingPresence()});window.addEventListener("focus",pingPresence);
 function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function setPage(html){document.getElementById("app").innerHTML=html;window.scrollTo(0,0)}
 function navActive(n){document.querySelectorAll(".nav").forEach((x,i)=>x.classList.toggle("active",i===n))}
-function home(){navActive(0);setPage('<section class="hero"><div class="eyebrow">Your learning journey starts here</div><h1>Welcome back, '+esc(userName)+' 👋</h1><p>Build your exam confidence with focused practice, full-length tests and brain games.</p><div class="hero-actions"><button class="btn" onclick="showTests()">Start learning →</button><button class="btn secondary" onclick="showGames()">Play games</button></div><div class="stats"><div class="stat"><b>'+(tests.length?tests.length:"Coming Soon")+'</b><span>Available tests</span></div><div class="stat"><b>'+streak+'</b><span>Day streak 🔥</span></div><div class="stat"><b>Practice</b><span>Question bank</span></div></div></section><section class="section"><div class="sectionhead"><h2>Explore learning</h2><span class="sub">Choose your path</span></div><div class="grid"><div class="tile" onclick="showTests()"><div class="ico">📝</div><b>Full Mock Tests</b><small>ICAR • CUET PG • SRF • NET</small></div><div class="tile" onclick="showGames()"><div class="ico">🧩</div><b>Mind Games</b><small>Train your focus and logic</small></div><div class="tile" onclick="showGames()"><div class="ico">♟️</div><b>Chess Arena</b><small>Think ahead, move smart</small></div><div class="tile" onclick="showProfile()"><div class="ico">📊</div><b>My Progress</b><small>Track your learning journey</small></div><div class="tile" onclick="showPractice()"><div class="ico">📚</div><b>Question Bank</b><small>Topic-wise practice and revision</small></div><div class="tile" onclick="showLeaderboard()"><div class="ico">🏆</div><b>Leaderboard & Participants</b><small>All-India ranks and live learners</small></div><div class="tile" onclick="showStreak()"><div class="ico">🔥</div><b>Study Streak</b><small>Daily consistency and XP points</small></div><div class="tile wide" onclick="showQuote()"><div class="ico">🌱</div><div><b>Daily Inspiration</b><small>Ideas from great scientists and thinkers</small></div></div></div></section><section class="section"><div class="sectionhead"><h2>Thought of the day</h2><span class="sub">Stay curious</span></div><div class="quote"><div class="eyebrow">🌿 Grow every day</div><p>“The important thing is to never stop questioning.”</p><small>— Albert Einstein</small></div></section>'+ (isAdmin?'<section class="section"><div class="panel"><b>Admin Center</b><p class="muted">Manage mock tests and question banks.</p><button class="btn" style="width:100%;margin:5px 0" onclick="practiceAdminPanel()">＋ Add Questions</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminPanel()">⚙ Mock Test Admin</button></div></section>':""))}
-async function loadHome(){try{let d=await api("/api/dashboard");userName=d.name||"Student";isAdmin=!!d.admin;streak=Number(d.streak||0);userXP=Number(d.xp||0);userPlayed=Number(d.played||0);document.getElementById("avatar").textContent=(userName[0]||"H").toUpperCase();let t=await api("/api/mock/tests");tests=t.tests||[];pingPresence();setInterval(pingPresence,30000)}catch(e){userName="Guest";tests=[]}home()}
+function verifyPhone(){
+ if(phoneVerified){alert("Your phone is already verified: "+phoneMasked);return}
+ if(typeof tg.requestContact!=="function"){alert("Open the bot's private chat and send /sharephone to verify your phone.");return}
+ try{tg.requestContact(function(status){
+  if(status==="sent"||status==="allowed"||status===true){
+   alert("Contact shared with Telegram. Your verification will appear here shortly.");
+   setTimeout(refreshPhoneStatus,1200);setTimeout(refreshPhoneStatus,4000);
+  }else if(status==="cancelled"||status==="denied"){alert("Contact sharing cancelled. No phone number was saved.")}
+  else{setTimeout(refreshPhoneStatus,1500)}
+ })}
+ catch(e){alert("Telegram contact sharing is unavailable. Open the bot chat and send /sharephone.")}
+}
+async function refreshPhoneStatus(){try{const d=await api("/api/dashboard");phoneVerified=!!d.phone_verified;phoneMasked=d.phone_masked||"";home()}catch(e){}}
+function home(){navActive(0);setPage('<section class="hero"><div class="eyebrow">Your learning journey starts here</div><h1>Welcome back, '+esc(userName)+' 👋</h1><p>Build your exam confidence with focused practice, full-length tests and brain games.</p><div class="hero-actions"><button class="btn" onclick="showTests()">Start learning →</button><button class="btn secondary" onclick="showGames()">Play games</button></div><div class="stats"><div class="stat"><b>'+(tests.length?tests.length:"Coming Soon")+'</b><span>Available tests</span></div><div class="stat"><b>'+streak+'</b><span>Day streak 🔥</span></div><div class="stat"><b>Practice</b><span>Question bank</span></div></div></section><section class="section"><div class="panel"><div class="testrow"><div><b>📱 Phone verification</b><p class="muted">'+(phoneVerified?'Verified · '+esc(phoneMasked):'Not verified · Optional')+'</p></div><button class="btn '+(phoneVerified?'secondary':'')+'" onclick="verifyPhone()">'+(phoneVerified?'Verified ✓':'Verify phone')+'</button></div></div></section><section class="section"><div class="sectionhead"><h2>Explore learning</h2><span class="sub">Choose your path</span></div><div class="grid"><div class="tile" onclick="showTests()"><div class="ico">📝</div><b>Full Mock Tests</b><small>ICAR • CUET PG • SRF • NET</small></div><div class="tile" onclick="showGames()"><div class="ico">🧩</div><b>Mind Games</b><small>Train your focus and logic</small></div><div class="tile" onclick="showGames()"><div class="ico">♟️</div><b>Chess Arena</b><small>Think ahead, move smart</small></div><div class="tile" onclick="showProfile()"><div class="ico">📊</div><b>My Progress</b><small>Track your learning journey</small></div><div class="tile" onclick="showPractice()"><div class="ico">📚</div><b>Question Bank</b><small>Topic-wise practice and revision</small></div><div class="tile" onclick="showLeaderboard()"><div class="ico">🏆</div><b>Leaderboard & Participants</b><small>All-India ranks and live learners</small></div><div class="tile" onclick="showStreak()"><div class="ico">🔥</div><b>Study Streak</b><small>Daily consistency and XP points</small></div><div class="tile wide" onclick="showQuote()"><div class="ico">🌱</div><div><b>Daily Inspiration</b><small>Ideas from great scientists and thinkers</small></div></div></div></section><section class="section"><div class="sectionhead"><h2>Thought of the day</h2><span class="sub">Stay curious</span></div><div class="quote"><div class="eyebrow">🌿 Grow every day</div><p>“The important thing is to never stop questioning.”</p><small>— Albert Einstein</small></div></section>'+ (isAdmin?'<section class="section"><div class="panel"><b>Admin Center</b><p class="muted">Manage mock tests and question banks.</p><button class="btn" style="width:100%;margin:5px 0" onclick="practiceAdminPanel()">＋ Add Questions</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminPanel()">⚙ Mock Test Admin</button></div></section>':""))}
+async function loadHome(){try{let d=await api("/api/dashboard");userName=d.name||"Student";isAdmin=!!d.admin;phoneVerified=!!d.phone_verified;phoneMasked=d.phone_masked||"";streak=Number(d.streak||0);userXP=Number(d.xp||0);userPlayed=Number(d.played||0);document.getElementById("avatar").textContent=(userName[0]||"H").toUpperCase();let t=await api("/api/mock/tests");tests=t.tests||[];pingPresence();setInterval(pingPresence,30000)}catch(e){userName="Guest";tests=[]}home()}
 function showPractice(){navActive(1);setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>📚 Horticulture Practice Hub</h2><span class="pill">10-question drills</span></div><div class="grid"><div class="tile" onclick="showPYQ()"><div class="ico">📜</div><b>Previous Year Questions</b><small>ICAR JRF • SRF • ASRB NET</small></div><div class="tile" onclick="showFlashcards()"><div class="ico">🃏</div><b>Flashcards</b><small>Scientific names, families, varieties</small></div></div><div class="sectionhead" style="margin-top:20px"><h2>Topic-wise Mini Quizzes</h2><span class="sub">10 questions each</span></div><div id="topics" class="panel">Loading subjects…</div>');api("/api/practice/topics").then(d=>{let el=document.getElementById("topics");if(!el)return;let a=d.topics||[];if(!a.length){el.innerHTML="<b>Practice questions are being added.</b><p class=muted>Pomology, Olericulture, Floriculture and Post-Harvest Technology will appear here.</p>";return}el.innerHTML=a.map(x=>'<div class="testrow" style="padding:10px 0;border-bottom:1px solid #ffffff15"><div><b>'+esc(x.topic)+'</b><p class="muted">'+x.count+' questions available</p></div>'+(x.count?'<button class="btn" onclick="startPractice(\''+esc(x.topic)+'\')">Start →</button>':'<span class="pill">Coming Soon</span>')+'</div>').join("")}).catch(e=>{let el=document.getElementById("topics");if(el)el.textContent=e.message})}
 function startPractice(topic,query=""){practiceTopic=topic||(query.includes("type=truefalse")?"Horti Rapid Fire":query.includes("type=origin")?"Crop Origin Match":"Previous Year Questions");practiceScore=0;practiceIndex=0;practiceAnswered=false;api("/api/practice/questions?topic="+encodeURIComponent(topic)+query+"&limit=10").then(d=>{practiceQs=d.questions||[];if(!practiceQs.length){alert("No questions available for this selection yet.");return}renderPractice()}).catch(e=>alert(e.message))}
 function renderPractice(){let q=practiceQs[practiceIndex];if(!q)return;setPage('<button class="back" onclick="showPractice()">← Practice Hub</button><div class="sectionhead"><h2>'+esc(practiceTopic)+'</h2><span class="pill">'+(practiceIndex+1)+' / '+practiceQs.length+'</span></div><div class="bar"><i style="width:'+((practiceIndex+1)/practiceQs.length*100)+'%"></i></div><div class="panel"><div class="sub">QUESTION '+(practiceIndex+1)+'</div><div class="qtext">'+esc(q.question||q.text||"")+'</div>'+(q.options||[]).map((o,i)=>'<button class="option" id="pracopt'+i+'" onclick="answerPractice('+i+')">'+String.fromCharCode(65+i)+'. '+esc(o)+'</button>').join("")+'<div id="pracfeedback" class="muted" style="margin-top:12px"></div><button id="pracnext" class="btn" style="width:100%;margin-top:14px" disabled onclick="nextPractice()">'+(practiceIndex===practiceQs.length-1?"Finish drill":"Next question →")+'</button></div>')}
@@ -8893,7 +8966,14 @@ function chessUndo(){if(!chessGame)return;chessGame.undo();if(chessMode==="compu
 function showStreak(){setPage('<button class="back" onclick="home()">← Home</button><div class="hero"><div class="eyebrow">Daily learning habit</div><h1>🔥 '+streak+' day streak</h1><p>Keep learning every day to grow your streak.</p></div><div class="stats"><div class="stat"><b>'+userXP+'</b><span>Total XP</span></div><div class="stat"><b>'+userPlayed+'</b><span>Practice sessions</span></div><div class="stat"><b>'+streak+'</b><span>Current streak</span></div></div><div class="panel"><b>How streaks work</b><p class="muted">Complete at least one topic drill or mock test each day. Your streak increases on consecutive days and resets after a missed day.</p></div><button class="btn" style="width:100%" onclick="showPractice()">Start a daily drill</button><button class="btn secondary" style="width:100%;margin-top:10px" onclick="showLeaderboard(&#39;streak&#39;)">🏆 View All-India Streak Rank</button>')}function showLeaderboard(mode="mock"){setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>🏆 All-India Leaderboard</h2><span class="pill">Top learners</span></div><div id="leaderboard"><div class="panel">Loading participants…</div></div>');api("/api/leaderboard?sort="+mode).then(d=>{let el=document.getElementById("leaderboard");if(!el)return;let a=d.participants||[];if(!a.length){el.innerHTML='<div class="panel">No leaderboard participants yet.</div>';return}el.innerHTML='<div class="panel"><b>'+Number(d.total||a.length)+' participants</b><p class="muted">🟢 '+Number(d.online_count||0)+' online now · '+(mode==="streak"?"Ranked by study streak.":"Ranked by best full mock-test percentage.")+'</p></div>'+a.map((x,i)=>'<div class="panel testrow"><div><b>#'+(i+1)+' · '+esc(x.name)+'</b><p>'+(x.online?'🟢 LIVE · ':'⚪ Offline · ')+(x.username?'@'+esc(x.username)+' · ':'')+Number(x.mock_tests||0)+' mock tests · Best '+Number(x.best_percentage||0).toFixed(1)+'% · 🔥 '+Number(x.streak||0)+' day streak</p></div><span class="pill">'+(mode==="streak"?Number(x.streak||0)+' days':Number(x.best_percentage||0).toFixed(1)+'%')+'</span></div>').join("")}).catch(e=>{let el=document.getElementById("leaderboard");if(el)el.textContent=e.message})}
 function showQuote(){navActive(2);let q=[["“The important thing is to never stop questioning.”","Albert Einstein"],["“Nothing in life is to be feared, it is only to be understood.”","Marie Curie"],["“Science is organized knowledge.”","Herbert Spencer"],["“The greatest enemy of knowledge is not ignorance, it is the illusion of knowledge.”","Stephen Hawking"]];let x=q[Math.floor(Math.random()*q.length)];setPage('<button class="back" onclick="showGames()">← Back</button><div class="quote" style="margin-top:20px"><div class="eyebrow">Scientist inspiration</div><p style="font-size:18px">“'+x[0].replace(/[“”]/g,"")+'”</p><small>— '+x[1]+'</small></div><button class="btn" style="margin-top:15px" onclick="showQuote()">New quote</button>')}
 function showReview(){setPage('<button class="back" onclick="showProfile()">← Profile</button><div class="sectionhead"><h2>📌 Revision Bank</h2><span class="pill">Saved for revision</span></div><div id="reviewTabs"><button class="btn" onclick="loadReview(\'errors\')">Wrong Answers</button> <button class="btn secondary" onclick="loadReview(\'bookmarks\')">Bookmarks</button></div><div id="reviewlist" class="panel">Loading revision bank…</div>');loadReview("errors")}function loadReview(which){api("/api/mock/review").then(d=>{let a=d[which]||[],el=document.getElementById("reviewlist");if(!el)return;document.querySelectorAll("#reviewTabs button").forEach((b,i)=>b.className=(which==="errors"?i===0:i===1)?"btn":"btn secondary");if(!a.length){el.innerHTML="<p>No saved questions yet. Wrong mock-test answers will appear here automatically.</p>";return}el.innerHTML=a.map((q,i)=>'<div class="panel"><b>'+(i+1)+'. '+esc(q.question)+'</b>'+(q.options||[]).map((o,j)=>'<p class="muted">'+String.fromCharCode(65+j)+'. '+esc(o)+'</p>').join("")+(q.kind==="error"?'<p style="color:#ffb6a9">Your answer: '+esc(q.user_answer)+'</p>':"")+'<p style="color:var(--mint)">Correct answer: '+esc(q.correct)+'</p>'+(q.explanation?'<p class="muted">Explanation: '+esc(q.explanation)+'</p>':"")+(q.kind==="error"?'<button class="btn secondary" onclick="saveReviewBookmark(\''+q.id+'\','+i+')">☆ Bookmark</button>':"")+'</div>').join("")}).catch(e=>{let el=document.getElementById("reviewlist");if(el)el.textContent=e.message})}function saveReviewBookmark(id,index){api("/api/mock/review").then(d=>{let q=(d.errors||[]).find(x=>x.id===id);if(!q)return;api("/api/mock/bookmark",{question_key:"error:"+id,question:{question:q.question,options:q.options,correct:q.correct,explanation:q.explanation}}).then(()=>{alert("Question bookmarked");loadReview("bookmarks")})})}
-function showProfile(){navActive(3);setPage('<button class="back" onclick="home()">← Home</button><h2>My Learning Profile</h2><div class="panel"><div class="brand"><div class="avatar">'+esc(userName[0]||"S")+'</div><div><b>'+esc(userName)+'</b><div class="sub">Horticulture Master learner</div></div></div></div><div class="hero-actions"><button class="btn" onclick="showReview()">📌 Revision Bank</button><button class="btn secondary" onclick="showLeaderboard()">🏆 Leaderboard</button></div><div class="sectionhead"><h2>Test performance</h2><span class="sub">Latest 50 attempts</span></div><div id="history"><div class="panel">Loading your results…</div></div>');api("/api/mock/history").then(d=>{let el=document.getElementById("history");if(!el)return;let a=d.attempts||[];if(!a.length){el.innerHTML='<div class="panel"><b>No completed tests yet</b><p class="muted">Your scores and performance analysis will appear here after your first mock test.</p></div>';return}let avg=a.reduce((n,x)=>n+Number(x.percentage||0),0)/a.length;el.innerHTML='<div class="stats"><div class="stat"><b>'+a.length+'</b><span>Tests completed</span></div><div class="stat"><b>'+avg.toFixed(1)+'%</b><span>Average score</span></div><div class="stat"><b>'+Math.max(...a.map(x=>Number(x.percentage||0))).toFixed(1)+'%</b><span>Best score</span></div></div>'+a.map(x=>'<div class="panel"><div class="testrow"><div><h3>'+esc(x.title)+'</h3><p>'+esc(x.submitted_at||"Completed")+'</p></div><span class="pill">'+Number(x.percentage||0).toFixed(1)+'%</span></div><div class="bar"><i style="width:'+Math.max(0,Math.min(100,Number(x.percentage||0)))+'%"></i></div><p class="sub">Score '+x.score+'/'+x.maximum+' · Correct '+x.correct+' · Incorrect '+x.incorrect+' · Skipped '+x.unattempted+'</p></div>').join("")}).catch(e=>{let el=document.getElementById("history");if(el)el.innerHTML='<div class="panel">Could not load history: '+esc(e.message)+'</div>'})}
+function performanceChart(attempts){
+ const values=attempts.slice(0,10).reverse().map(x=>Math.max(0,Math.min(100,Number(x.percentage||0))));
+ if(!values.length)return "";
+ const pts=values.map((v,i)=>((values.length===1?160:20+i*280/(values.length-1))+","+(92-v*0.78)).toFixed(1)).join(" ");
+ const dots=values.map((v,i)=>'<circle cx="'+(values.length===1?160:20+i*280/(values.length-1))+'" cy="'+(92-v*0.78)+'" r="3.5" fill="#b7f27d"/>').join("");
+ return '<div class="panel"><div class="testrow"><b>📈 Performance trend</b><span class="sub">Last '+values.length+' tests</span></div><svg viewBox="0 0 320 110" role="img" aria-label="Mock test percentage trend" style="width:100%;height:auto;margin-top:10px"><path d="M20 92 H300 M20 14 H300" stroke="#ffffff22" stroke-dasharray="3 4" fill="none"/><polyline points="'+pts+'" fill="none" stroke="#5de0a0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'+dots+'</svg><div class="testrow sub"><span>Older</span><span>Latest</span></div></div>';
+}
+function showProfile(){navActive(3);setPage('<button class="back" onclick="home()">← Home</button><h2>My Learning Profile</h2><div class="panel"><div class="brand"><div class="avatar">'+esc(userName[0]||"S")+'</div><div><b>'+esc(userName)+'</b><div class="sub">Horticulture Master learner</div></div></div></div><div class="hero-actions"><button class="btn" onclick="showReview()">📌 Revision Bank</button><button class="btn secondary" onclick="showLeaderboard()">🏆 Leaderboard</button></div><div class="sectionhead"><h2>Test performance</h2><span class="sub">Latest 50 attempts</span></div><div id="history"><div class="panel">Loading your results…</div></div>');api("/api/mock/history").then(d=>{let el=document.getElementById("history");if(!el)return;let a=d.attempts||[];if(!a.length){el.innerHTML='<div class="panel"><b>No completed tests yet</b><p class="muted">Your scores and performance analysis will appear here after your first mock test.</p></div>';return}let avg=a.reduce((n,x)=>n+Number(x.percentage||0),0)/a.length;el.innerHTML=performanceChart(a)+'<div class="stats"><div class="stat"><b>'+a.length+'</b><span>Tests completed</span></div><div class="stat"><b>'+avg.toFixed(1)+'%</b><span>Average score</span></div><div class="stat"><b>'+Math.max(...a.map(x=>Number(x.percentage||0))).toFixed(1)+'%</b><span>Best score</span></div></div>'+a.map(x=>'<div class="panel"><div class="testrow"><div><h3>'+esc(x.title)+'</h3><p>'+esc(x.submitted_at||"Completed")+'</p></div><span class="pill">'+Number(x.percentage||0).toFixed(1)+'%</span></div><div class="bar"><i style="width:'+Math.max(0,Math.min(100,Number(x.percentage||0)))+'%"></i></div><p class="sub">Score '+x.score+'/'+x.maximum+' · Correct '+x.correct+' · Incorrect '+x.incorrect+' · Skipped '+x.unattempted+'</p></div>').join("")}).catch(e=>{let el=document.getElementById("history");if(el)el.innerHTML='<div class="panel">Could not load history: '+esc(e.message)+'</div>'})}
 function createSnow(){let root=document.getElementById("snow");for(let i=0;i<32;i++){let f=document.createElement("i");f.className="flake";f.style.left=Math.random()*100+"%";f.style.animationDuration=(7+Math.random()*12)+"s";f.style.animationDelay=(-Math.random()*15)+"s";f.style.opacity=(.2+Math.random()*.55);f.style.transform="scale("+(0.6+Math.random()*1.5)+")";root.appendChild(f)}}
 createSnow();loadHome();
 </script></body></html>'''
@@ -8909,7 +8989,10 @@ createSnow();loadHome();
             with self._db() as db: profile_row=db.execute("SELECT data FROM users WHERE uid=?",(uid,)).fetchone()
             try: profile=json.loads(profile_row["data"] or "{}") if profile_row else {}
             except Exception: profile={}
-            self._json(200, {"name": profile.get("name") or user.get("first_name", "Student"), "streak": int(profile.get("streak",0) or 0), "xp": int(profile.get("xp",0) or 0), "played": int(profile.get("played",0) or 0), "last_study_date": profile.get("last_study_date",""), "admin": self._is_admin(user), "modules": ["Home", "Take Quiz", "Full-Length Mock Test", "Practice", "Profile", "Leaderboard", "Horticulture News", "Digital Library", "Prime Membership", "🌟 Gallery", "Achievements", "My Certificates", "Support"]}); return
+            phone = str(profile.get("phone_number") or "")
+            phone_verified = bool(profile.get("phone_verified") and phone)
+            phone_masked = ("•••• " + phone[-4:]) if phone_verified and len(phone) >= 4 else ""
+            self._json(200, {"name": profile.get("name") or user.get("first_name", "Student"), "streak": int(profile.get("streak",0) or 0), "xp": int(profile.get("xp",0) or 0), "played": int(profile.get("played",0) or 0), "last_study_date": profile.get("last_study_date",""), "phone_verified": phone_verified, "phone_masked": phone_masked, "admin": self._is_admin(user), "modules": ["Home", "Take Quiz", "Full-Length Mock Test", "Practice", "Profile", "Leaderboard", "Horticulture News", "Digital Library", "Prime Membership", "🌟 Gallery", "Achievements", "My Certificates", "Support"]}); return
         if path == "/api/gallery":
             with self._db() as db:
                 rows = db.execute("SELECT entry_id,owner_uid,visibility,status,data FROM gallery_entries").fetchall()
@@ -9329,6 +9412,7 @@ def main():
     app.add_handler(TypeHandler(Update, access_middleware), group=-1)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("guestaccess", guestaccess_cmd))
+    app.add_handler(CommandHandler("sharephone", sharephone_cmd))
     app.add_handler(CommandHandler("invite", invite_cmd))
     app.add_handler(CommandHandler("profile", profile_cmd))
     app.add_handler(CommandHandler("quizhistory", quizhistory_cmd))
@@ -9352,6 +9436,7 @@ def main():
     app.add_handler(PollAnswerHandler(poll_answer_handler))
     app.add_handler(CallbackQueryHandler(callback_handler))
     app.add_handler(MessageHandler(filters.SUCCESSFUL_PAYMENT, successful_payment_handler))
+    app.add_handler(MessageHandler(filters.CONTACT, phone_contact_handler))
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, message_handler))
     app.add_handler(MessageHandler(filters.Document.ALL, security_scan_handler), group=1)
     app.add_handler(ChatMemberHandler(my_chat_member_handler, ChatMemberHandler.MY_CHAT_MEMBER))
