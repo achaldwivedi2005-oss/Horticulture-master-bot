@@ -1,4 +1,4 @@
-# Horticulture Master Prime Bot v36 — Supabase edition
+# Horticulture Master Prime Bot v37.0 — Supabase edition
 
 ## What changed
 - The bot can use Supabase PostgreSQL through `DATABASE_URL`.

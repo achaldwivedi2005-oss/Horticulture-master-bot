@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-🌿 HORTICULTURE MASTER PRIME BOT v36.0
+🌿 HORTICULTURE MASTER PRIME BOT v37.0
 Major upgrades:
 - Referral / Affiliate system (/invite + start=ref_XXXX + coins reward)
 - Force channel join (English) before anything else
@@ -41,8 +41,8 @@ import zipfile
 import urllib.request
 import urllib.error
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from threading import Thread
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread, Lock, BoundedSemaphore
 from io import BytesIO
 from collections import deque
 
@@ -125,7 +125,7 @@ except ImportError:
     HAS_CRYPTO = False
 
 # =========================================================
-# 🌿 HORTICULTURE MASTER PRIME BOT v36.0
+# 🌿 HORTICULTURE MASTER PRIME BOT v37.0
 # =========================================================
 
 logging.basicConfig(
@@ -217,9 +217,46 @@ class _PostgresCursor:
         return getattr(self._cursor, name)
 
 
+_POSTGRES_POOL = None
+_POSTGRES_POOL_SEMAPHORE = None
+_POSTGRES_POOL_LOCK = Lock()
+
+
+def _get_postgres_pool(timeout=8.0):
+    """Create one bounded, thread-safe pool and its matching admission semaphore."""
+    global _POSTGRES_POOL, _POSTGRES_POOL_SEMAPHORE
+    if _POSTGRES_POOL is None:
+        with _POSTGRES_POOL_LOCK:
+            if _POSTGRES_POOL is None:
+                try:
+                    from psycopg2.pool import ThreadedConnectionPool
+                    from psycopg2.extras import DictCursor
+                except ImportError as exc:
+                    raise RuntimeError("Supabase mode requires psycopg2-binary. Install requirements.txt.") from exc
+                max_connections = max(2, int(os.getenv("DB_POOL_MAX", "8")))
+                _POSTGRES_POOL = ThreadedConnectionPool(
+                    minconn=1,
+                    maxconn=max_connections,
+                    dsn=DATABASE_URL,
+                    connect_timeout=max(5, int(timeout)),
+                    sslmode="require",
+                    cursor_factory=DictCursor,
+                    application_name="horticulture-master-prime-v37",
+                    keepalives=1,
+                    keepalives_idle=30,
+                    keepalives_interval=10,
+                    keepalives_count=3,
+                )
+                _POSTGRES_POOL_SEMAPHORE = BoundedSemaphore(max_connections)
+    return _POSTGRES_POOL
+
+
 class _PostgresConnection:
-    def __init__(self, connection):
+    def __init__(self, connection, pool, semaphore):
         self._connection = connection
+        self._pool = pool
+        self._semaphore = semaphore
+        self._returned = False
 
     def cursor(self):
         return _PostgresCursor(self._connection.cursor())
@@ -232,8 +269,24 @@ class _PostgresConnection:
     def commit(self):
         return self._connection.commit()
 
+    def rollback(self):
+        return self._connection.rollback()
+
     def close(self):
-        return self._connection.close()
+        if self._returned:
+            return
+        self._returned = True
+        try:
+            if not self._connection.closed:
+                self._connection.rollback()
+            self._pool.putconn(self._connection, close=bool(self._connection.closed))
+        except Exception:
+            try:
+                self._pool.putconn(self._connection, close=True)
+            except Exception:
+                pass
+        finally:
+            self._semaphore.release()
 
     def __enter__(self):
         return self
@@ -245,7 +298,7 @@ class _PostgresConnection:
             else:
                 self._connection.rollback()
         finally:
-            self._connection.close()
+            self.close()
         return False
 
     def __getattr__(self, name):
@@ -254,19 +307,19 @@ class _PostgresConnection:
 
 def connect_database(db_path=None, timeout=20.0):
     if USE_POSTGRES:
+        pool = _get_postgres_pool(timeout)
+        semaphore = _POSTGRES_POOL_SEMAPHORE
+        if not semaphore.acquire(timeout=max(1, int(timeout))):
+            raise RuntimeError("Database connection pool is busy; retry the request shortly.")
         try:
-            import psycopg2
-            from psycopg2.extras import DictCursor
-        except ImportError as exc:
-            raise RuntimeError("Supabase mode requires psycopg2-binary. Install requirements.txt.") from exc
-        conn = psycopg2.connect(
-            DATABASE_URL,
-            connect_timeout=max(5, int(timeout)),
-            sslmode="require",
-            cursor_factory=DictCursor,
-            application_name="horticulture-master-prime",
-        )
-        return _PostgresConnection(conn)
+            conn = pool.getconn()
+            if conn.closed:
+                pool.putconn(conn, close=True)
+                conn = pool.getconn()
+            return _PostgresConnection(conn, pool, semaphore)
+        except Exception:
+            semaphore.release()
+            raise
     return sqlite3.connect(db_path or DB_FILE, timeout=timeout)
 
 ANIMATION_ASSET_DIR = os.path.join(RENDER_DISK_PATH, "animation_assets")
@@ -636,37 +689,73 @@ async def load_all_data():
         needs_save = True
         conn.close()
 
+def _write_db_snapshot(snapshot):
+    """Perform the potentially slow full-state database write outside the asyncio loop."""
+    conn = None
+    try:
+        conn = connect_database(DB_FILE, timeout=20.0)
+        c = conn.cursor()
+        c.execute("PRAGMA journal_mode=WAL;")
+        c.execute("BEGIN TRANSACTION")
+        tables = (
+            ("users", "uid", snapshot["users"]),
+            ("quizzes", "quiz_id", snapshot["quizzes"]),
+            ("groups", "gid", snapshot["groups"]),
+            ("active_sessions", "sid", snapshot["sessions"]),
+            ("active_polls", "poll_id", snapshot["polls"]),
+            ("premium", "uid", snapshot["premium"]),
+        )
+        for table, key_column, records in tables:
+            for key, value in records.items():
+                c.execute(
+                    f"INSERT OR REPLACE INTO {table} ({key_column}, data) VALUES (?, ?)",
+                    (str(key), json.dumps(value, ensure_ascii=False)),
+                )
+        for key, value in (
+            ("banned", snapshot["banned"]),
+            ("approved", snapshot["approved"]),
+            ("system_data", snapshot["system_data"]),
+        ):
+            c.execute(
+                "INSERT OR REPLACE INTO system (key, data) VALUES (?, ?)",
+                (key, json.dumps(value, ensure_ascii=False)),
+            )
+        c.execute("COMMIT")
+        conn.close()
+        return True
+    except Exception as exc:
+        if conn is not None:
+            try:
+                conn.rollback()
+                conn.close()
+            except Exception:
+                pass
+        logger.error("Database Save Error: %s", exc)
+        return False
+
+
 async def save_db_sync():
-    global needs_save
+    """Snapshot in-memory state safely, then do database I/O on a worker thread."""
     async with db_lock:
         try:
-            conn = connect_database(DB_FILE, timeout=20.0)
-            c = conn.cursor()
-            c.execute("PRAGMA journal_mode=WAL;")
-            c.execute("BEGIN TRANSACTION")
-
-            for k, v in users_data.items():
-                c.execute("INSERT OR REPLACE INTO users (uid, data) VALUES (?, ?)", (str(k), json.dumps(v)))
-            for k, v in quizzes.items():
-                c.execute("INSERT OR REPLACE INTO quizzes (quiz_id, data) VALUES (?, ?)", (str(k), json.dumps(v)))
-            for k, v in saved_groups.items():
-                c.execute("INSERT OR REPLACE INTO groups (gid, data) VALUES (?, ?)", (str(k), json.dumps(v)))
-            for k, v in group_sessions.items():
-                session_copy = v.copy()
-                session_copy.pop("timer_task", None)
-                c.execute("INSERT OR REPLACE INTO active_sessions (sid, data) VALUES (?, ?)", (str(k), json.dumps(session_copy)))
-            for k, v in active_polls.items():
-                c.execute("INSERT OR REPLACE INTO active_polls (poll_id, data) VALUES (?, ?)", (str(k), json.dumps(v)))
-            for k, v in premium_members.items():
-                c.execute("INSERT OR REPLACE INTO premium (uid, data) VALUES (?, ?)", (str(k), json.dumps(v)))
-
-            c.execute("INSERT OR REPLACE INTO system (key, data) VALUES (?, ?)", ("banned", json.dumps(banned_users)))
-            c.execute("INSERT OR REPLACE INTO system (key, data) VALUES (?, ?)", ("approved", json.dumps(approved_users)))
-            c.execute("INSERT OR REPLACE INTO system (key, data) VALUES (?, ?)", ("system_data", json.dumps(system_data)))
-            c.execute("COMMIT")
-            conn.close()
-        except Exception as e:
-            logger.error(f"Database Save Error: {e}")
+            snapshot = {
+                "users": copy.deepcopy(users_data),
+                "quizzes": copy.deepcopy(quizzes),
+                "groups": copy.deepcopy(saved_groups),
+                "sessions": {
+                    sid: copy.deepcopy({key: value for key, value in session.items() if key != "timer_task"})
+                    for sid, session in group_sessions.items()
+                },
+                "polls": copy.deepcopy(active_polls),
+                "premium": copy.deepcopy(premium_members),
+                "banned": copy.deepcopy(banned_users),
+                "approved": copy.deepcopy(approved_users),
+                "system_data": copy.deepcopy(system_data),
+            }
+            return await asyncio.to_thread(_write_db_snapshot, snapshot)
+        except Exception as exc:
+            logger.error("Database snapshot failed: %s", exc)
+            return False
 
 async def force_remove_session_db(sid):
     async with db_lock:
@@ -686,8 +775,11 @@ async def auto_save_loop():
         try:
             await asyncio.sleep(15)
             if needs_save:
-                await save_db_sync()
+                # Clear before writing so changes arriving during the write can re-mark it.
                 needs_save = False
+                saved = await save_db_sync()
+                if not saved:
+                    needs_save = True
         except asyncio.CancelledError:
             break
         except Exception as e:
@@ -2285,7 +2377,7 @@ async def clear_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await clear_chat_action(uid, chat_id, context)
     msg = await context.bot.send_message(
         chat_id,
-        "🌱 *Horticulture Master Prime* v36.0\n\n"
+        "🌱 *Horticulture Master Prime* v37.0\n\n"
         "✅ Referral / Invite System\n✅ AI Quiz Creator (Admin)\n✅ MS Word Reports\n✅ Auto-Scheduler\n✅ Privacy Controls\n\n"
         "👇 Select an option:",
         parse_mode="Markdown", reply_markup=main_menu(uid)
@@ -2414,7 +2506,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     coins = u.get("coins", 0)
     welcome = (
         f"🌱 *Welcome, {name}!*\n"
-                f"*Horticulture Master Prime* v36.0\n\n"
+                f"*Horticulture Master Prime* v37.0\n\n"
         f"🪙 Your coins: *{coins}*\n"
         f"🎁 Invite friends → earn *{REFERRAL_REWARD_COINS} coins* each (/invite)\n"
         f"⭐ Buy 1-month Prime with *{STARS_PRIME_COST} Telegram Stars*\n"
@@ -6084,7 +6176,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data == "mainmenu":
         is_prem = await is_premium(uid) or uid == ADMIN_ID
         await query.edit_message_text(
-            "🌱 *Horticulture Master Prime* v36.0\n\n👇 Select an option:",
+            "🌱 *Horticulture Master Prime* v37.0\n\n👇 Select an option:",
             parse_mode="Markdown", reply_markup=main_menu(uid, is_prem)
         )
         return
@@ -6527,7 +6619,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await clear_chat_action(uid, query.message.chat_id, context)
         msg = await context.bot.send_message(
             query.message.chat_id,
-            "🌱 *Horticulture Master Prime* v36.0\n\n👇 Select an option:",
+            "🌱 *Horticulture Master Prime* v37.0\n\n👇 Select an option:",
             parse_mode="Markdown", reply_markup=main_menu(uid)
         )
         track_msg(uid, msg.message_id)
@@ -8908,7 +9000,7 @@ def main():
     port = int(os.getenv("PORT", "10000"))
     health_server = None
     try:
-        health_server = HTTPServer(("0.0.0.0", port), HealthHandler)
+        health_server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
         Thread(target=health_server.serve_forever, daemon=True).start()
         logger.info("Health server listening on 0.0.0.0:%s", port)
     except Exception as e:
@@ -8996,7 +9088,7 @@ def main():
     app.add_handler(PreCheckoutQueryHandler(precheckout_handler))
     app.add_error_handler(error_handler)
 
-    logger.info("🌿 Horticulture Master Prime Bot v36.0 starting polling…")
+    logger.info("🌿 Horticulture Master Prime Bot v37.0 starting polling…")
     try:
         app.run_polling(
             allowed_updates=Update.ALL_TYPES,
