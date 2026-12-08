@@ -1250,7 +1250,7 @@ def main_menu(uid=None, is_prem=False):
         ])
         return InlineKeyboardMarkup(rows)
     if uid != ADMIN_ID:
-        visible = {key for key, _ in PUBLIC_MENU_CHOICES if key not in {"assistant", "mini_app", "newquiz", "myquizzes"}}
+        visible = {key for key, _ in PUBLIC_MENU_CHOICES if key not in {"assistant", "newquiz", "myquizzes"}}
         visible.update({"show_profile", "show_invite"})
         private_callbacks = {"admin_control", "ai_quiz_start", "admin_pending_quizzes", "admin_group_health", "broadcast_setup", "assistant"}
         filtered = []
@@ -1284,7 +1284,7 @@ def main_menu(uid=None, is_prem=False):
 
 def public_menu():
     """Guest menu exposes only buttons selected by the administrator."""
-    visible = {key for key, _ in PUBLIC_MENU_CHOICES if key not in {"assistant", "mini_app", "newquiz", "myquizzes"}}
+    visible = {key for key, _ in PUBLIC_MENU_CHOICES if key not in {"assistant", "newquiz", "myquizzes"}}
     # Use the same catalog and allowlist as /start so admin choices behave the
     # same in both public entry points.
     catalog = {key: InlineKeyboardButton(label, callback_data=key)
