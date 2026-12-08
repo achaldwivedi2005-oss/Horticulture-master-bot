@@ -8970,7 +8970,7 @@ createSnow();loadHome();
                 if uid0 in known_ids: continue
                 people.append({"name":str(presence["display_name"] or "Horticulture Learner")[:60],"username":str(presence["username"] or "")[:40],"best_percentage":0.0,"best_score":0.0,"mock_tests":0,"streak":0,"played":0,"online":True})
             people.sort(key=lambda x:((x["streak"],x["played"],x["best_percentage"]) if sort_mode=="streak" else (x["best_percentage"],x["best_score"],x["mock_tests"],x["streak"])),reverse=True)
-            self._json(200,{"participants":people[:100],"total":len(people),"online_count":len(online_ids),"ranking":"best_mock_percentage"}); return
+            self._json(200,{"participants":people,"total":len(people),"online_count":len(online_ids),"ranking":"best_mock_percentage"}); return
         if path == "/api/practice/topics":
             with self._db() as db: rows=db.execute("SELECT topic,COUNT(*) AS total FROM practice_questions WHERE question_type='mcq' GROUP BY topic ORDER BY topic").fetchall()
             self._json(200,{"topics":[{"topic":x["topic"],"count":int(x["total"])} for x in rows]}); return
