@@ -6447,9 +6447,14 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             qid = data.split("|", 1)[1]
         else:
             # list user quizzes
-            mine = [(qid, q) for qid, q in quizzes.items() if str(q.get("owner")) == str(uid) or uid == ADMIN_ID]
+            is_member = await is_premium(uid) or uid == ADMIN_ID or uid in approved_users
+            if is_member:
+                mine = [(qid, q) for qid, q in quizzes.items()
+                        if str(q.get("owner")) == str(uid) or uid == ADMIN_ID]
+            else:
+                mine = [(qid, q) for qid, q in quizzes.items() if q.get("approved", True)]
             if not mine:
-                await query.edit_message_text("🎯 No quizzes yet. Create one first.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙", callback_data="mainmenu")]]))
+                await query.edit_message_text("🎯 No approved practice quizzes are available yet. Please check again later.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙", callback_data="mainmenu")]]))
                 return
             mine = sorted(mine, key=lambda x: x[1].get("created", 0), reverse=True)[:10]
             btns = [[InlineKeyboardButton(f"{q.get('subject','Q')[:20]} - {q.get('topic','')[:15]}", callback_data=f"practice_qid|{qid}")] for qid, q in mine]
@@ -6460,7 +6465,11 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not quiz:
             await query.answer("Quiz not found", show_alert=True)
             return
-        # send first 3 questions as text practice
+        if not (await is_premium(uid) or uid == ADMIN_ID or uid in approved_users):
+            if not quiz.get("approved", True):
+                await query.answer("This quiz is not publicly available.", show_alert=True)
+                return
+        # send first 5 questions as text practice
         lines = [f"🎯 *Practice:* {escape_markdown(quiz.get('title',''))}\n"]
         for i, q in enumerate(quiz.get("questions", [])[:5], 1):
             lines.append(f"*Q{i}.* {escape_markdown(q.get('question',''))[:200]}")
