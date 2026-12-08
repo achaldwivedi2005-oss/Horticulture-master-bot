@@ -561,8 +561,11 @@ async def answer_with_ai(update, prompt):
         await update.effective_message.reply_text(str(exc)[:250])
 
 async def init_db():
+    logger.info("STARTUP_DB: init_db acquiring lock")
     async with db_lock:
+        logger.info("STARTUP_DB: init_db connecting (postgres=%s)", USE_POSTGRES)
         conn = connect_database(DB_FILE, timeout=20.0)
+        logger.info("STARTUP_DB: init_db connected")
         c = conn.cursor()
         c.execute("PRAGMA journal_mode=WAL;")
         c.execute("CREATE TABLE IF NOT EXISTS users (uid TEXT PRIMARY KEY, data TEXT)")
@@ -593,38 +596,65 @@ async def init_db():
         c.execute("CREATE INDEX IF NOT EXISTS idx_mock_attempt_deadline ON mock_attempts(status, deadline_at)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_certificates_uid ON certificates(uid, status)")
         c.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (33, ?)", (datetime.datetime.now(IST_TZ).isoformat(),))
+        logger.info("STARTUP_DB: schema statements complete; committing")
         conn.commit()
         conn.close()
+        logger.info("STARTUP_DB: init_db complete")
 
 async def load_all_data():
     global quizzes, saved_groups, users_data, banned_users, approved_users, system_data, group_sessions, active_polls, premium_members, needs_save
+    logger.info("STARTUP_DB: load_all_data begin")
     await init_db()
+    logger.info("STARTUP_DB: init_db returned; loading persisted data")
     async with db_lock:
+        logger.info("STARTUP_DB: load_all_data connecting")
         conn = connect_database(DB_FILE, timeout=20.0)
+        logger.info("STARTUP_DB: load_all_data connected")
         c = conn.cursor()
         c.execute("PRAGMA journal_mode=WAL;")
 
+        logger.info("STARTUP_DB: reading users")
         c.execute("SELECT * FROM users")
-        for row in c.fetchall():
+        rows = c.fetchall()
+        logger.info("STARTUP_DB: users rows=%s", len(rows))
+        for row in rows:
             users_data[row[0]] = json.loads(row[1])
+        logger.info("STARTUP_DB: reading quizzes")
         c.execute("SELECT * FROM quizzes")
-        for row in c.fetchall():
+        rows = c.fetchall()
+        logger.info("STARTUP_DB: quizzes rows=%s", len(rows))
+        for row in rows:
             quizzes[row[0]] = json.loads(row[1])
+        logger.info("STARTUP_DB: reading groups")
         c.execute("SELECT * FROM groups")
-        for row in c.fetchall():
+        rows = c.fetchall()
+        logger.info("STARTUP_DB: groups rows=%s", len(rows))
+        for row in rows:
             saved_groups[row[0]] = json.loads(row[1])
+        logger.info("STARTUP_DB: reading active_sessions")
         c.execute("SELECT * FROM active_sessions")
-        for row in c.fetchall():
+        rows = c.fetchall()
+        logger.info("STARTUP_DB: active_sessions rows=%s", len(rows))
+        for row in rows:
             group_sessions[row[0]] = json.loads(row[1])
+        logger.info("STARTUP_DB: reading active_polls")
         c.execute("SELECT * FROM active_polls")
-        for row in c.fetchall():
+        rows = c.fetchall()
+        logger.info("STARTUP_DB: active_polls rows=%s", len(rows))
+        for row in rows:
             active_polls[row[0]] = json.loads(row[1])
+        logger.info("STARTUP_DB: reading premium")
         c.execute("SELECT * FROM premium")
-        for row in c.fetchall():
+        rows = c.fetchall()
+        logger.info("STARTUP_DB: premium rows=%s", len(rows))
+        for row in rows:
             premium_members[row[0]] = json.loads(row[1])
 
+        logger.info("STARTUP_DB: reading system")
         c.execute("SELECT * FROM system")
-        for row in c.fetchall():
+        rows = c.fetchall()
+        logger.info("STARTUP_DB: system rows=%s", len(rows))
+        for row in rows:
             key = row[0]
             data = json.loads(row[1])
             if key == "banned":
@@ -695,6 +725,7 @@ async def load_all_data():
         system_data["gemini_api_keys"] = []
         needs_save = True
         conn.close()
+        logger.info("STARTUP_DB: load_all_data complete users=%s quizzes=%s polls=%s", len(users_data), len(quizzes), len(active_polls))
 
 def _write_db_snapshot(snapshot):
     """Perform the potentially slow full-state database write outside the asyncio loop."""
@@ -9373,7 +9404,13 @@ def main():
 
     async def post_init(application):
         global bot_username, needs_save
-        await load_all_data()
+        logger.info("STARTUP: post_init entered; loading database")
+        try:
+            await load_all_data()
+        except Exception:
+            logger.exception("STARTUP: load_all_data failed")
+            raise
+        logger.info("STARTUP: database loaded; preparing bot")
         ai_assistant_settings()
         seed_bundled_branding_assets()
         if needs_save:
