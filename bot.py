@@ -8987,7 +8987,7 @@ createSnow();loadHome();
             if topic: sql+=" AND topic=?"; args.append(topic)
             if exam: sql+=" AND exam=?"; args.append(exam)
             if year.isdigit(): sql+=" AND year=?"; args.append(int(year))
-            sql+=" ORDER BY created_at DESC LIMIT ?"; args.append(limit)
+            sql+=" ORDER BY RANDOM() LIMIT ?"; args.append(limit)
             with self._db() as db: rows=db.execute(sql,tuple(args)).fetchall()
             items=[]
             for x in rows:
