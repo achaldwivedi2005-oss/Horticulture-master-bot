@@ -417,6 +417,7 @@ active_polls = {}
 needs_save = False
 bot_message_tracker = {}
 bot_username = None          # filled on startup
+last_polling_success = 0.0    # last successful Telegram getUpdates response
 
 db_lock = asyncio.Lock()
 
@@ -5523,7 +5524,7 @@ def sync_generate_word_doc(quiz, downloaded_photos):
         except Exception:
             pass
         logo_file = assets.get("main_logo") or None
-        if logo_file:
+        if logo_file and os.path.isfile(logo_file):
             p_logo = doc.add_paragraph()
             p_logo.alignment = WD_ALIGN_PARAGRAPH.CENTER
             r_logo = p_logo.add_run()
@@ -8979,7 +8980,8 @@ def main():
             if self.path.startswith("/api/") or self.path in ("/", "/app"):
                 return MiniAppHandler.do_GET(self)
             ready = self.path.rstrip("/") == "/ready"
-            is_ready = bool(bot_username)
+            polling_fresh = bool(last_polling_success) and (time.time() - last_polling_success) < 180
+            is_ready = bool(bot_username) and polling_fresh
             status = 200 if (not ready or is_ready) else 503
             self.send_response(status)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -8991,7 +8993,9 @@ def main():
 
         def do_HEAD(self):
             ready = self.path.rstrip("/") == "/ready"
-            self.send_response(200 if (not ready or bool(bot_username)) else 503)
+            polling_fresh = bool(last_polling_success) and (time.time() - last_polling_success) < 180
+            is_ready = bool(bot_username) and polling_fresh
+            self.send_response(200 if (not ready or is_ready) else 503)
             self.end_headers()
 
         def log_message(self, format, *args):
@@ -9054,6 +9058,15 @@ def main():
         .post_init(post_init)
         .build()
     )
+
+    # Tie readiness to Telegram polling, not merely to the HTTP health server.
+    original_get_updates = app.bot.get_updates
+    async def tracked_get_updates(*args, **kwargs):
+        global last_polling_success
+        updates = await original_get_updates(*args, **kwargs)
+        last_polling_success = time.time()
+        return updates
+    app.bot.get_updates = tracked_get_updates
 
     app.add_handler(TypeHandler(Update, access_middleware), group=-1)
     app.add_handler(CommandHandler("start", start))
