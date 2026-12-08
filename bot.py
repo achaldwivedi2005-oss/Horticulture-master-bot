@@ -1356,7 +1356,8 @@ def public_menu():
         [InlineKeyboardButton("📅 Question of the Day", callback_data="question_of_day"),
          InlineKeyboardButton("📈 QOD Profile", callback_data="qod_profile")],
         [InlineKeyboardButton("🔗 Invite Link", callback_data="show_invite"),
-         InlineKeyboardButton("👥 Groups", callback_data="groups")],
+         InlineKeyboardButton("🎁 Referral Leaderboard", callback_data="referral_lb")],
+        [InlineKeyboardButton("👥 Groups", callback_data="groups")],
         [InlineKeyboardButton("📢 Official Channel", url=CHANNEL_LINK),
          InlineKeyboardButton("💬 Quiz Group", url=GROUP_LINK)],
     ]
@@ -6196,7 +6197,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     data = query.data or ""
     guest_prime_keys = {item[0] for _, items in PRIME_FEATURE_GROUPS.values() for item in items}
-    guest_free_keys = {"show_profile", "student_report_card", "my_quiz_export", "question_of_day", "qod_profile"}
+    guest_free_keys = {"show_profile", "student_report_card", "my_quiz_export", "question_of_day", "qod_profile", "show_invite", "referral_lb"}
     if data in guest_prime_keys and data not in guest_free_keys and uid != ADMIN_ID and uid not in approved_users and not await is_premium(uid):
         await query.edit_message_text(
             "🔒 *Prime Membership Required*\\n\\n"
