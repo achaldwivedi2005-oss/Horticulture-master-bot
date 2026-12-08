@@ -584,6 +584,7 @@ async def init_db():
         c.execute("CREATE TABLE IF NOT EXISTS certificates (certificate_id TEXT PRIMARY KEY, uid TEXT NOT NULL, test_id TEXT, status TEXT NOT NULL DEFAULT 'pending', data TEXT NOT NULL, pdf_path TEXT, png_path TEXT, issued_at TEXT)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_gallery_visibility_status ON gallery_entries(visibility, status)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_mock_attempt_user_test ON mock_attempts(uid, test_id)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_mock_attempt_history ON mock_attempts(uid, status, submitted_at)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_mock_attempt_deadline ON mock_attempts(status, deadline_at)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_certificates_uid ON certificates(uid, status)")
         c.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (33, ?)", (datetime.datetime.now(IST_TZ).isoformat(),))
