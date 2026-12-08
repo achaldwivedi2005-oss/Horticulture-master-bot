@@ -6143,7 +6143,8 @@ async def show_history(update: Update, context: ContextTypes.DEFAULT_TYPE, page:
             msg = await target.reply_text(text, parse_mode="Markdown", reply_markup=markup)
             track_msg(uid, msg.message_id)
         return
-    mine.reverse()
+    # PostgreSQL does not guarantee SELECT row order; sort by saved creation time so newly uploaded quizzes appear first.
+    mine.sort(key=lambda item: float(item[1].get("created", 0) or 0), reverse=True)
     total_pages = max(1, (len(mine) + HISTORY_PAGE_SIZE - 1) // HISTORY_PAGE_SIZE)
     page = max(0, min(page, total_pages - 1))
     chunk = mine[page * HISTORY_PAGE_SIZE:(page + 1) * HISTORY_PAGE_SIZE]
