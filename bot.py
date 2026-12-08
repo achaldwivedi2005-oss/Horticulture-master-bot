@@ -8975,7 +8975,7 @@ createSnow();loadHome();
             with self._db() as db: rows=db.execute("SELECT topic,COUNT(*) AS total FROM practice_questions WHERE question_type='mcq' GROUP BY topic ORDER BY topic").fetchall()
             topics=[{"topic":x["topic"],"count":int(x["total"])} for x in rows]
             existing={x["topic"] for x in topics}
-            for name in ("Floriculture","Post-Harvest Technology"):
+            for name in ("Pomology","Olericulture","Floriculture","Post-Harvest Technology"):
                 if name not in existing: topics.append({"topic":name,"count":0})
             self._json(200,{"topics":topics}); return
         if path == "/api/practice/questions":
