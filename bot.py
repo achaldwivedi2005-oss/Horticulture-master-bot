@@ -584,6 +584,8 @@ async def init_db():
         c.execute("CREATE TABLE IF NOT EXISTS mock_error_bank (error_id TEXT PRIMARY KEY, uid TEXT NOT NULL, test_id TEXT NOT NULL, attempt_id TEXT NOT NULL, question_id TEXT NOT NULL, question_json TEXT NOT NULL, user_answer TEXT, correct_answer TEXT, created_at TEXT NOT NULL)")
         c.execute("CREATE TABLE IF NOT EXISTS mock_bookmarks (bookmark_id TEXT PRIMARY KEY, uid TEXT NOT NULL, question_key TEXT NOT NULL, question_json TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(uid, question_key))")
         c.execute("CREATE TABLE IF NOT EXISTS miniapp_presence (uid TEXT PRIMARY KEY, display_name TEXT NOT NULL, username TEXT, last_seen TEXT NOT NULL)")
+        c.execute("CREATE TABLE IF NOT EXISTS practice_questions (question_id TEXT PRIMARY KEY, topic TEXT NOT NULL, exam TEXT, year INTEGER, question_type TEXT NOT NULL DEFAULT 'mcq', question_json TEXT NOT NULL, created_at TEXT NOT NULL)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_practice_topic_exam ON practice_questions(topic, exam, year)")
         c.execute("CREATE TABLE IF NOT EXISTS certificates (certificate_id TEXT PRIMARY KEY, uid TEXT NOT NULL, test_id TEXT, status TEXT NOT NULL DEFAULT 'pending', data TEXT NOT NULL, pdf_path TEXT, png_path TEXT, issued_at TEXT)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_gallery_visibility_status ON gallery_entries(visibility, status)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_mock_attempt_user_test ON mock_attempts(uid, test_id)")
@@ -8915,6 +8917,31 @@ createSnow();loadHome();
                 people.append({"uid":str(row["uid"]),"name":display,"username":str(profile.get("username") or "")[:40],"xp":int(float(profile.get("xp",0) or 0)),"streak":int(profile.get("streak",0) or 0),"played":int(profile.get("played",0) or 0),"online":str(row["uid"]) in online_ids})
             people.sort(key=lambda x:(x["xp"],x["streak"],x["played"]),reverse=True)
             self._json(200,{"participants":people[:100],"total":len(people),"online_count":len(online_ids)}); return
+        if path == "/api/practice/topics":
+            with self._db() as db: rows=db.execute("SELECT topic,COUNT(*) AS total FROM practice_questions WHERE question_type='mcq' GROUP BY topic ORDER BY topic").fetchall()
+            self._json(200,{"topics":[{"topic":x["topic"],"count":int(x["total"])} for x in rows]}); return
+        if path == "/api/practice/questions":
+            params=urllib.parse.parse_qs(urlparse(self.path).query)
+            topic=str((params.get("topic") or [""])[0])[:80]
+            exam=str((params.get("exam") or [""])[0])[:40]
+            year=str((params.get("year") or [""])[0])[:4]
+            qtype=str((params.get("type") or ["mcq"])[0])[:20]
+            try: limit=max(1,min(50,int((params.get("limit") or ["10"])[0])))
+            except Exception: limit=10
+            sql="SELECT question_id,topic,exam,year,question_json FROM practice_questions WHERE question_type=?"
+            args=[qtype]
+            if topic: sql+=" AND topic=?"; args.append(topic)
+            if exam: sql+=" AND exam=?"; args.append(exam)
+            if year.isdigit(): sql+=" AND year=?"; args.append(int(year))
+            sql+=" ORDER BY created_at DESC LIMIT ?"; args.append(limit)
+            with self._db() as db: rows=db.execute(sql,tuple(args)).fetchall()
+            items=[]
+            for x in rows:
+                try: q=json.loads(x["question_json"] or "{}")
+                except Exception: q={}
+                q.update({"id":x["question_id"],"topic":x["topic"],"exam":x["exam"],"year":x["year"]})
+                items.append(q)
+            self._json(200,{"questions":items,"total":len(items)}); return
         if path == "/api/mock/review":
             with self._db() as db:
                 errors=db.execute("SELECT error_id,test_id,question_id,question_json,user_answer,correct_answer,created_at FROM mock_error_bank WHERE uid=? ORDER BY created_at DESC LIMIT 100",(uid,)).fetchall()
@@ -9031,6 +9058,27 @@ createSnow();loadHome();
                 cur=db.execute("UPDATE mock_tests SET status='published',updated_at=? WHERE test_id=? AND status='draft'",(now,test_id))
                 if cur.rowcount!=1: self._json(404,{"error":"draft_not_found"}); return
             self._json(200,{"test_id":test_id,"status":"published"}); return
+        if path == "/api/admin/practice-questions":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            topic=str(body.get("topic","")).strip()[:80]
+            exam=str(body.get("exam","")).strip()[:40]
+            year=body.get("year")
+            qtype=str(body.get("question_type","mcq"))
+            qs=body.get("questions",[])
+            if not topic or not isinstance(qs,list) or not 1<=len(qs)<=1000 or qtype not in ("mcq","flashcard"):
+                self._json(400,{"error":"invalid_question_bank"}); return
+            if year not in (None,"") and (not isinstance(year,int) or year<1900 or year>2100):
+                self._json(400,{"error":"invalid_year"}); return
+            now=str(int(time.time())); saved=0
+            with self._db() as db:
+                for q in qs:
+                    if not isinstance(q,dict) or not (q.get("question") or q.get("text") or q.get("front")):
+                        continue
+                    if qtype=="mcq" and (not isinstance(q.get("options"),list) or not q.get("options") or not isinstance(q.get("correct"),(int,list))):
+                        continue
+                    db.execute("INSERT INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at) VALUES(?,?,?,?,?,?,?)",(uuid.uuid4().hex,topic,exam or None,int(year) if year not in (None,"") else None,qtype,json.dumps(q,ensure_ascii=False),now))
+                    saved+=1
+            self._json(201,{"saved":saved,"topic":topic,"question_type":qtype}); return
         if path == "/api/presence":
             name=str(user.get("first_name") or "Horticulture Learner")[:80]
             username=str(user.get("username") or "")[:40]
