@@ -1303,60 +1303,73 @@ def main_menu(uid=None, is_prem=False):
         buttons.append([InlineKeyboardButton("🤖 AI Providers & Assistant", callback_data="ai_manager")])
     return InlineKeyboardMarkup(buttons)
 
-GUEST_FEATURE_GROUPS = {
-    "study": ("📚 Study & Practice", [
-        ("daily_challenge", "📅 Daily Challenge"), ("practice_mode", "🎯 Practice Mode"),
-        ("question_of_day", "❓ Question of the Day"), ("question_search", "🔍 Search Questions"),
-        ("categories", "📂 Subject Categories"),
+PRIME_FEATURE_GROUPS = {
+    "study": ("📚 Study & Exam Preparation", [
+        ("daily_challenge", "📅 Daily Challenge", "Daily horticulture MCQ challenge to keep preparation consistent."),
+        ("practice_mode", "🎯 Practice Mode", "Self-paced practice from your own private quiz collection."),
+        ("question_of_day", "❓ Question of the Day", "A daily selected question for quick revision."),
+        ("question_search", "🔍 Search Questions", "Find questions by keyword, crop, topic or subject."),
+        ("categories", "📂 Subject Categories", "Browse organized horticulture subject and crop categories."),
+        ("revision_pack", "♻️ Fix My Mistakes", "Revisit questions you answered incorrectly and strengthen weak areas."),
+        ("weak_topics", "📉 Weak Topics", "Identify topics that need more revision from your quiz performance."),
+        ("assistant", "🌿 Horticulture Assistant", "Ask horticulture study and exam-preparation questions."),
     ]),
-    "progress": ("📊 My Progress", [
-        ("revision_pack", "♻️ Fix My Mistakes"), ("weak_topics", "📉 Weak Topics"),
-        ("show_rank", "🏆 Rank & Leaderboard"), ("student_report_card", "🎓 Report Card"),
-        ("show_profile", "👤 Profile / Stats"), ("my_bookmarks", "🔖 Bookmarks"),
-        ("set_college", "🏫 Set College"),
+    "quiz": ("📝 Quiz Creation & Management", [
+        ("newquiz", "✍️ Create a Quiz", "Create custom MCQ quizzes with questions, options and correct answers."),
+        ("myquizzes", "📚 My Quizzes", "Manage your own private quizzes; they are not shared with guests."),
+        ("my_quiz_history", "🗂 Quiz History", "Review your previous quiz activity and saved records."),
+        ("my_quiz_export", "📊 Export Quiz Data", "Export supported quiz records and performance data."),
+        ("autoschedule_start", "🗓 Schedule Quiz", "Schedule your quiz for a selected date and time."),
+        ("ai_quiz_start", "🤖 AI Quiz Generator", "Generate quiz drafts with the configured AI provider."),
     ]),
-    "community": ("🤝 Community & Rewards", [
-        ("show_invite", "🎁 Invite Friends"), ("referral_lb", "🎁 Referral Leaderboard"),
-        ("groups", "👥 Groups"), ("channel_link", "📢 Official Channel"),
-        ("group_link", "💬 Quiz Group"),
+    "performance": ("🏆 Performance & Student Tools", [
+        ("show_rank", "🏆 Rank & Leaderboard", "Check rankings and compare quiz performance."),
+        ("student_report_card", "🎓 Report Card", "View your quiz report card and performance summary."),
+        ("show_profile", "👤 Profile & Stats", "See your account, participation and learning statistics."),
+        ("my_bookmarks", "🔖 Bookmarks", "Save useful questions for later revision."),
+        ("set_college", "🏫 Set College", "Add or update your college details in your learner profile."),
+        ("achievement_manager", "🏅 Achievements & Levels", "Track badges, milestones and learning achievements."),
     ]),
-    "extras": ("🧰 Other Features", [("clearchat_main", "🧹 Clean Chat")]),
-    "prime": ("⭐ Prime Membership", [
-        ("buy_prime_stars", "⭐ Buy Prime with Stars"),
-        ("stars_packages", "🎁 Stars Packages"),
+    "community": ("🤝 Community & Engagement", [
+        ("show_invite", "🔗 Invite Friends", "Invite learners and earn referral rewards where enabled."),
+        ("referral_lb", "🎁 Referral Leaderboard", "View referral participation and leaderboard."),
+        ("groups", "👥 Groups", "Access connected quiz groups and community information."),
+    ]),
+    "admin": ("🛠 Creator & Admin Tools", [
+        ("broadcast_setup", "📢 Broadcast", "Send approved announcements to bot users."),
+        ("admin_pending_quizzes", "📥 Quiz Approval", "Review pending quiz submissions."),
+        ("admin_group_health", "📈 Group Health", "Inspect connected group activity and status."),
+        ("split_manager", "✂️ Quiz Split Manager", "Split large quizzes into manageable parts."),
+        ("document_customizer", "🎨 Document Branding", "Customize supported report and document branding."),
+        ("security_dashboard", "🛡 Security Status", "Review bot security and access status."),
+        ("ai_manager", "🧠 AI Provider Settings", "Configure supported AI providers and assistant settings."),
     ]),
 }
 
-def guest_folder_keyboard(folder):
-    info = GUEST_FEATURE_GROUPS.get(folder)
+def prime_feature_keyboard(group):
+    info = PRIME_FEATURE_GROUPS.get(group)
     if not info:
         return InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")]])
-    _, items = info
-    rows = [[InlineKeyboardButton(label, callback_data=key)]
-            for key, label in items if key not in ("channel_link", "group_link")]
-    for key, label in items:
-        if key == "channel_link":
-            rows.append([InlineKeyboardButton(label, url=CHANNEL_LINK)])
-        elif key == "group_link":
-            rows.append([InlineKeyboardButton(label, url=GROUP_LINK)])
-    if folder == "extras" and MINI_APP_URL.startswith("https://"):
-        rows.append([InlineKeyboardButton("📱 Open Horticulture Mini App", web_app=WebAppInfo(url=MINI_APP_URL))])
-    rows.append([InlineKeyboardButton("🔙 All Features", callback_data="mainmenu")])
+    title, items = info
+    rows = []
+    for key, label, desc in items:
+        rows.append([InlineKeyboardButton(label, callback_data=f"prime_feature|{key}")])
+    rows.append([InlineKeyboardButton("⭐ Prime Membership & Plans", callback_data="prime_membership")])
+    rows.append([InlineKeyboardButton("🔙 Prime Features", callback_data="guest_folder|prime_features")])
     return InlineKeyboardMarkup(rows)
 
 def public_menu():
-    """Organized guest menu with all safe public features grouped into folders."""
+    """Guest landing page; premium catalogue is organized under one dedicated button."""
     rows = [
-        [InlineKeyboardButton("📚 Study & Practice", callback_data="guest_folder|study"),
-         InlineKeyboardButton("📊 My Progress", callback_data="guest_folder|progress")],
-        [InlineKeyboardButton("🤝 Community & Rewards", callback_data="guest_folder|community"),
-         InlineKeyboardButton("🧰 Other Features", callback_data="guest_folder|extras")],
-        [InlineKeyboardButton("⭐ Prime Membership", callback_data="guest_folder|prime")],
+        [InlineKeyboardButton("⭐ Prime Features — Explore All Tools", callback_data="guest_folder|prime_features")],
+        [InlineKeyboardButton("👤 Profile / Stats", callback_data="show_profile"),
+         InlineKeyboardButton("🔗 Invite Link", callback_data="show_invite")],
+        [InlineKeyboardButton("👥 Groups", callback_data="groups")],
+        [InlineKeyboardButton("📢 Official Channel", url=CHANNEL_LINK),
+         InlineKeyboardButton("💬 Quiz Group", url=GROUP_LINK)],
     ]
     if MINI_APP_URL.startswith("https://"):
         rows.append([InlineKeyboardButton("📱 Open Horticulture Mini App", web_app=WebAppInfo(url=MINI_APP_URL))])
-    rows.append([InlineKeyboardButton("👤 Profile", callback_data="show_profile"),
-                 InlineKeyboardButton("🔗 Invite Link", callback_data="show_invite")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -2580,18 +2593,17 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             pass
 
-    # Guest users receive the organized menu immediately; no repeated payment wall.
+    # Guest landing page: show the Prime feature catalogue, not private quiz content.
     if not (await is_premium(uid) or uid == ADMIN_ID or uid in approved_users):
         name = clean_markdown_name(user.full_name or "Friend")
-        total_features = sum(len(items) for _, items in GUEST_FEATURE_GROUPS.values())
+        feature_count = sum(len(items) for _, items in PRIME_FEATURE_GROUPS.values())
         await context.bot.send_message(
             update.effective_chat.id,
             f"👋 *Welcome, {name}!*\n\n"
-            "🌿 *Horticulture Master — Guest Menu*\n"
-            "Explore the folders below. Public study, progress and community tools are open.\n\n"
-            f"🔢 *{total_features} organized features* are available.\n"
-            "🔒 Prime is required for premium tools such as quiz creation, personal quiz management, scheduling, broadcasts and advanced AI/admin tools.\n"
-            "⭐ Membership details are available in the Prime folder.",
+            "🌿 *HORTICULTURE MASTER PRIME*\n"
+            "Explore the complete toolkit, grouped by purpose. Each feature includes a short description.\n\n"
+            f"📚 *{feature_count} listed tools* across 5 categories.\n"
+            "🔐 Prime membership is needed to activate Prime tools. Your quizzes remain private to their owner.",
             parse_mode="Markdown",
             reply_markup=public_menu()
         )
@@ -6190,6 +6202,68 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await is_banned(uid):
         return
     data = query.data or ""
+    if data == "prime_membership":
+        await query.edit_message_text(
+            "⭐ *HORTICULTURE MASTER PRIME*\\n\\n"
+            "Unlock the Prime tools listed in the feature catalogue.\\n"
+            "Choose a plan below to see available payment options.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("⭐ Prime Plans & Stars", callback_data="stars_packages")],
+                [InlineKeyboardButton("🔙 Prime Features", callback_data="guest_folder|prime_features")],
+                [InlineKeyboardButton("🏠 Main Menu", callback_data="mainmenu")],
+            ])
+        )
+        return
+    if data.startswith("prime_feature|"):
+        feature = data.split("|", 1)[1]
+        is_member = await is_premium(uid) or uid == ADMIN_ID or uid in approved_users
+        if not is_member:
+            await query.edit_message_text(
+                "🔒 *Prime Membership Required*\\n\\n"
+                "This tool is included in Horticulture Master Prime. Explore the feature catalogue or view the membership plans below.\\n"
+                "Your private quizzes and saved records are not shared with other users.",
+                parse_mode="Markdown",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("⭐ View Prime Plans", callback_data="prime_membership")],
+                    [InlineKeyboardButton("🔙 Feature Catalogue", callback_data="guest_folder|prime_features")],
+                ])
+            )
+            return
+        await query.answer("Open this tool from your Prime menu.", show_alert=True)
+        return
+    if data.startswith("guest_folder|prime_features"):
+        total = sum(len(items) for _, items in PRIME_FEATURE_GROUPS.values())
+        rows = []
+        for key, (title, items) in PRIME_FEATURE_GROUPS.items():
+            rows.append([InlineKeyboardButton(f"{title} ({len(items)})", callback_data=f"prime_category|{key}")])
+        rows.extend([
+            [InlineKeyboardButton("⭐ Prime Membership & Plans", callback_data="prime_membership")],
+            [InlineKeyboardButton("🏠 Main Menu", callback_data="mainmenu")],
+        ])
+        await query.edit_message_text(
+            f"⭐ *PRIME FEATURES CATALOGUE*\\n\\n{total} tools across {len(PRIME_FEATURE_GROUPS)} categories.\\nSelect a category to read what each tool does.\\n\\n🔒 Prime membership is required to activate these tools.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(rows)
+        )
+        return
+    if data.startswith("prime_category|"):
+        group = data.split("|", 1)[1]
+        info = PRIME_FEATURE_GROUPS.get(group)
+        if not info:
+            await query.answer("Category not found.", show_alert=True)
+            return
+        title, items = info
+        lines = [f"*{title}*", ""]
+        for _, label, desc in items:
+            lines.append(f"*{label}* — {desc}")
+        lines.extend(["", "🔒 Prime membership is required to activate these tools."])
+        await query.edit_message_text(
+            "\\n".join(lines),
+            parse_mode="Markdown",
+            reply_markup=prime_feature_keyboard(group)
+        )
+        return
     if data.startswith("guest_folder|"):
         folder = data.split("|", 1)[1]
         info = GUEST_FEATURE_GROUPS.get(folder)
@@ -6446,13 +6520,16 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if data.startswith("practice_qid|"):
             qid = data.split("|", 1)[1]
         else:
-            # list user quizzes
+            # Quiz collections are private. Guests never receive a list of anyone's quizzes.
             is_member = await is_premium(uid) or uid == ADMIN_ID or uid in approved_users
-            if is_member:
-                mine = [(qid, q) for qid, q in quizzes.items()
-                        if str(q.get("owner")) == str(uid) or uid == ADMIN_ID]
-            else:
-                mine = [(qid, q) for qid, q in quizzes.items() if q.get("approved", True)]
+            if not is_member:
+                await query.edit_message_text(
+                    "🔒 Practice Mode is a Prime feature. Quiz collections are private and are never shown to guests.",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⭐ View Prime Features", callback_data="guest_folder|prime_features")]])
+                )
+                return
+            mine = [(qid, q) for qid, q in quizzes.items()
+                    if str(q.get("owner")) == str(uid) or uid == ADMIN_ID]
             if not mine:
                 await query.edit_message_text("🎯 No approved practice quizzes are available yet. Please check again later.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙", callback_data="mainmenu")]]))
                 return
@@ -6466,9 +6543,11 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.answer("Quiz not found", show_alert=True)
             return
         if not (await is_premium(uid) or uid == ADMIN_ID or uid in approved_users):
-            if not quiz.get("approved", True):
-                await query.answer("This quiz is not publicly available.", show_alert=True)
-                return
+            await query.answer("Prime membership is required. Private quizzes are not available to guests.", show_alert=True)
+            return
+        if uid != ADMIN_ID and str(quiz.get("owner")) != str(uid):
+            await query.answer("This is a private quiz owned by another account.", show_alert=True)
+            return
         # send first 5 questions as text practice
         lines = [f"🎯 *Practice:* {escape_markdown(quiz.get('title',''))}\n"]
         for i, q in enumerate(quiz.get("questions", [])[:5], 1):
