@@ -42,7 +42,7 @@ import urllib.request
 import urllib.error
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread, Lock
+from threading import Thread, Lock, BoundedSemaphore
 from io import BytesIO
 from collections import deque
 
@@ -218,12 +218,13 @@ class _PostgresCursor:
 
 
 _POSTGRES_POOL = None
+_POSTGRES_POOL_SEMAPHORE = None
 _POSTGRES_POOL_LOCK = Lock()
 
 
 def _get_postgres_pool(timeout=8.0):
-    """Create one bounded, thread-safe pool and reuse connections across requests."""
-    global _POSTGRES_POOL
+    """Create one bounded, thread-safe pool and its matching admission semaphore."""
+    global _POSTGRES_POOL, _POSTGRES_POOL_SEMAPHORE
     if _POSTGRES_POOL is None:
         with _POSTGRES_POOL_LOCK:
             if _POSTGRES_POOL is None:
@@ -232,9 +233,10 @@ def _get_postgres_pool(timeout=8.0):
                     from psycopg2.extras import DictCursor
                 except ImportError as exc:
                     raise RuntimeError("Supabase mode requires psycopg2-binary. Install requirements.txt.") from exc
+                max_connections = max(2, int(os.getenv("DB_POOL_MAX", "8")))
                 _POSTGRES_POOL = ThreadedConnectionPool(
                     minconn=1,
-                    maxconn=max(2, int(os.getenv("DB_POOL_MAX", "8"))),
+                    maxconn=max_connections,
                     dsn=DATABASE_URL,
                     connect_timeout=max(5, int(timeout)),
                     sslmode="require",
@@ -245,13 +247,15 @@ def _get_postgres_pool(timeout=8.0):
                     keepalives_interval=10,
                     keepalives_count=3,
                 )
+                _POSTGRES_POOL_SEMAPHORE = BoundedSemaphore(max_connections)
     return _POSTGRES_POOL
 
 
 class _PostgresConnection:
-    def __init__(self, connection, pool):
+    def __init__(self, connection, pool, semaphore):
         self._connection = connection
         self._pool = pool
+        self._semaphore = semaphore
         self._returned = False
 
     def cursor(self):
@@ -281,6 +285,8 @@ class _PostgresConnection:
                 self._pool.putconn(self._connection, close=True)
             except Exception:
                 pass
+        finally:
+            self._semaphore.release()
 
     def __enter__(self):
         return self
@@ -302,11 +308,18 @@ class _PostgresConnection:
 def connect_database(db_path=None, timeout=20.0):
     if USE_POSTGRES:
         pool = _get_postgres_pool(timeout)
-        conn = pool.getconn()
-        if conn.closed:
-            pool.putconn(conn, close=True)
+        semaphore = _POSTGRES_POOL_SEMAPHORE
+        if not semaphore.acquire(timeout=max(1, int(timeout))):
+            raise RuntimeError("Database connection pool is busy; retry the request shortly.")
+        try:
             conn = pool.getconn()
-        return _PostgresConnection(conn, pool)
+            if conn.closed:
+                pool.putconn(conn, close=True)
+                conn = pool.getconn()
+            return _PostgresConnection(conn, pool, semaphore)
+        except Exception:
+            semaphore.release()
+            raise
     return sqlite3.connect(db_path or DB_FILE, timeout=timeout)
 
 ANIMATION_ASSET_DIR = os.path.join(RENDER_DISK_PATH, "animation_assets")
