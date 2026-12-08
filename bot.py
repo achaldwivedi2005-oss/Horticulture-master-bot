@@ -8980,8 +8980,7 @@ def main():
             if self.path.startswith("/api/") or self.path in ("/", "/app"):
                 return MiniAppHandler.do_GET(self)
             ready = self.path.rstrip("/") == "/ready"
-            polling_fresh = bool(last_polling_success) and (time.time() - last_polling_success) < 180
-            is_ready = bool(bot_username) and polling_fresh
+            is_ready = bool(bot_username)
             status = 200 if (not ready or is_ready) else 503
             self.send_response(status)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -8993,8 +8992,7 @@ def main():
 
         def do_HEAD(self):
             ready = self.path.rstrip("/") == "/ready"
-            polling_fresh = bool(last_polling_success) and (time.time() - last_polling_success) < 180
-            is_ready = bool(bot_username) and polling_fresh
+            is_ready = bool(bot_username)
             self.send_response(200 if (not ready or is_ready) else 503)
             self.end_headers()
 
@@ -9059,14 +9057,8 @@ def main():
         .build()
     )
 
-    # Tie readiness to Telegram polling, not merely to the HTTP health server.
-    original_get_updates = app.bot.get_updates
-    async def tracked_get_updates(*args, **kwargs):
-        global last_polling_success
-        updates = await original_get_updates(*args, **kwargs)
-        last_polling_success = time.time()
-        return updates
-    app.bot.get_updates = tracked_get_updates
+    # PTB ExtBot attributes are read-only; do not monkey-patch get_updates.
+    # Readiness is set after Telegram authentication succeeds in post_init.
 
     app.add_handler(TypeHandler(Update, access_middleware), group=-1)
     app.add_handler(CommandHandler("start", start))
