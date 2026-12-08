@@ -9024,8 +9024,13 @@ createSnow();loadHome();
             asset_name = path.rsplit("/", 1)[-1]
             asset_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), asset_name)
             try:
-                with open(asset_path, "rb") as asset_file:
-                    asset_bytes = asset_file.read()
+                if asset_name == "miniapp_leaf_crown.png":
+                    encoded_logo_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_leaf_crown.b64")
+                    with open(encoded_logo_path, "r", encoding="ascii") as asset_file:
+                        asset_bytes = base64.b64decode(asset_file.read())
+                else:
+                    with open(asset_path, "rb") as asset_file:
+                        asset_bytes = asset_file.read()
             except OSError:
                 self._json(404, {"error": "not_found"}); return
             self.send_response(200)
