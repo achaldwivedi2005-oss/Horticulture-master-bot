@@ -8941,9 +8941,9 @@ createSnow();loadHome();
             cutoff=int(time.time())-90
             with self._db() as db:
                 rows=db.execute("SELECT uid,data FROM users").fetchall()
-                live=db.execute("SELECT uid FROM miniapp_presence WHERE CAST(last_seen AS BIGINT)>?",(cutoff,)).fetchall()
+                live=db.execute("SELECT uid,display_name,username FROM miniapp_presence WHERE CAST(last_seen AS BIGINT)>?",(cutoff,)).fetchall()
                 attempts=db.execute("SELECT uid,result_json FROM mock_attempts WHERE status='submitted' AND result_json IS NOT NULL").fetchall()
-            online_ids={str(x["uid"]) for x in live}
+            online_ids={str(x["uid"]) for x in live}; presence_by_uid={str(x["uid"]):x for x in live}; known_ids=set()
             best_by_user={}
             count_by_user={}
             for attempt in attempts:
@@ -8960,11 +8960,15 @@ createSnow();loadHome();
                 try: profile=json.loads(row["data"] or "{}")
                 except Exception: profile={}
                 if profile.get("is_blocked"): continue
-                uid0=str(row["uid"])
-                display=str(profile.get("name") or profile.get("first_name") or profile.get("username") or "Horticulture Learner")[:60]
+                uid0=str(row["uid"]); known_ids.add(uid0)
+                presence=presence_by_uid.get(uid0)
+                display=str(profile.get("name") or profile.get("first_name") or (presence["display_name"] if presence else None) or profile.get("username") or "Horticulture Learner")[:60]
                 best=best_by_user.get(uid0,(0.0,0.0))
                 people.append({"name":display,"username":str(profile.get("username") or "")[:40],"best_percentage":round(best[0],2),"best_score":round(best[1],2),"mock_tests":count_by_user.get(uid0,0),"streak":int(profile.get("streak",0) or 0),"played":int(profile.get("played",0) or 0),"online":uid0 in online_ids})
-            sort_mode=(urllib.parse.parse_qs(urlparse(self.path).query).get("sort") or ["mock"])[0]; people.sort(key=lambda x:((x["streak"],x["played"],x["best_percentage"]) if sort_mode=="streak" else (x["best_percentage"],x["best_score"],x["mock_tests"],x["streak"])),reverse=True)
+            sort_mode=(urllib.parse.parse_qs(urlparse(self.path).query).get("sort") or ["mock"])[0]; for uid0,presence in presence_by_uid.items():
+                if uid0 in known_ids: continue
+                people.append({"name":str(presence["display_name"] or "Horticulture Learner")[:60],"username":str(presence["username"] or "")[:40],"best_percentage":0.0,"best_score":0.0,"mock_tests":0,"streak":0,"played":0,"online":True})
+            people.sort(key=lambda x:((x["streak"],x["played"],x["best_percentage"]) if sort_mode=="streak" else (x["best_percentage"],x["best_score"],x["mock_tests"],x["streak"])),reverse=True)
             self._json(200,{"participants":people[:100],"total":len(people),"online_count":len(online_ids),"ranking":"best_mock_percentage"}); return
         if path == "/api/practice/topics":
             with self._db() as db: rows=db.execute("SELECT topic,COUNT(*) AS total FROM practice_questions WHERE question_type='mcq' GROUP BY topic ORDER BY topic").fetchall()
