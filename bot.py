@@ -8965,7 +8965,8 @@ createSnow();loadHome();
                 display=str(profile.get("name") or profile.get("first_name") or (presence["display_name"] if presence else None) or profile.get("username") or "Horticulture Learner")[:60]
                 best=best_by_user.get(uid0,(0.0,0.0))
                 people.append({"name":display,"username":str(profile.get("username") or "")[:40],"best_percentage":round(best[0],2),"best_score":round(best[1],2),"mock_tests":count_by_user.get(uid0,0),"streak":int(profile.get("streak",0) or 0),"played":int(profile.get("played",0) or 0),"online":uid0 in online_ids})
-            sort_mode=(urllib.parse.parse_qs(urlparse(self.path).query).get("sort") or ["mock"])[0]; for uid0,presence in presence_by_uid.items():
+            sort_mode=(urllib.parse.parse_qs(urlparse(self.path).query).get("sort") or ["mock"])[0]
+            for uid0,presence in presence_by_uid.items():
                 if uid0 in known_ids: continue
                 people.append({"name":str(presence["display_name"] or "Horticulture Learner")[:60],"username":str(presence["username"] or "")[:40],"best_percentage":0.0,"best_score":0.0,"mock_tests":0,"streak":0,"played":0,"online":True})
             people.sort(key=lambda x:((x["streak"],x["played"],x["best_percentage"]) if sort_mode=="streak" else (x["best_percentage"],x["best_score"],x["mock_tests"],x["streak"])),reverse=True)
