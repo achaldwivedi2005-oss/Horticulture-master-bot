@@ -9022,7 +9022,8 @@ createSnow();loadHome();
             return
         if path in ("/assets/miniapp_leaf_crown.png", "/assets/chess.js"):
             asset_name = path.rsplit("/", 1)[-1]
-            asset_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), asset_name)
+            asset_filename = "miniapp_chess.js" if asset_name == "chess.js" else asset_name
+            asset_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), asset_filename)
             try:
                 if asset_name == "miniapp_leaf_crown.png":
                     encoded_logo_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_leaf_crown.b64")
