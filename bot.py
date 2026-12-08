@@ -1093,7 +1093,7 @@ async def access_middleware(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     update.effective_chat.id,
                     "🔒 *Guest access is currently OFF.*\n\n"
                     "Only *Prime / approved* users can use private chat right now.\n"
-                    f"Contact Admin: @{ADMIN_USERNAME}",
+                    f"Contact Admin: @{escape_markdown(ADMIN_USERNAME)}",
                     parse_mode="Markdown",
                 )
             except Exception:
@@ -2591,7 +2591,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             await context.bot.send_message(
                 update.effective_chat.id,
-                f"⚠️ Payment QR is not set yet. Please contact Admin @{ADMIN_USERNAME} for payment details.",
+                f"⚠️ Payment QR is not set yet. Please contact Admin @{escape_markdown(ADMIN_USERNAME)} for payment details.",
                 parse_mode="Markdown"
             )
         name = clean_markdown_name(user.full_name or "Friend")
