@@ -5340,13 +5340,6 @@ def sync_create_word_report(quiz, session_questions, ranking):
                 r_logo.add_picture(logo_file, width=Inches(2.0))
             except Exception:
                 pass
-        branding_file = get_document_asset_path("report_branding")
-        if branding_file and os.path.isfile(branding_file):
-            p_branding = doc.add_paragraph()
-            p_branding.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            try: p_branding.add_run().add_picture(branding_file, width=Inches(4.5))
-            except Exception: pass
-
         p_title = doc.add_paragraph()
         p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
         run_title = p_title.add_run(report_cfg.get("title", "Horticulture Master Prime Full Quiz Report") + " ⭐\n")
@@ -5434,19 +5427,30 @@ def sync_create_word_report(quiz, session_questions, ranking):
 
         cell_sig = footer_table.rows[0].cells[1]
         cell_sig.vertical_alignment = 1
-        p_seal = cell_sig.add_paragraph()
-        p_seal.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        if stamp_file:
+        cell_sig.width = Inches(2.6)
+        branding_file = get_document_asset_path("report_branding")
+        credit_table = cell_sig.add_table(rows=1, cols=2)
+        credit_table.autofit = False
+        credit_table.columns[0].width = Inches(1.15)
+        credit_table.columns[1].width = Inches(1.35)
+        brand_cell, credit_cell = credit_table.rows[0].cells
+        brand_cell.width = Inches(1.15)
+        credit_cell.width = Inches(1.35)
+        brand_cell.vertical_alignment = 1
+        credit_cell.vertical_alignment = 1
+        if branding_file and os.path.isfile(branding_file):
+            p_brand = brand_cell.paragraphs[0]
+            p_brand.alignment = WD_ALIGN_PARAGRAPH.CENTER
             try:
-                r_stamp = p_seal.add_run()
-                r_stamp.add_picture(stamp_file, width=Inches(1.5))
-                p_seal.add_run("\n")
+                p_brand.add_run().add_picture(branding_file, width=Inches(1.0))
             except Exception:
                 pass
+        p_seal = credit_cell.paragraphs[0]
+        p_seal.alignment = WD_ALIGN_PARAGRAPH.CENTER
         run_cond = p_seal.add_run("Conducted by\n")
-        run_cond.font.size = Pt(12)
+        run_cond.font.size = Pt(10)
         run_team = p_seal.add_run("Horticulture Master Team")
-        run_team.font.size = Pt(11)
+        run_team.font.size = Pt(10)
         run_team.font.bold = True
         run_team.font.color.rgb = RGBColor(0, 100, 0)
 
@@ -5473,7 +5477,7 @@ def sync_create_word_report(quiz, session_questions, ranking):
                 p2.add_run("\n")
             except Exception:
                 pass
-        r2 = p2.add_run(student_cfg.get("title", "JOIN OUR OFFICIAL PLATFORMS") + "\n\n")
+        r2 = p2.add_run("OFFICIAL PLATFORMS\n\n")
         r2.font.size = Pt(18)
         r2.font.bold = True
         r2.font.color.rgb = RGBColor(0, 100, 0)
