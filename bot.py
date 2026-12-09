@@ -5428,6 +5428,7 @@ def sync_create_word_report(quiz, session_questions, ranking):
         cell_sig = footer_table.rows[0].cells[1]
         cell_sig.vertical_alignment = 1
         cell_sig.width = Inches(2.6)
+        set_cell_background(cell_sig, "F0F5F1")
         branding_file = get_document_asset_path("report_branding")
         if branding_file and os.path.isfile(branding_file):
             p_brand = cell_sig.paragraphs[0]
@@ -5453,10 +5454,10 @@ def sync_create_word_report(quiz, session_questions, ranking):
         doc.add_page_break()
         p2 = doc.add_paragraph()
         p2.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        if logo_file:
+        if branding_file and os.path.isfile(branding_file):
             try:
-                r_logo2 = p2.add_run()
-                r_logo2.add_picture(logo_file, width=Inches(2.0))
+                r_brand2 = p2.add_run()
+                r_brand2.add_picture(branding_file, width=Inches(1.35))
                 p2.add_run("\n")
             except Exception:
                 pass
