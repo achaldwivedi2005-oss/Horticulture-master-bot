@@ -601,6 +601,12 @@ async def init_db():
         c.execute("CREATE INDEX IF NOT EXISTS idx_mock_attempt_deadline ON mock_attempts(status, deadline_at)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_certificates_uid ON certificates(uid, status)")
         c.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (33, ?)", (datetime.datetime.now(IST_TZ).isoformat(),))
+        practice_visibility_migration = c.execute("SELECT 1 FROM schema_migrations WHERE version=34").fetchone()
+        if not practice_visibility_migration:
+            c.execute("ALTER TABLE practice_questions ADD COLUMN access_tier TEXT NOT NULL DEFAULT 'premium'")
+            c.execute("ALTER TABLE practice_questions ADD COLUMN is_golden INTEGER NOT NULL DEFAULT 0")
+            c.execute("UPDATE practice_questions SET access_tier='public' WHERE topic IN (?,?)", ("General Horticulture · Basic horticulture", "General Horticulture · Botany , Genetic , Climate"))
+            c.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (34, ?)", (datetime.datetime.now(IST_TZ).isoformat(),))
         logger.info("STARTUP_DB: schema statements complete; committing")
         conn.commit()
         conn.close()
@@ -9338,12 +9344,41 @@ createEffects();loadHome();
                 people.append({"name":str(presence["display_name"] or "Horticulture Learner")[:60],"username":str(presence["username"] or "")[:40],"best_percentage":0.0,"best_score":0.0,"mock_tests":0,"quiz_points":0,"quiz_attempts":0,"streak":0,"played":0,"online":True,"is_prime":uid0 in prime_ids})
             people.sort(key=lambda x:((x["streak"],x["played"],x["best_percentage"]) if sort_mode=="streak" else (x["quiz_points"],x["quiz_attempts"],x["played"]) if sort_mode=="quiz" else (x["best_percentage"],x["best_score"],x["mock_tests"],x["streak"])),reverse=True)
             self._json(200,{"participants":people,"total":len(people),"online_count":len(online_ids),"ranking":"best_mock_percentage"}); return
+        if path == "/api/admin/practice-sets":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            with self._db() as db:
+                rows=db.execute("SELECT topic,access_tier,COUNT(*) AS total,SUM(is_golden) AS golden_count FROM practice_questions WHERE question_type='mcq' GROUP BY topic,access_tier ORDER BY topic").fetchall()
+                qs=db.execute("SELECT question_id,topic,question_json,is_golden FROM practice_questions WHERE question_type='mcq' ORDER BY topic,created_at DESC").fetchall()
+            sets={}
+            for x in rows:
+                item=sets.setdefault(x["topic"],{"topic":x["topic"],"count":0,"access_tier":x["access_tier"],"golden_count":0})
+                item["count"]+=int(x["total"]); item["golden_count"]+=int(x["golden_count"] or 0)
+                if x["access_tier"]=="premium": item["access_tier"]="premium"
+            for x in qs:
+                item=sets.get(x["topic"])
+                if item is not None and "questions" not in item: item["questions"]=[]
+                if item is not None and len(item["questions"])<250:
+                    try: q=json.loads(x["question_json"] or "{}")
+                    except Exception: q={}
+                    item["questions"].append({"id":x["question_id"],"text":str(q.get("question") or q.get("text") or q.get("front") or "")[:180],"is_golden":bool(x["is_golden"])})
+            self._json(200,{"sets":list(sets.values())}); return
         if path == "/api/practice/topics":
-            with self._db() as db: rows=db.execute("SELECT topic,COUNT(*) AS total FROM practice_questions WHERE question_type='mcq' GROUP BY topic ORDER BY topic").fetchall()
-            topics=[{"topic":x["topic"],"count":int(x["total"])} for x in rows]
+            with self._db() as db:
+                prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
+                rows=db.execute("SELECT topic,access_tier,COUNT(*) AS total FROM practice_questions WHERE question_type='mcq' GROUP BY topic,access_tier ORDER BY topic").fetchall()
+            is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
+            grouped={}
+            for x in rows:
+                item=grouped.setdefault(x["topic"],{"topic":x["topic"],"count":0,"access_tier":x["access_tier"],"is_locked":False})
+                item["count"]+=int(x["total"])
+                if x["access_tier"]=="premium": item["access_tier"]="premium"
+            topics=[]
+            for item in grouped.values():
+                item["is_locked"]=item["access_tier"]=="premium" and not (is_prime or self._is_admin(user))
+                topics.append(item)
             existing={x["topic"] for x in topics}
             for name in ("Pomology","Olericulture","Floriculture","Post-Harvest Technology"):
-                if name not in existing: topics.append({"topic":name,"count":0})
+                if name not in existing: topics.append({"topic":name,"count":0,"access_tier":"premium","is_locked":not (is_prime or self._is_admin(user))})
             self._json(200,{"topics":topics}); return
         if path == "/api/practice/questions":
             params=urllib.parse.parse_qs(urlparse(self.path).query)
@@ -9353,18 +9388,27 @@ createEffects();loadHome();
             qtype=str((params.get("type") or ["mcq"])[0])[:20]
             try: limit=max(1,min(50,int((params.get("limit") or ["10"])[0])))
             except Exception: limit=10
-            sql="SELECT question_id,topic,exam,year,question_json FROM practice_questions WHERE question_type=?"
-            args=[qtype]
-            if topic: sql+=" AND topic=?"; args.append(topic)
-            if exam: sql+=" AND exam=?"; args.append(exam)
-            if year.isdigit(): sql+=" AND year=?"; args.append(int(year))
-            sql+=" ORDER BY RANDOM() LIMIT ?"; args.append(limit)
-            with self._db() as db: rows=db.execute(sql,tuple(args)).fetchall()
+            with self._db() as db:
+                prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
+                is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
+                sql="SELECT question_id,topic,exam,year,question_json,access_tier,is_golden FROM practice_questions WHERE question_type=?"
+                args=[qtype]
+                if topic: sql+=" AND topic=?"; args.append(topic)
+                if exam: sql+=" AND exam=?"; args.append(exam)
+                if year.isdigit(): sql+=" AND year=?"; args.append(int(year))
+                if not (is_prime or self._is_admin(user)):
+                    if topic:
+                        tier_row=db.execute("SELECT MAX(CASE WHEN access_tier='premium' THEN 1 ELSE 0 END) AS premium FROM practice_questions WHERE topic=? AND question_type=?",(topic,qtype)).fetchone()
+                        if tier_row and int(tier_row["premium"] or 0):
+                            self._json(403,{"error":"premium_required","message":"This question set is reserved for Prime Members."}); return
+                    sql+=" AND access_tier='public'"
+                sql+=" ORDER BY RANDOM() LIMIT ?"; args.append(limit)
+                rows=db.execute(sql,tuple(args)).fetchall()
             items=[]
             for x in rows:
                 try: q=json.loads(x["question_json"] or "{}")
                 except Exception: q={}
-                q.update({"id":x["question_id"],"topic":x["topic"],"exam":x["exam"],"year":x["year"]})
+                q.update({"id":x["question_id"],"topic":x["topic"],"exam":x["exam"],"year":x["year"],"is_golden":bool(x["is_golden"])})
                 if qtype=="origin": q["question"]=q.get("question") or ("What is the centre of origin of "+str(q.get("crop","this crop"))+"?")
                 items.append(q)
             self._json(200,{"questions":items,"total":len(items)}); return
@@ -9680,15 +9724,95 @@ createEffects();loadHome();
                 cur=db.execute("UPDATE mock_tests SET status=?,updated_at=? WHERE test_id=? AND status IN ('draft','published','upcoming','active')",(status,now,test_id))
                 if cur.rowcount!=1: self._json(404,{"error":"test_not_found"}); return
             self._json(200,{"test_id":test_id,"status":status}); return
+        if path == "/api/admin/practice-questions/manage":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            action=str(body.get("action",""))
+            tier=str(body.get("access_tier","premium")).lower()
+            if tier not in ("public","premium"): self._json(400,{"error":"invalid_access_tier"}); return
+            with self._db() as db:
+                if action=="set":
+                    topic=str(body.get("topic","")).strip()[:80]
+                    if not topic: self._json(400,{"error":"topic_required"}); return
+                    cur=db.execute("UPDATE practice_questions SET access_tier=? WHERE topic=?",(tier,topic))
+                    self._json(200,{"updated":cur.rowcount,"topic":topic,"access_tier":tier}); return
+                if action=="question":
+                    qid=str(body.get("question_id","")).strip()[:80]
+                    if not qid: self._json(400,{"error":"question_id_required"}); return
+                    golden=1 if body.get("is_golden") else 0
+                    cur=db.execute("UPDATE practice_questions SET is_golden=? WHERE question_id=?",(golden,qid))
+                    self._json(200,{"updated":cur.rowcount,"question_id":qid,"is_golden":bool(golden)}); return
+            self._json(400,{"error":"invalid_action"}); return
         if path == "/api/admin/practice-questions":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             topic=str(body.get("topic","")).strip()[:80]
             exam=str(body.get("exam","")).strip()[:40]
             year=body.get("year")
             qtype=str(body.get("question_type","mcq"))
+            tier=str(body.get("access_tier","premium")).lower()
+            mark_golden=1 if body.get("is_golden") else 0
             qs=body.get("questions",[])
-            if not topic or not isinstance(qs,list) or not 1<=len(qs)<=1000 or qtype not in ("mcq","flashcard","truefalse","origin"):
-                self._json(400,{"error":"invalid_question_bank"}); return
+            if not isinstance(qs,list) and isinstance(body.get("manual_text"),str):
+                raw_text=body.get("manual_text","")
+                chunks=re.split(r"(?im)(?=^\\s*(?:Q(?:uestion)?\\s*)?\\d+\\s*[\\).:-])",raw_text)
+                qs=[]
+                for chunk in chunks:
+                    lines=[line.strip() for line in chunk.splitlines() if line.strip()]
+                    if not lines: continue
+                    qlines=[]; options=[]; answer=None; explanation=[]; in_explanation=False
+                    for line in lines:
+                        om=re.match(r"^([A-D])\\s*[\\).:-]\\s*(.+)$",line,re.I)
+                        am=re.match(r"^(?:answer|ans|correct(?:\\s+answer)?)\\s*[:=-]\\s*([A-D])\\b",line,re.I)
+                        em=re.match(r"^(?:explanation|solution)\\s*[:=-]\\s*(.*)$",line,re.I)
+                        if om: options.append(om.group(2).strip())
+                        elif am: answer=ord(am.group(1).upper())-65
+                        elif em: in_explanation=True; explanation.append(em.group(1).strip())
+                        elif in_explanation: explanation.append(line)
+                        elif not re.match(r"^(?:Q(?:uestion)?\\s*)?\\d+\\s*[\\).:-]?$",line,re.I): qlines.append(line)
+                    question=" ".join(qlines).strip()
+                    if question and len(options)>=2 and answer is not None:
+                        qs.append({"question":question,"options":options,"correct":answer,"explanation":" ".join(explanation)})
+            if body.get("file_base64"):
+                try:
+                    raw=base64.b64decode(str(body.get("file_base64")),validate=True)
+                    name=str(body.get("file_name","")).lower()
+                    if name.endswith(".pdf"):
+                        if not HAS_PDF: raise ValueError("PDF support unavailable")
+                        reader=PyPDF2.PdfReader(BytesIO(raw)); extracted="\\n".join(page.extract_text() or "" for page in reader.pages)
+                        if not extracted.strip() and HAS_FITZ and HAS_OCR:
+                            pdf=fitz.open(stream=raw,filetype="pdf"); parts=[]
+                            for page in pdf:
+                                pix=page.get_pixmap(matrix=fitz.Matrix(2,2)); img=Image.frombytes("RGB",[pix.width,pix.height],pix.samples)
+                                parts.append(pytesseract.image_to_string(img))
+                            extracted="\\n".join(parts)
+                    elif name.endswith(".docx"):
+                        if not HAS_DOCX: raise ValueError("Word support unavailable")
+                        doc=docx.Document(BytesIO(raw)); extracted="\\n".join(p.text for p in doc.paragraphs)
+                        for table in doc.tables:
+                            for row in table.rows: extracted+="\\n"+" ".join(cell.text for cell in row.cells)
+                    else: extracted=raw.decode("utf-8-sig",errors="replace")
+                    if not isinstance(qs,list) or not qs: 
+                        chunks=re.split(r"(?im)(?=^\\s*(?:Q(?:uestion)?\\s*)?\\d+\\s*[\\).:-])",extracted)
+                        qs=[]
+                        for chunk in chunks:
+                            lines=[line.strip() for line in chunk.splitlines() if line.strip()]
+                            if not lines: continue
+                            qlines=[]; options=[]; answer=None; explanation=[]; in_explanation=False
+                            for line in lines:
+                                om=re.match(r"^([A-D])\\s*[\\).:-]\\s*(.+)$",line,re.I)
+                                am=re.match(r"^(?:answer|ans|correct(?:\\s+answer)?)\\s*[:=-]\\s*([A-D])\\b",line,re.I)
+                                em=re.match(r"^(?:explanation|solution)\\s*[:=-]\\s*(.*)$",line,re.I)
+                                if om: options.append(om.group(2).strip())
+                                elif am: answer=ord(am.group(1).upper())-65
+                                elif em: in_explanation=True; explanation.append(em.group(1).strip())
+                                elif in_explanation: explanation.append(line)
+                                elif not re.match(r"^(?:Q(?:uestion)?\\s*)?\\d+\\s*[\\).:-]?$",line,re.I): qlines.append(line)
+                            question=" ".join(qlines).strip()
+                            if question and len(options)>=2 and answer is not None:
+                                qs.append({"question":question,"options":options,"correct":answer,"explanation":" ".join(explanation)})
+                except Exception as exc:
+                    self._json(400,{"error":"file_import_failed","message":str(exc)[:180]}); return
+            if tier not in ("public","premium") or not topic or not isinstance(qs,list) or not 1<=len(qs)<=1000 or qtype not in ("mcq","flashcard","truefalse","origin"):
+                self._json(400,{"error":"invalid_question_bank","hint":"Use question blocks with numbered questions, A-D options and Answer: A, or upload a JSON array."}); return
             if year not in (None,"") and (not isinstance(year,int) or year<1900 or year>2100):
                 self._json(400,{"error":"invalid_year"}); return
             now=str(int(time.time())); saved=0
@@ -9700,9 +9824,9 @@ createEffects();loadHome();
                     if qtype in ("mcq","truefalse","origin") and (not isinstance(q.get("options"),list) or not q.get("options") or not isinstance(q.get("correct"),(int,list))):
                         continue
                     if qtype=="origin" and not (q.get("crop") and q.get("origin")): continue
-                    db.execute("INSERT INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at) VALUES(?,?,?,?,?,?,?)",(uuid.uuid4().hex,topic,exam or None,int(year) if year not in (None,"") else None,qtype,json.dumps(q,ensure_ascii=False),now))
+                    db.execute("INSERT INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,topic,exam or None,int(year) if year not in (None,"") else None,qtype,json.dumps(q,ensure_ascii=False),now,tier,mark_golden))
                     saved+=1
-            self._json(201,{"saved":saved,"topic":topic,"question_type":qtype}); return
+            self._json(201,{"saved":saved,"topic":topic,"question_type":qtype,"access_tier":tier,"is_golden":bool(mark_golden)}); return
         if path == "/api/practice/complete":
             try:
                 score=int(body.get("score",0)); total=int(body.get("total",0))
