@@ -146,7 +146,7 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 ADMIN_ID = 5183668353
 ADMIN_USERNAME = "Akash_dwivedii"          # official admin handle
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GIMINI_API_KEY", "")  # accept legacy Render typo
 MINI_APP_URL = os.getenv("MINI_APP_URL", "").strip()
 
 CHANNEL_USERNAME = "@Horticulturemaster"
@@ -424,20 +424,22 @@ last_polling_success = 0.0    # last successful Telegram getUpdates response
 db_lock = asyncio.Lock()
 
 def get_ai_encryption_box():
+    """Build a stable encryption key that survives Render restarts and redeploys.
+
+    Prefer a dedicated AI_KEY_ENCRYPTION_SECRET. BOT_TOKEN is the backwards-
+    compatible fallback for existing deployments that cannot mount a disk.
+    Never generate an ephemeral key: that would make saved provider keys
+    unreadable after a free-instance restart.
+    """
     if not HAS_CRYPTO:
         raise RuntimeError("Install cryptography to store provider keys securely.")
-    os.makedirs(os.path.dirname(AI_KEY_ENCRYPTION_FILE), exist_ok=True)
-    if not os.path.isfile(AI_KEY_ENCRYPTION_FILE):
-        key = Fernet.generate_key()
-        try:
-            fd = os.open(AI_KEY_ENCRYPTION_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            with os.fdopen(fd, "wb") as key_file:
-                key_file.write(key)
-    with open(AI_KEY_ENCRYPTION_FILE, "rb") as key_file:
-        return Fernet(key_file.read().strip())
+    secret = (os.getenv("AI_KEY_ENCRYPTION_SECRET") or os.getenv("BOT_TOKEN") or "").strip()
+    if not secret:
+        raise RuntimeError("Set BOT_TOKEN or AI_KEY_ENCRYPTION_SECRET before saving provider keys.")
+    key = base64.urlsafe_b64encode(hashlib.sha256(
+        b"HorticultureMasterPrime:AI-key-encryption:v1:" + secret.encode("utf-8")
+    ).digest())
+    return Fernet(key)
 
 def encrypt_ai_key(value):
     return get_ai_encryption_box().encrypt(value.encode("utf-8")).decode("ascii")
