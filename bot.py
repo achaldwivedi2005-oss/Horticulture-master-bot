@@ -8521,14 +8521,17 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     d=json.loads(row["data"] or "{}"); d["is_locked"]=False
                     db.execute("UPDATE mock_tests SET data=? WHERE test_id=?",(json.dumps(d,ensure_ascii=False),row["test_id"]))
             elif action=="add" and not rows:
-                qs=quiz.get("questions",[]); subject=str(quiz.get("subject") or "General Horticulture")
+                qs=quiz.get("questions",[])
+                missing_keys=[i+1 for i,q in enumerate(qs) if not isinstance(q,dict) or q.get("answer_missing") or not isinstance(q.get("correct"),(int,list)) or isinstance(q.get("correct"),bool) or (isinstance(q.get("correct"),int) and not 0 <= q.get("correct") < len(q.get("options") or []))]
+                if missing_keys:
+                    await query.answer(f"Cannot add quiz: {len(missing_keys)} question(s) have missing/invalid answer keys. Fix them in Edit Quiz first.",show_alert=True); return
+                subject=str(quiz.get("subject") or "General Horticulture")
                 category=subject if subject in ("Fruit Science","Vegetable Science","General Horticulture") else "General Horticulture"
                 for n in range(0,len(qs),10):
                     batch=[]
                     for ix,q in enumerate(qs[n:n+10]):
-                        correct=q.get("correct",0)
+                        correct=q.get("correct")
                         if isinstance(correct,str) and len(correct)==1 and correct.upper() in "ABCD": correct=ord(correct.upper())-65
-                        if not isinstance(correct,(int,list)): correct=0
                         batch.append({"id":str(n+ix),"question":str(q.get("question") or q.get("text") or ""),"options":q.get("options",[]),"correct":correct,"explanation":q.get("explanation","")})
                     if not batch: continue
                     tid="botquiz_"+quiz_id+"_s"+str(n//10+1)
@@ -9888,8 +9891,12 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),str(int(time.time())),tid))
                 self._json(200,{"test_id":tid,"status":row["status"],"questions":len(data.get("questions",[]))}); return
             if not isinstance(questions,list) or not 1<=len(questions)<=500: self._json(400,{"error":"invalid_test_questions"}); return
-            for q in questions:
-                if not isinstance(q,dict) or not q.get("options") or not isinstance(q.get("correct"),(int,list)): self._json(400,{"error":"invalid_question"}); return
+            malformed = [i + 1 for i, q in enumerate(questions) if not isinstance(q, dict) or not isinstance(q.get("options"), list) or len(q.get("options") or []) < 2]
+            if malformed:
+                self._json(400,{"error":"invalid_question","question_numbers":malformed[:50]}); return
+            missing_keys = [i + 1 for i, q in enumerate(questions) if q.get("answer_missing") or not isinstance(q.get("correct"),(int,list)) or isinstance(q.get("correct"),bool) or (isinstance(q.get("correct"),int) and not 0 <= q.get("correct") < len(q.get("options") or []))]
+            if missing_keys:
+                self._json(400,{"error":"missing_answer_key","message":"Correct answers could not be recognised. No default option was assigned. Fix the listed questions and upload again.","missing_count":len(missing_keys),"question_numbers":missing_keys[:100]}); return
             now=str(int(time.time())); tid=str(body.get("test_id") or "")
             if path.endswith("/update") and duration is None:
                 with self._db() as db:
@@ -9937,6 +9944,9 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 elif action=="add" and not rows:
                     raw_questions=quiz.get("questions",[])
                     if not raw_questions: self._json(400,{"error":"quiz_has_no_questions"}); return
+                    missing_keys=[i+1 for i,q in enumerate(raw_questions) if not isinstance(q,dict) or q.get("answer_missing") or not isinstance(q.get("correct"),(int,list)) or isinstance(q.get("correct"),bool) or (isinstance(q.get("correct"),int) and not 0 <= q.get("correct") < len(q.get("options") or []))]
+                    if missing_keys:
+                        self._json(400,{"error":"missing_answer_key","message":"This quiz cannot be added to Prime until all correct answers are recognised. No Option A defaults will be used.","missing_count":len(missing_keys),"question_numbers":missing_keys[:100]}); return
                     subject=str(quiz.get("subject") or "General Horticulture")
                     category=subject if subject in ("Fruit Science","Vegetable Science","General Horticulture") else "General Horticulture"
                     chunks=[raw_questions[i:i+10] for i in range(0,len(raw_questions),10)]
@@ -10095,7 +10105,11 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     if not is_prime:
                         prior=db.execute("SELECT COUNT(*) AS n FROM mock_attempts WHERE uid=? AND test_id=?",(uid,test_id)).fetchone()
                         if int(prior["n"] or 0)>=1: self._json(403,{"error":"public_mock_attempt_used"}); return
-                questions=test.get("questions",[]); duration=max(1,min(600,int(test.get("duration_minutes",120))))
+                questions=test.get("questions",[])
+                missing_keys=[i+1 for i,q in enumerate(questions) if q.get("answer_missing") or not isinstance(q.get("correct"),(int,list)) or isinstance(q.get("correct"),bool) or (isinstance(q.get("correct"),int) and not 0 <= q.get("correct") < len(q.get("options") or []))]
+                if missing_keys:
+                    self._json(409,{"error":"missing_answer_key","message":"This test is unavailable until the admin fixes its answer keys.","missing_count":len(missing_keys),"question_numbers":missing_keys[:100]}); return
+                duration=max(1,min(600,int(test.get("duration_minutes",120))))
                 now=int(time.time()); attempt=uuid.uuid4().hex
                 db.execute("INSERT INTO mock_attempts(attempt_id,test_id,uid,started_at,deadline_at,status,answers_json) VALUES(?,?,?,?,?,'running','{}')",(attempt,test_id,uid,str(now),str(now+duration*60)))
             safe=[{k:v for k,v in q.items() if k not in ("correct","answer","answer_key")} for q in questions]
