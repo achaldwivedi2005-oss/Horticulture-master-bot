@@ -9126,7 +9126,8 @@ def _parse_practice_question_text(raw_text):
         if qstart:
             if current:
                 chunks.append(current)
-            current = [qstart.group(2).strip()] if qstart.group(2).strip() else []
+            current = [f"__HMP_QNUM__:{qstart.group(1)}"]
+            if qstart.group(2).strip(): current.append(qstart.group(2).strip())
         elif current:
             current.append(line)
     if current:
@@ -9143,8 +9144,12 @@ def _parse_practice_question_text(raw_text):
         question_lines, options, explanation_lines = [], [], []
         answer = None
         source_id = None
+        source_question_number = ""
         in_explanation = False
         for line in lines:
+            if line.startswith("__HMP_QNUM__:"):
+                source_question_number = line.split(":", 1)[1]
+                continue
             id_match = re.search(r"(?:question\s*id|qid)\s*[:#=-]\s*([A-Za-z0-9_-]+)", line, re.I)
             answer_match = re.search(
                 r"(?:correct\s+answer|answer|ans)\s*[:=-]\s*(?:option\s*|choice\s*)?([1-4]|[A-D])\b",
@@ -9187,6 +9192,8 @@ def _parse_practice_question_text(raw_text):
             }
             if source_id:
                 item["source_question_id"] = source_id
+            if source_question_number:
+                item["source_question_number"] = source_question_number
             parsed.append(item)
     return parsed
 
@@ -10068,8 +10075,12 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                             for row in table.rows: extracted+="\n"+" ".join(cell.text for cell in row.cells)
                     else: extracted=raw.decode("utf-8-sig",errors="replace")
                     if not isinstance(qs,list) or not qs:
-                        qs = parse_many(extracted) if qtype=="mcq" else _parse_practice_question_text(extracted)
-                        if not qs and qtype=="mcq": qs = _parse_practice_question_text(extracted)
+                        if qtype=="mcq" and re.search(r"(?i)(?:question\\s*id|qid|correct\\s+answer\\s*:\\s*option)", extracted):
+                            qs = _parse_practice_question_text(extracted)
+                            if not qs: qs = parse_many(extracted)
+                        else:
+                            qs = parse_many(extracted) if qtype=="mcq" else _parse_practice_question_text(extracted)
+                            if not qs and qtype=="mcq": qs = _parse_practice_question_text(extracted)
                 except Exception as exc:
                     self._json(400,{"error":"file_import_failed","message":str(exc)[:180]}); return
             if tier not in ("public","premium") or not topic or not isinstance(qs,list) or not 1<=len(qs)<=1000 or qtype not in ("mcq","flashcard","truefalse","origin"):
