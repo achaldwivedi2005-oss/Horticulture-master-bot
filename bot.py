@@ -112,9 +112,10 @@ except ImportError:
     HAS_CLAMD = False
 
 try:
-    import google.generativeai as genai
+    from google import genai
     HAS_GEMINI = True
 except ImportError:
+    genai = None
     HAS_GEMINI = False
 
 try:
@@ -145,7 +146,7 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 ADMIN_ID = 5183668353
 ADMIN_USERNAME = "Akash_dwivedii"          # official admin handle
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GIMINI_API_KEY", "")  # accept legacy Render typo
 MINI_APP_URL = os.getenv("MINI_APP_URL", "").strip()
 
 CHANNEL_USERNAME = "@Horticulturemaster"
@@ -334,7 +335,7 @@ question_upload_attempts = {}
 
 AI_PROVIDER_PRESETS = {
     "openai": {"label": "OpenAI", "type": "openai", "base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini"},
-    "gemini": {"label": "Google Gemini", "type": "gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta", "model": "gemini-2.5-flash"},
+    "gemini": {"label": "Google Gemini", "type": "gemini", "base_url": "https://generativelanguage.googleapis.com", "model": "gemini-4-hydrogen"},
     "claude": {"label": "Anthropic Claude", "type": "anthropic", "base_url": "https://api.anthropic.com", "model": "claude-3-5-haiku-latest"},
     "grok": {"label": "xAI Grok", "type": "openai", "base_url": "https://api.x.ai/v1", "model": "grok-3-mini"},
     "groq": {"label": "Groq / hosted open models", "type": "openai", "base_url": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile"},
@@ -423,20 +424,22 @@ last_polling_success = 0.0    # last successful Telegram getUpdates response
 db_lock = asyncio.Lock()
 
 def get_ai_encryption_box():
+    """Build a stable encryption key that survives Render restarts and redeploys.
+
+    Prefer a dedicated AI_KEY_ENCRYPTION_SECRET. BOT_TOKEN is the backwards-
+    compatible fallback for existing deployments that cannot mount a disk.
+    Never generate an ephemeral key: that would make saved provider keys
+    unreadable after a free-instance restart.
+    """
     if not HAS_CRYPTO:
         raise RuntimeError("Install cryptography to store provider keys securely.")
-    os.makedirs(os.path.dirname(AI_KEY_ENCRYPTION_FILE), exist_ok=True)
-    if not os.path.isfile(AI_KEY_ENCRYPTION_FILE):
-        key = Fernet.generate_key()
-        try:
-            fd = os.open(AI_KEY_ENCRYPTION_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            with os.fdopen(fd, "wb") as key_file:
-                key_file.write(key)
-    with open(AI_KEY_ENCRYPTION_FILE, "rb") as key_file:
-        return Fernet(key_file.read().strip())
+    secret = (os.getenv("AI_KEY_ENCRYPTION_SECRET") or os.getenv("BOT_TOKEN") or "").strip()
+    if not secret:
+        raise RuntimeError("Set BOT_TOKEN or AI_KEY_ENCRYPTION_SECRET before saving provider keys.")
+    key = base64.urlsafe_b64encode(hashlib.sha256(
+        b"HorticultureMasterPrime:AI-key-encryption:v1:" + secret.encode("utf-8")
+    ).digest())
+    return Fernet(key)
 
 def encrypt_ai_key(value):
     return get_ai_encryption_box().encrypt(value.encode("utf-8")).decode("ascii")
@@ -521,10 +524,13 @@ def sync_call_ai_provider(provider, prompt):
         raise RuntimeError("Set a model name for the selected provider.")
     system_prompt = "You are Horticulture Master Assistant, a careful horticulture study assistant. Answer clearly. If uncertain, say so."
     if cfg["type"] == "gemini":
-        url = f"{base_url}/models/{urllib.parse.quote(model, safe='')}:generateContent?key={urllib.parse.quote(api_key)}"
-        data = _post_json(url, {"systemInstruction": {"parts": [{"text": system_prompt}]}, "contents": [{"role": "user", "parts": [{"text": prompt}]}]}, {"Content-Type": "application/json"})
-        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-        answer = "\n".join(str(part.get("text", "")) for part in parts if part.get("text"))
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=model,
+            contents=prompt,
+            config={"system_instruction": system_prompt},
+        )
+        answer = (getattr(response, "text", None) or "").strip()
     elif cfg["type"] == "anthropic":
         data = _post_json(f"{base_url}/v1/messages", {"model": model, "max_tokens": 900, "system": system_prompt, "messages": [{"role": "user", "content": prompt}]}, {"Content-Type": "application/json", "x-api-key": api_key, "anthropic-version": "2023-06-01"})
         answer = "\n".join(str(block.get("text", "")) for block in data.get("content", []) if block.get("type") == "text")
@@ -739,6 +745,11 @@ async def load_all_data():
                 needs_save = True
             except Exception as exc:
                 logger.error("Could not migrate legacy Gemini key (%s)", exc.__class__.__name__)
+        # Move existing installations off the retired Gemini 2.5 default without
+        # overwriting a model explicitly selected by the admin.
+        if gemini_cfg.get("model") in (None, "", "gemini-2.5-flash"):
+            gemini_cfg["model"] = "gemini-4-hydrogen"
+            needs_save = True
         # Never write provider secrets back into PostgreSQL as plaintext.
         if system_data.get("gemini_api_key") or system_data.get("gemini_api_keys"):
             needs_save = True
@@ -2985,16 +2996,16 @@ async def finalize_quiz(uid, context, target_message):
         return
 
     if st.get("mode") in ("wait_ai_key", "wait_ai_model", "wait_ai_base"):
-        if uid != ADMIN_ID or message.chat.type != "private":
+        if uid != ADMIN_ID or target_message.chat.type != "private":
             st["mode"] = "done"
             return
         provider = st.get("ai_provider")
         cfg = ai_provider_config(provider)
         if not cfg:
             st["mode"] = "done"
-            await message.reply_text("Unknown provider. Open AI Providers & Assistant again.")
+            await target_message.reply_text("Unknown provider. Open AI Providers & Assistant again.")
             return
-        raw_value = (message.text or "").strip()
+        raw_value = (target_message.text or "").strip()
         if st["mode"] == "wait_ai_key":
             try:
                 if not 12 <= len(raw_value) <= 1000 or any(ch.isspace() for ch in raw_value):
@@ -3002,42 +3013,42 @@ async def finalize_quiz(uid, context, target_message):
                 cfg["encrypted_key"] = encrypt_ai_key(raw_value)
                 ai_assistant_settings()["active_provider"] = provider
                 needs_save = True
-                try: await message.delete()
+                try: await target_message.delete()
                 except Exception: pass
                 st["mode"] = "done"
                 await context.bot.send_message(ADMIN_ID, f"API key securely saved for {cfg['label']}. The key message was deleted when Telegram allowed it.", reply_markup=ai_manager_keyboard())
             except Exception as exc:
-                try: await message.delete()
+                try: await target_message.delete()
                 except Exception: pass
                 logger.warning("Provider key save failed (%s)", exc.__class__.__name__)
                 await context.bot.send_message(ADMIN_ID, "Could not save that key. Check cryptography installation and try again.")
             return
         if st["mode"] == "wait_ai_model":
             if not 1 <= len(raw_value) <= 120:
-                await message.reply_text("Send a model name up to 120 characters.")
+                await target_message.reply_text("Send a model name up to 120 characters.")
                 return
             cfg["model"] = raw_value
         else:
             if not raw_value and cfg["provider"] != "custom":
-                await message.reply_text("Send an HTTPS API base URL.")
+                await target_message.reply_text("Send an HTTPS API base URL.")
                 return
             if raw_value and (not raw_value.startswith("https://") or len(raw_value) > 300):
-                await message.reply_text("Only HTTPS API base URLs up to 300 characters are accepted.")
+                await target_message.reply_text("Only HTTPS API base URLs up to 300 characters are accepted.")
                 return
             cfg["base_url"] = raw_value.rstrip("/")
         needs_save = True
         st["mode"] = "done"
-        await message.reply_text(f"Saved {cfg['label']} settings.", reply_markup=ai_manager_keyboard())
+        await target_message.reply_text(f"Saved {cfg['label']} settings.", reply_markup=ai_manager_keyboard())
         return
 
     if st.get("mode") == "wait_assistant_prompt":
-        prompt = normalize(message.text or "")
-        if message.chat.type != "private" or (uid != ADMIN_ID and not ai_assistant_settings().get("public_enabled")):
+        prompt = normalize(target_message.text or "")
+        if target_message.chat.type != "private" or (uid != ADMIN_ID and not ai_assistant_settings().get("public_enabled")):
             st["mode"] = "done"
-            await message.reply_text("Horticulture Master Assistant is available only in private chat when enabled.")
+            await target_message.reply_text("Horticulture Master Assistant is available only in private chat when enabled.")
             return
         if not prompt or len(prompt) > 2000:
-            await message.reply_text("Send a horticulture question from 1 to 2,000 characters.")
+            await target_message.reply_text("Send a horticulture question from 1 to 2,000 characters.")
             return
         st["mode"] = "done"
         await answer_with_ai(update, prompt)
@@ -3122,7 +3133,7 @@ async def finalize_quiz(uid, context, target_message):
         track_msg(uid, msg.message_id)
 
 ANIMATION_EVENTS = {
-    "start": "Bot start screen", "welcome": "Welcome message", "quiz_start": "Quiz start",
+    "start": "Bot start screen", "welcome": "Welcome target_message", "quiz_start": "Quiz start",
     "correct": "Correct answer", "wrong": "Wrong answer", "quiz_complete": "Quiz completion",
     "leaderboard": "Leaderboard", "prime": "Prime activation", "achievement": "Achievement unlock",
     "referral": "Referral reward", "daily_bonus": "Daily bonus", "report_card": "Report card",
@@ -5894,7 +5905,7 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id):
     """Generate quiz with Gemini + light progress animation."""
     global needs_save
     if not HAS_GEMINI:
-        await context.bot.send_message(chat_id, "❌ `google-generativeai` library not installed on server.\nRun: `pip install google-generativeai`")
+        await context.bot.send_message(chat_id, "❌ Google Gen AI SDK is unavailable. Install the updated requirements.txt (google-genai>=3.8.0).")
         return
     key = ai_provider_key("gemini")
     if not key:
@@ -5915,13 +5926,9 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id):
     await asyncio.sleep(0.6)
 
     try:
-        genai.configure(api_key=key)
-        # Prefer faster flash model; fall back gracefully
-        model_name = (ai_provider_config("gemini") or {}).get("model") or "gemini-2.5-flash"
-        try:
-            model = genai.GenerativeModel(model_name)
-        except Exception:
-            model = genai.GenerativeModel(model_name)
+        # Use the current Google Gen AI SDK client; model is configurable by admin.
+        model_name = (ai_provider_config("gemini") or {}).get("model") or "gemini-4-hydrogen"
+        client = genai.Client(api_key=key)
 
         prompt = (
             f"Generate exactly {count} high-quality multiple-choice questions for Indian agriculture / horticulture competitive exams "
@@ -5946,8 +5953,12 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id):
         except Exception:
             pass
 
-        response = await asyncio.to_thread(model.generate_content, prompt)
-        text = (response.text or "").strip()
+        response = await asyncio.to_thread(
+            client.models.generate_content,
+            model=model_name,
+            contents=prompt,
+        )
+        text = (getattr(response, "text", None) or "").strip()
 
         try:
             await context.bot.edit_message_text(
@@ -6759,12 +6770,12 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text(
             "📦 *Server install commands*\n\n"
             "```\n"
-            "pip install google-generativeai\n"
+            "pip install --upgrade 'google-genai>=3.8.0'\n"
             "pip install python-telegram-bot==21.6\n"
             "pip install python-docx PyPDF2 pytesseract pillow\n"
             "```\n"
             "On PythonAnywhere: open *Bash* console, run the lines, then restart the bot.\n"
-            "Gemini key: paste in chat via Admin → Gemini API Keys.",
+            "Gemini key: paste in private chat via Admin → Gemini API Keys. It is encrypted and deleted when possible.",
             parse_mode="Markdown",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙", callback_data="admin_gemini_keys")]])
         )
@@ -10116,6 +10127,22 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
 
 
 
+async def setgeminikey_cmd(update, context):
+    """Begin a private, admin-only Gemini key setup; the key arrives in the next message."""
+    uid = update.effective_user.id if update.effective_user else 0
+    chat = update.effective_chat
+    if uid != ADMIN_ID or not chat or chat.type != "private":
+        if update.effective_message:
+            await update.effective_message.reply_text("This command is available only to the bot owner in private chat.")
+        return
+    creation[uid] = {"mode": "wait_ai_key", "ai_provider": "gemini"}
+    await update.effective_message.reply_text(
+        "🔐 Send your Gemini API key in your next private message. "
+        "It will be encrypted in persistent storage and the key message will be deleted when Telegram allows it. "
+        "The bot will never display the saved key."
+    )
+
+
 def main():
     """Render-safe startup: bind PORT first, then run Telegram polling."""
     # 1) Health server FIRST so Render detects an open port
@@ -10225,6 +10252,7 @@ def main():
     app.add_handler(CommandHandler("quizhistory", quizhistory_cmd))
     app.add_handler(CommandHandler("tutor", tutor_cmd))
     app.add_handler(CommandHandler("assistant", assistant_cmd))
+    app.add_handler(CommandHandler("setgeminikey", setgeminikey_cmd))
     app.add_handler(CommandHandler("privacy", privacy_cmd))
     app.add_handler(CommandHandler("deletedata", deletedata_cmd))
     app.add_handler(CommandHandler("backup", backup_cmd))
