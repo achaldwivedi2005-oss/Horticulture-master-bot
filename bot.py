@@ -5328,8 +5328,8 @@ def sync_create_word_report(quiz, session_questions, ranking):
             doc.styles["Normal"].font.size = Pt(int(report_cfg.get("font_size", 11)))
         except Exception:
             pass
-        logo_file = assets.get("main_logo") or None
-        stamp_file = assets.get("verified_signature") or None
+        logo_file = get_document_asset_path("main_logo") or None
+        stamp_file = get_document_asset_path("verified_signature") or None
 
         p_logo = doc.add_paragraph()
         p_logo.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -5339,7 +5339,7 @@ def sync_create_word_report(quiz, session_questions, ranking):
                 r_logo.add_picture(logo_file, width=Inches(2.0))
             except Exception:
                 pass
-        branding_file = assets.get("report_branding")
+        branding_file = get_document_asset_path("report_branding")
         if branding_file and os.path.isfile(branding_file):
             p_branding = doc.add_paragraph()
             p_branding.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -5488,7 +5488,7 @@ def sync_create_word_report(quiz, session_questions, ranking):
             p.add_run("\n")
 
         whatsapp_url = document_url_for_target("word_report", "whatsapp") or document_url_for_target("student_report_card", "whatsapp")
-        qr_path = assets.get("whatsapp_qr")
+        qr_path = get_document_asset_path("whatsapp_qr")
         if qr_path and os.path.isfile(qr_path) and whatsapp_url:
             p_qr = doc.add_paragraph()
             p_qr.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -5680,7 +5680,7 @@ def sync_generate_word_doc(quiz, downloaded_photos):
             doc.styles["Normal"].font.size = Pt(int(cfg.get("font_size", 11)))
         except Exception:
             pass
-        logo_file = assets.get("main_logo") or None
+        logo_file = get_document_asset_path("main_logo") or None
         if logo_file and os.path.isfile(logo_file):
             p_logo = doc.add_paragraph()
             p_logo.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -5728,7 +5728,7 @@ def sync_generate_word_doc(quiz, downloaded_photos):
         final = doc.add_paragraph()
         final.alignment = WD_ALIGN_PARAGRAPH.CENTER
         whatsapp_url = document_url_for_target("word_question_bank", "whatsapp")
-        qr_path = assets.get("whatsapp_qr")
+        qr_path = get_document_asset_path("whatsapp_qr")
         if qr_path and whatsapp_url:
             add_hyperlinked_picture(final, qr_path, Inches(1.8), whatsapp_url)
         caption = cfg.get("qr_caption", "Join Horticulture Master Official WhatsApp Group")
@@ -5742,7 +5742,7 @@ def sync_generate_word_doc(quiz, downloaded_photos):
             p_click = doc.add_paragraph()
             p_click.alignment = WD_ALIGN_PARAGRAPH.CENTER
             add_hyperlink(p_click, "Click to Join WhatsApp", whatsapp_url)
-        signature = assets.get("question_signature")
+        signature = get_document_asset_path("question_signature")
         if signature and os.path.isfile(signature):
             p_sig = doc.add_paragraph()
             p_sig.alignment = WD_ALIGN_PARAGRAPH.RIGHT
@@ -5782,7 +5782,7 @@ def sync_generate_pdf_question_bank(quiz):
         title_style = ParagraphStyle("HMPTitle", parent=styles["Title"], fontName=cfg.get("font", "Helvetica"), fontSize=int(cfg.get("font_size", 11)) + 12, textColor=colors.HexColor(heading_hex), alignment=TA_CENTER, spaceAfter=12)
         body_style = ParagraphStyle("HMPBody", parent=styles["BodyText"], fontName=cfg.get("font", "Helvetica"), fontSize=int(cfg.get("font_size", 11)), textColor=colors.HexColor(body_hex), leading=int(cfg.get("font_size", 11)) * 1.35, spaceAfter=5)
         story = []
-        logo = assets.get("main_logo")
+        logo = get_document_asset_path("main_logo")
         if logo and os.path.isfile(logo):
             logo_flowable = RLImage(logo, width=1.5*inch, height=1.5*inch, kind="proportional")
             logo_flowable.hAlign = "CENTER"
@@ -5809,7 +5809,7 @@ def sync_generate_pdf_question_bank(quiz):
         story.append(Spacer(1, 0.8*inch))
         story.append(Paragraph("Join Horticulture Master", ParagraphStyle("JoinTitle", parent=title_style, fontSize=16)))
         whatsapp_url = document_url_for_target("pdf_question_bank", "whatsapp")
-        qr_path = assets.get("whatsapp_qr")
+        qr_path = get_document_asset_path("whatsapp_qr")
         if qr_path and os.path.isfile(qr_path):
             class ClickableImage(RLImage):
                 def __init__(self, filename, url, size):
@@ -5826,7 +5826,7 @@ def sync_generate_pdf_question_bank(quiz):
         if whatsapp_url:
             story.append(Paragraph(f"<link href='{escape(whatsapp_url)}' color='blue'>{caption}</link>", ParagraphStyle("QRCapt", parent=body_style, alignment=TA_CENTER)))
             story.append(Paragraph(f"<link href='{escape(whatsapp_url)}' color='blue'>Click to Join WhatsApp</link>", ParagraphStyle("QRLink", parent=body_style, alignment=TA_CENTER)))
-        signature = assets.get("question_signature")
+        signature = get_document_asset_path("question_signature")
         if signature and os.path.isfile(signature):
             sig = RLImage(signature, width=1.4*inch, height=0.5*inch, kind="proportional")
             sig.hAlign = "RIGHT"
