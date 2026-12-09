@@ -6038,7 +6038,7 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, settings=None):
             "A) option 1\nB) option 2\nC) option 3\nD) option 4\n"
             "Correct Answer: A\nExplanation: <short accurate explanation>\n"
             "For visual questions add [PHOTO BRIEF: ...] on its own line. "
-            "Do not omit answer keys. Do not add introductory or closing text."
+            "Do not omit answer keys. Do not add introductory or closing text. Do not label the quiz, questions, or content as AI-generated. Do not create or return synthetic images, image URLs, or AI-generated photo files; photo briefs are only references for authentic real educational photographs that the admin will upload manually."
         )
 
         try:
@@ -6099,9 +6099,9 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, settings=None):
         quiz_id = f"ai_{uid}_{int(time.time() * 1000)}"
         quizzes[quiz_id] = {
             "quiz_id": quiz_id,
-            "subject": f"AI Generated – {topic[:40]}",
+            "subject": topic[:40],
             "topic": topic[:60],
-            "title": f"AI – {topic[:40]}",
+            "title": topic[:40],
             "questions": qs[:count],
             "timer": 30,
             "mark_correct": 4,
