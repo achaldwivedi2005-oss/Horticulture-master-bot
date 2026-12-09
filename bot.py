@@ -9230,13 +9230,27 @@ createEffects();loadHome();
             with self._db() as db:
                 profile_row=db.execute("SELECT data FROM users WHERE uid=?",(uid,)).fetchone()
                 prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
+                snow_row=db.execute("SELECT data FROM system WHERE key='miniapp_snow'").fetchone(); stars_row=db.execute("SELECT data FROM system WHERE key='miniapp_stars'").fetchone()
             miniapp_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
             try: profile=json.loads(profile_row["data"] or "{}") if profile_row else {}
             except Exception: profile={}
             phone = str(profile.get("phone_number") or "")
             phone_verified = bool(profile.get("phone_verified") and phone)
             phone_masked = ("•••• " + phone[-4:]) if phone_verified and len(phone) >= 4 else ""
-            self._json(200, {"name": profile.get("name") or user.get("first_name", "Student"), "streak": int(profile.get("streak",0) or 0), "xp": int(profile.get("xp",0) or 0), "played": int(profile.get("played",0) or 0), "last_study_date": profile.get("last_study_date",""), "phone_verified": phone_verified, "phone_masked": phone_masked, "miniapp_prime": miniapp_prime, "effects": {"snow": (lambda x: x != "0")(str((lambda r: r["data"] if r else "1")(db.execute("SELECT data FROM system WHERE key='miniapp_snow'").fetchone()))), "stars": (lambda x: x != "0")(str((lambda r: r["data"] if r else "1")(db.execute("SELECT data FROM system WHERE key='miniapp_stars'").fetchone())))}, "admin": self._is_admin(user), "modules": ["Home", "Take Quiz", "Full-Length Mock Test", "Practice", "Profile", "Leaderboard", "Horticulture News", "Digital Library", "Prime Membership", "🌟 Gallery", "Achievements", "My Certificates", "Support"]}); return
+            self._json(200, {"name": profile.get("name") or user.get("first_name", "Student"), "streak": int(profile.get("streak",0) or 0), "xp": int(profile.get("xp",0) or 0), "played": int(profile.get("played",0) or 0), "last_study_date": profile.get("last_study_date",""), "phone_verified": phone_verified, "phone_masked": phone_masked, "miniapp_prime": miniapp_prime, "effects": {"snow": not (snow_row and snow_row["data"]=="0"), "stars": not (stars_row and stars_row["data"]=="0")}, "admin": self._is_admin(user), "modules": ["Home", "Take Quiz", "Full-Length Mock Test", "Practice", "Profile", "Leaderboard", "Horticulture News", "Digital Library", "Prime Membership", "🌟 Gallery", "Achievements", "My Certificates", "Support"]}); return
+        if path == "/api/announcements":
+            with self._db() as db: rows=db.execute("SELECT announcement_id,message FROM miniapp_announcements WHERE active=1 ORDER BY sort_order,created_at DESC LIMIT 20").fetchall()
+            self._json(200,{"announcements":[{"id":x["announcement_id"],"message":x["message"]} for x in rows]}); return
+        if path == "/api/admin/miniapp-prime/list":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            with self._db() as db:
+                rows=db.execute("SELECT uid,starts_at,expires_at,status FROM miniapp_prime_members ORDER BY CAST(starts_at AS BIGINT) DESC").fetchall()
+                presence=db.execute("SELECT uid,display_name,username FROM miniapp_presence").fetchall()
+            pmap={str(x["uid"]):x for x in presence}; now=int(time.time()); items=[]
+            for x in rows:
+                p=pmap.get(str(x["uid"])); active=x["status"]=="active" and int(x["expires_at"] or 0)>now
+                items.append({"uid":str(x["uid"]),"name":p["display_name"] if p else "Telegram user","username":p["username"] if p else "","starts_at":int(x["starts_at"] or 0),"expires_at":int(x["expires_at"] or 0),"active":active})
+            self._json(200,{"members":items,"active_count":sum(1 for x in items if x["active"]),"total_count":len(items)}); return
         if path == "/api/gallery":
             with self._db() as db:
                 rows = db.execute("SELECT entry_id,owner_uid,visibility,status,data FROM gallery_entries").fetchall()
@@ -9443,6 +9457,23 @@ createEffects();loadHome();
         uid=str(user["id"]); path=urlparse(self.path).path
         try: body=self._body()
         except Exception: self._json(400,{"error":"invalid_json"}); return
+        if path == "/api/admin/announcements/save":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            aid=str(body.get("id") or uuid.uuid4().hex); message=str(body.get("message","")).strip()[:240]; active=1 if body.get("active",True) else 0
+            if not message: self._json(400,{"error":"announcement_required"}); return
+            now=str(int(time.time()))
+            with self._db() as db: db.execute("INSERT INTO miniapp_announcements(announcement_id,message,active,sort_order,created_at,updated_at) VALUES(?,?,?,0,?,?) ON CONFLICT(announcement_id) DO UPDATE SET message=excluded.message,active=excluded.active,updated_at=excluded.updated_at",(aid,message,active,now,now))
+            self._json(200,{"saved":True,"id":aid}); return
+        if path == "/api/admin/announcements/delete":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            with self._db() as db: db.execute("DELETE FROM miniapp_announcements WHERE announcement_id=?",(str(body.get("id","")),))
+            self._json(200,{"deleted":True}); return
+        if path == "/api/admin/effects":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            with self._db() as db:
+                db.execute("INSERT INTO system(key,data) VALUES('miniapp_snow',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",("1" if body.get("snow") else "0",))
+                db.execute("INSERT INTO system(key,data) VALUES('miniapp_stars',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",("1" if body.get("stars") else "0",))
+            self._json(200,{"saved":True,"snow":bool(body.get("snow")),"stars":bool(body.get("stars"))}); return
         if path == "/api/prime/interest":
             name=" ".join(str(user.get(k) or "") for k in ("first_name","last_name")).strip() or "Telegram learner"
             username=str(user.get("username") or "")
