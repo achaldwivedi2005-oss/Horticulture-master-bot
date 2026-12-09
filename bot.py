@@ -6082,19 +6082,30 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
         image_count = 0
         if config.get("attach_photos"):
             scope = config.get("photo_scope", "all")
-            for qi, question in enumerate(qs[:count]):
-                if scope == "occasional" and qi % 3 != 0:
-                    continue
-                found = await _commons_image_for_question(question.get("question", ""))
-                if found:
+            image_semaphore = asyncio.Semaphore(4)
+
+            async def attach_one_image(question):
+                async with image_semaphore:
+                    found = await _commons_image_for_question(question.get("question", ""))
+                    if not found:
+                        return False
                     question["photo"] = found["url"]
                     question["photo_source"] = "Wikimedia Commons"
                     question["photo_title"] = found.get("title", "")
                     question["photo_credit"] = found.get("artist", "")
                     question["photo_license"] = found.get("license", "")
                     question["photo_source_url"] = found.get("source_url", "")
-                    image_count += 1
-                await asyncio.sleep(0.15)
+                    return True
+
+            selected_questions = [
+                question for qi, question in enumerate(qs[:count])
+                if scope != "occasional" or qi % 3 == 0
+            ]
+            image_results = await asyncio.gather(
+                *(attach_one_image(question) for question in selected_questions),
+                return_exceptions=True
+            )
+            image_count = sum(result is True for result in image_results)
 
         quiz_id = f"ai_{uid}_{int(time.time() * 1000)}"
         quizzes[quiz_id] = {
@@ -8062,12 +8073,12 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data == "ai_fmt_all":
         if uid != ADMIN_ID: return
         st = creation.setdefault(uid, {})
-        st["ai_formats"] = ["direct","statement","matching","assertion","four_statement","unique"]
-        query.data = "ai_level|__refresh__"
+        all_formats = ["direct","statement","matching","assertion","four_statement","unique"]
+        st["ai_formats"] = [] if st.get("ai_formats") == all_formats else all_formats[:]
         labels = [("direct","Direct Questions"),("statement","Statement-based"),("matching","Matching Questions"),
                   ("assertion","Assertion & Reason"),("four_statement","Four-statement (select correct)"),("unique","New / Unique Format")]
-        buttons = [[InlineKeyboardButton("☑ " + label, callback_data=f"ai_fmt|{k}")] for k,label in labels]
-        buttons += [[InlineKeyboardButton("☑ All Formats", callback_data="ai_fmt_all")],
+        buttons = [[InlineKeyboardButton(("☑ " if k in st["ai_formats"] else "☐ ") + label, callback_data=f"ai_fmt|{k}")] for k,label in labels]
+        buttons += [[InlineKeyboardButton(("☑ " if len(st["ai_formats"]) == len(all_formats) else "☐ ") + "All Formats", callback_data="ai_fmt_all")],
                     [InlineKeyboardButton("➡ Continue", callback_data="ai_formats_done")],
                     [InlineKeyboardButton("❌ Cancel", callback_data="mainmenu")]]
         await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(buttons))
