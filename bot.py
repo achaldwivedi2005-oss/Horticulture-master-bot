@@ -24,6 +24,7 @@ Major upgrades:
 import os
 import re
 import json
+import base64
 import time
 import asyncio
 import random
@@ -3154,6 +3155,7 @@ DOCUMENT_TYPES = {
 }
 DEFAULT_DOCUMENT_SETTINGS = {
     "assets": {"main_logo": "", "whatsapp_qr": "", "question_signature": "", "report_branding": "", "verified_signature": ""},
+    "asset_data": {},  # Base64 originals persist in the database across Render redeploys.
     "links": [
         {"title": "WhatsApp Group", "url": WHATSAPP_LINK, "targets": ["word_question_bank", "pdf_question_bank", "word_report", "student_report_card"], "enabled": True},
         {"title": "Telegram Channel", "url": CHANNEL_LINK, "targets": ["word_report", "student_report_card"], "enabled": True},
@@ -3175,6 +3177,7 @@ def get_document_settings():
         if key not in current:
             current[key] = copy.deepcopy(value)
     current.setdefault("assets", {})
+    current.setdefault("asset_data", {})
     for key, value in DEFAULT_DOCUMENT_SETTINGS["assets"].items():
         current["assets"].setdefault(key, value)
     current.setdefault("types", {})
@@ -3189,6 +3192,45 @@ def get_document_settings():
         report_cfg["title"] = DEFAULT_DOCUMENT_SETTINGS["types"]["word_report"]["title"]
         needs_save = True
     return current
+
+def get_document_asset_path(slot):
+    """Return a usable asset file, restoring it from database storage after redeploys."""
+    global needs_save
+    settings = get_document_settings()
+    assets = settings.setdefault("assets", {})
+    asset_data = settings.setdefault("asset_data", {})
+    saved_path = assets.get(slot, "")
+    if saved_path and os.path.isfile(saved_path):
+        if slot not in asset_data:
+            try:
+                with open(saved_path, "rb") as source:
+                    raw = source.read()
+                ext = os.path.splitext(saved_path)[1] or ".png"
+                asset_data[slot] = {"data": base64.b64encode(raw).decode("ascii"), "ext": ext}
+                needs_save = True
+            except OSError:
+                pass
+        return saved_path
+    stored = asset_data.get(slot) or {}
+    encoded = stored.get("data", "") if isinstance(stored, dict) else ""
+    if not encoded:
+        return ""
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        ext = stored.get("ext", ".png")
+        if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+            ext = ".png"
+        target_dir = os.path.join(RENDER_DISK_PATH, "document_assets")
+        os.makedirs(target_dir, exist_ok=True)
+        target = os.path.join(target_dir, slot + ext)
+        with open(target, "wb") as output:
+            output.write(raw)
+        assets[slot] = target
+        needs_save = True
+        return target
+    except Exception as exc:
+        logger.error("Could not restore document asset %s: %s", slot, exc)
+        return ""
 
 def document_customizer_keyboard():
     rows = [[InlineKeyboardButton(f"📄 {label}", callback_data=f"doc_type|{key}")] for key, label in DOCUMENT_TYPES.items()]
@@ -3578,7 +3620,12 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "wb") as asset_file:
                 asset_file.write(data_bytes)
-            get_document_settings()["assets"][slot] = path
+            settings = get_document_settings()
+            settings["assets"][slot] = path
+            settings.setdefault("asset_data", {})[slot] = {
+                "data": base64.b64encode(data_bytes).decode("ascii"),
+                "ext": ext,
+            }
             st["mode"] = "done"
             needs_save = True
             await message.reply_text(f"Saved original image for {slot.replace('_', ' ')}.", reply_markup=document_customizer_keyboard())
@@ -5498,14 +5545,10 @@ def sync_create_student_report_card(uid):
         header.text = cfg.get("header", "Horticulture Master Prime")
         header.alignment = WD_ALIGN_PARAGRAPH.CENTER
         header.runs[0].font.color.rgb = RGBColor.from_string(accent)
-        logo = assets.get("main_logo")
+        logo = get_document_asset_path("main_logo")
         if logo and os.path.isfile(logo):
             p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p.add_run().add_picture(logo, width=Inches(1.6))
-        branding = assets.get("report_branding")
-        if branding and os.path.isfile(branding):
-            p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            p.add_run().add_picture(branding, width=Inches(4.6))
         title = doc.add_paragraph(); title.alignment = WD_ALIGN_PARAGRAPH.CENTER
         run = title.add_run(cfg.get("title", "Student Report Card")); run.bold = True
         run.font.size = Pt(int(cfg.get("font_size", 11)) + 12); run.font.color.rgb = RGBColor.from_string(accent)
@@ -5550,7 +5593,7 @@ def sync_create_student_report_card(uid):
             doc.add_paragraph("Question level answers, skipped questions, and explanations are available in the Quiz History XLSX export.")
         doc.add_page_break()
         doc.add_heading("Connect with Horticulture Master", level=1)
-        qr_path = assets.get("whatsapp_qr")
+        qr_path = get_document_asset_path("whatsapp_qr")
         whatsapp_url = document_url_for_target("student_report_card", "whatsapp")
         if qr_path and os.path.isfile(qr_path) and whatsapp_url:
             p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -5561,8 +5604,8 @@ def sync_create_student_report_card(uid):
             if link.get("enabled", True) and "student_report_card" in link.get("targets", []):
                 p = doc.add_paragraph(); add_hyperlink(p, link.get("title", "Link"), link.get("url", ""))
         verified = doc.add_paragraph(); verified.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-        verified.add_run("Verified By\nHorticulture Master\n").bold = True
-        verify_image = assets.get("verified_signature")
+        verified.add_run("Verified By\nHorticulture Master Team\n").bold = True
+        verify_image = get_document_asset_path("verified_signature")
         if verify_image and os.path.isfile(verify_image):
             verified.add_run().add_picture(verify_image, width=Inches(1.2))
         if cfg.get("footer"): section.footer.paragraphs[0].text = cfg["footer"]
@@ -7310,13 +7353,13 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data == "doc_assets":
         if uid != ADMIN_ID: return
         settings = get_document_settings()["assets"]
-        slots = [("main_logo", "Main logo"), ("whatsapp_qr", "WhatsApp QR"),
-                 ("question_signature", "Question bank signature"), ("report_branding", "Report card branding image"),
-                 ("verified_signature", "Report card verification image")]
+        slots = [("main_logo", "Main Horticulture Master Logo (top)"), ("whatsapp_qr", "WhatsApp QR"),
+                 ("question_signature", "Question Bank Signature"), ("report_branding", "Report Card Branding Banner"),
+                 ("verified_signature", "Horticulture Master Team Logo (signature area)")]
         buttons = [[InlineKeyboardButton(f"📤 {label} {'✅' if settings.get(key) else '—'}", callback_data=f"doc_asset_upload|{key}"),
                     InlineKeyboardButton("🗑", callback_data=f"doc_asset_delete|{key}")] for key, label in slots]
         buttons.append([InlineKeyboardButton("🔙 Customizer", callback_data="document_customizer")])
-        await query.edit_message_text("🖼 *Original image assets*\nUpload the supplied asset for its named purpose. Files are validated and stored on the persistent disk.", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        await query.edit_message_text("🖼 *Document Branding Assets*\nUpload each logo once. Originals are saved in the database and automatically restored after bot updates or redeployments.\n\n• Main Horticulture Master Logo: top of report card\n• Horticulture Master Team Logo: beside the verification signature\n• Other assets: used in their matching documents.", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
         return
 
     if data.startswith("doc_asset_upload|"):
@@ -7324,7 +7367,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         slot = data.split("|", 1)[1]
         if slot not in DEFAULT_DOCUMENT_SETTINGS["assets"]: return
         creation[uid] = {"mode": "wait_document_asset", "document_asset_slot": slot}
-        await query.edit_message_text(f"Upload the original image for {slot.replace('_', ' ')} as PNG, JPG, or WEBP (maximum 5 MB).", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Cancel", callback_data="doc_assets")]]))
+        purpose = "This appears at the TOP of the report card." if slot == "main_logo" else ("This appears beside the verification signature at the BOTTOM of the report card." if slot == "verified_signature" else "This is reused automatically in matching documents.")
+        await query.edit_message_text(f"Upload the {slot.replace('_', ' ')} as PNG, JPG, or WEBP (maximum 5 MB).\n\n{purpose}\nYou only need to upload it once; it will be kept in database storage across future updates.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Cancel", callback_data="doc_assets")]]))
         return
 
     if data.startswith("doc_asset_delete|"):
@@ -7336,6 +7380,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             except OSError: pass
         if slot in get_document_settings()["assets"]:
             get_document_settings()["assets"][slot] = ""
+        get_document_settings().setdefault("asset_data", {}).pop(slot, None)
         needs_save = True
         query.data = "doc_assets"
         await callback_handler(update, context)
