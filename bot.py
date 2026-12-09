@@ -1780,7 +1780,8 @@ def build_question_photo_caption(question, caption):
     title = re.sub(r"<[^>]+>", "", str(question.get("photo_title") or "")).strip()
     credit = html.unescape(re.sub(r"<[^>]+>", "", str(question.get("photo_credit") or ""))).strip()
     license_name = re.sub(r"<[^>]+>", "", str(question.get("photo_license") or "")).strip()
-    attribution = [f"📷 Source: {source}"]
+    source_url = str(question.get("photo_source_url") or "").strip()
+    attribution = [f"📷 [Image source]({source_url})" if source_url.startswith("https://commons.wikimedia.org/") else f"📷 Source: {source}"]
     if title:
         attribution.append(title[:100])
     if credit:
