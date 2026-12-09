@@ -5429,30 +5429,13 @@ def sync_create_word_report(quiz, session_questions, ranking):
         cell_sig.vertical_alignment = 1
         cell_sig.width = Inches(2.6)
         branding_file = get_document_asset_path("report_branding")
-        credit_table = cell_sig.add_table(rows=1, cols=2)
-        credit_table.autofit = False
-        credit_table.columns[0].width = Inches(1.15)
-        credit_table.columns[1].width = Inches(1.35)
-        brand_cell, credit_cell = credit_table.rows[0].cells
-        brand_cell.width = Inches(1.15)
-        credit_cell.width = Inches(1.35)
-        brand_cell.vertical_alignment = 1
-        credit_cell.vertical_alignment = 1
         if branding_file and os.path.isfile(branding_file):
-            p_brand = brand_cell.paragraphs[0]
+            p_brand = cell_sig.paragraphs[0]
             p_brand.alignment = WD_ALIGN_PARAGRAPH.CENTER
             try:
                 p_brand.add_run().add_picture(branding_file, width=Inches(1.0))
             except Exception:
                 pass
-        p_seal = credit_cell.paragraphs[0]
-        p_seal.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        run_cond = p_seal.add_run("Conducted by\n")
-        run_cond.font.size = Pt(10)
-        run_team = p_seal.add_run("Horticulture Master Team")
-        run_team.font.size = Pt(10)
-        run_team.font.bold = True
-        run_team.font.color.rgb = RGBColor(0, 100, 0)
 
         cell_note = footer_table.rows[0].cells[2]
         set_cell_background(cell_note, "F0F5F1")
