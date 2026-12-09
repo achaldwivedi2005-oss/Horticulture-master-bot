@@ -8430,7 +8430,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.answer("Access denied.",show_alert=True); return
         with connect_database() as db:
             rows=db.execute("SELECT test_id,status,data FROM mock_tests WHERE test_id LIKE ?",("botquiz_"+quiz_id+"_s%",)).fetchall()
-        linked=bool(rows); locked=any(bool(json.loads(x["data"] or "{}").get("is_locked",False)) for x in rows)
+        linked=any(x["status"] in ("published","active","upcoming") for x in rows); locked=any(bool(json.loads(x["data"] or "{}").get("is_locked",False)) for x in rows)
         prime=all(bool(json.loads(x["data"] or "{}").get("prime_only",True)) for x in rows) if rows else True
         buttons=[]
         if not linked: buttons.append([InlineKeyboardButton("➕ Add Test Series to Mini App",callback_data=f"miniappact|{quiz_id}|add")])
