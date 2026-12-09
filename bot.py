@@ -1584,6 +1584,10 @@ def parse_question(block):
     image_tokens = re.findall(r"\[\[HMP_IMAGE_(\d+)\]\]", block)
     if image_tokens:
         block = re.sub(r"\[\[HMP_IMAGE_\d+\]\]", "", block)
+    photo_brief_match = re.search(r"(?im)^\s*\[PHOTO BRIEF:\s*(.*?)\]\s*$", block)
+    photo_brief = photo_brief_match.group(1).strip() if photo_brief_match else ""
+    if photo_brief_match:
+        block = block[:photo_brief_match.start()] + block[photo_brief_match.end():]
     tag_match = re.search(r"(?im)^\s*(?:tag|exam|year)\s*:\s*(.+?)\s*$", block)
     question_tag = tag_match.group(1).strip() if tag_match else ""
     if tag_match:
@@ -1677,14 +1681,16 @@ def parse_question(block):
         options = options[:10]
     if not question or len(options) < 2:
         return None
-    answer_missing = answer_idx == -1
-    if answer_idx == -1 or answer_idx >= len(options):
+    answer_missing = answer_idx < 0 or answer_idx >= len(options)
+    if answer_missing:
         answer_idx = 0
     result = {"question": question, "options": options, "correct": answer_idx, "explanation": explanation}
     if question_tag:
         result["tag"] = question_tag
     if answer_missing:
         result["answer_missing"] = True
+    if photo_brief:
+        result["photo_brief"] = photo_brief
     if custom_timer:
         result["timer"] = custom_timer
     if image_tokens:
@@ -4187,7 +4193,7 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     if total_found > len(qs):
                         msg_txt += f"\n\n⚠️ Limit: max {MAX_QUESTIONS} questions per quiz."
                     if missing_answer_count:
-                        msg_txt += f"\n\n⚠️ {missing_answer_count} imported question(s) have no answer key. They currently default to option A. Review them in Edit Quiz before running."
+                        msg_txt += f"\n\n⚠️ {missing_answer_count} imported question(s) have no answer key. They are flagged and cannot be run until you select the correct option in Edit Quiz → Fix Missing Answers."
                         if filename.endswith(".pdf") and not HAS_FITZ:
                             msg_txt += "\nGreen answer colours in PDFs need PyMuPDF (`pip install PyMuPDF`); upload the PDF again after installing it."
                     m = await message.reply_text(
@@ -4207,7 +4213,7 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     if total_found > len(qs):
                         msg_txt += f"\n\n⚠️ Limit: max {MAX_QUESTIONS} questions per quiz."
                     if missing_answer_count:
-                        msg_txt += f"\n\n⚠️ {missing_answer_count} imported question(s) have no answer key. They currently default to option A. Review them in Edit Quiz before running."
+                        msg_txt += f"\n\n⚠️ {missing_answer_count} imported question(s) have no answer key. They are flagged and cannot be run until you select the correct option in Edit Quiz → Fix Missing Answers."
                         if filename.endswith(".pdf") and not HAS_FITZ:
                             msg_txt += "\nGreen answer colours in PDFs need PyMuPDF (`pip install PyMuPDF`); upload the PDF again after installing it."
                     m = await message.reply_text(msg_txt, parse_mode="Markdown", reply_markup=question_menu())
@@ -4493,11 +4499,24 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # QUIZ ENGINE (unchanged core + referral reward)
 # =========================================================
 
+def quiz_missing_answer_numbers(quiz):
+    """Return 1-based question numbers whose correct answer is absent or invalid."""
+    missing = []
+    for index, item in enumerate(quiz.get("questions", [])):
+        options = item.get("options") or []
+        correct = item.get("correct")
+        if item.get("answer_missing") or not isinstance(correct, int) or correct < 0 or correct >= len(options):
+            missing.append(index + 1)
+    return missing
+
+
 def prepare_quiz_for_run(quiz):
-    """Sanitize questions so Telegram polls never fail."""
+    """Sanitize questions so Telegram polls never fail; never run an unkeyed question."""
     questions = []
     for original in quiz.get("questions", []):
         try:
+            if original.get("answer_missing"):
+                continue
             opts = [str(o).strip()[:100] for o in (original.get("options") or []) if str(o).strip()]
             if len(opts) < 2:
                 continue
@@ -4547,6 +4566,14 @@ async def start_quiz_from_lobby(sid, context, message=None):
         except Exception:
             pass
         group_sessions.pop(sid, None)
+        return
+    missing_answers = quiz_missing_answer_numbers(quiz)
+    if missing_answers:
+        message_text = "⚠️ Quiz start blocked. Correct answers are missing for: " + ", ".join(f"Q{x}" for x in missing_answers[:30]) + ".\nOpen Edit Quiz → Fix Missing Answers, then start again."
+        try:
+            await context.bot.send_message(session["chat_id"], message_text)
+        except Exception:
+            pass
         return
     questions = session.get("questions") or prepare_quiz_for_run(quiz)
     if not questions:
@@ -6053,6 +6080,10 @@ async def send_direct_polls_task(chat_id, quiz_id, context):
     global needs_save
     quiz = quizzes.get(quiz_id)
     if not quiz:
+        return
+    missing_answers = quiz_missing_answer_numbers(quiz)
+    if missing_answers:
+        await context.bot.send_message(chat_id, "⚠️ Direct polls blocked. Correct answers are missing for: " + ", ".join(f"Q{x}" for x in missing_answers[:30]) + ". Fix these in Edit Quiz first.")
         return
     questions = prepare_quiz_for_run(quiz)
     sid = f"d_{int(time.time() * 1000)}_{random.randint(100, 999)}"
@@ -8359,6 +8390,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
         chat_id = int(gid)
+        missing_answers = quiz_missing_answer_numbers(quiz)
+        if missing_answers:
+            await query.edit_message_text("⚠️ Quiz start blocked. Correct answers are missing for: " + ", ".join(f"Q{x}" for x in missing_answers[:30]) + ".\nOpen Edit Quiz → Fix Missing Answers, then share again.")
+            return
         prepared = prepare_quiz_for_run(quiz)
         if not prepared:
             await query.edit_message_text("❌ This quiz has no valid questions (need ≥2 options each).")
@@ -8550,6 +8585,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [InlineKeyboardButton("📕 PDF Question Bank", callback_data=f"eq_dl_pdf|{quiz_id}")],
             [InlineKeyboardButton("🔙 Back to Quiz", callback_data=f"quizview|{quiz_id}")]
         ]
+        missing_answers = quiz_missing_answer_numbers(quiz)
+        if missing_answers:
+            buttons.insert(2, [InlineKeyboardButton(f"⚠️ Fix Missing Answers ({len(missing_answers)})", callback_data=f"eq_missing_answers|{quiz_id}")])
         if uid == ADMIN_ID:
             buttons.insert(2, [InlineKeyboardButton("✂ Split Quiz", callback_data=f"split_choose|{quiz_id}")])
         auto_del_val = int(quiz.get('auto_delete', 0))
@@ -8737,6 +8775,44 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             needs_save = True
         await query.answer("✅ Auto-Delete Updated!")
         await redispatch_callback(update, context, f"editquiz|{quiz_id}")
+        return
+
+    if data.startswith("eq_missing_answers|"):
+        quiz_id = data.split("|", 1)[1]
+        quiz = quizzes.get(quiz_id)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            await query.answer("Access denied.", show_alert=True)
+            return
+        missing = quiz_missing_answer_numbers(quiz)
+        if not missing:
+            await query.edit_message_text("✅ All questions now have a valid answer key.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Edit Quiz", callback_data=f"editquiz|{quiz_id}")]]))
+            return
+        index = missing[0] - 1
+        question = quiz["questions"][index]
+        options = question.get("options", [])
+        rows = [[InlineKeyboardButton(f"{chr(65+i)}. {str(option)[:38]}", callback_data=f"eq_fix_answer|{quiz_id}|{index}|{i}")] for i, option in enumerate(options[:10])]
+        rows.append([InlineKeyboardButton("🔙 Edit Quiz", callback_data=f"editquiz|{quiz_id}")])
+        await query.edit_message_text(f"⚠️ *Fix correct answer*\n\nQuestion {index+1} of {len(quiz['questions'])}:\n{escape_markdown(question.get('question',''))}\n\nChoose the correct option. Remaining: {len(missing)}", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(rows))
+        return
+
+    if data.startswith("eq_fix_answer|"):
+        _, quiz_id, raw_index, raw_answer = data.split("|", 3)
+        quiz = quizzes.get(quiz_id)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            await query.answer("Access denied.", show_alert=True)
+            return
+        try:
+            index, answer = int(raw_index), int(raw_answer)
+            question = quiz["questions"][index]
+            if not 0 <= answer < len(question.get("options", [])):
+                raise ValueError()
+        except (ValueError, IndexError):
+            await query.answer("Invalid question or option.", show_alert=True)
+            return
+        question["correct"] = answer
+        question.pop("answer_missing", None)
+        needs_save = True
+        await redispatch_callback(update, context, f"eq_missing_answers|{quiz_id}")
         return
 
     if data.startswith("eq_spec_q|"):
