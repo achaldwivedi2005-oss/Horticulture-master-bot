@@ -22,6 +22,7 @@ Major upgrades:
 """
 
 import os
+import html
 import re
 import json
 import base64
@@ -1770,6 +1771,27 @@ def parse_many(text):
         deduped.append(q)
 
     return deduped
+
+def build_question_photo_caption(question, caption):
+    """Add readable attribution for web-sourced quiz images without breaking Telegram Markdown."""
+    source = str(question.get("photo_source") or "").strip()
+    if not source:
+        return str(caption)[:1024]
+    title = re.sub(r"<[^>]+>", "", str(question.get("photo_title") or "")).strip()
+    credit = html.unescape(re.sub(r"<[^>]+>", "", str(question.get("photo_credit") or ""))).strip()
+    license_name = re.sub(r"<[^>]+>", "", str(question.get("photo_license") or "")).strip()
+    source_url = str(question.get("photo_source_url") or "").strip()
+    attribution = [f"📷 [Image source]({source_url})" if source_url.startswith("https://commons.wikimedia.org/") else f"📷 Source: {source}"]
+    if title:
+        attribution.append(title[:100])
+    if credit:
+        attribution.append("Author: " + credit[:100])
+    if license_name:
+        attribution.append("License: " + license_name[:60])
+    suffix = "\\n\\n" + " · ".join(attribution)
+    base = str(caption)
+    return (base[:max(0, 1024-len(suffix))] + suffix)[:1024]
+
 
 def clean_markdown_name(name):
     return str(name or "Unknown").replace("*", "").replace("_", "").replace("`", "").replace("[", "").replace("]", "")
@@ -3831,7 +3853,7 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await message.reply_text("❌ Invalid format. Send: USER_ID [mobile]")
         return
 
-    # Admin AI quiz generation
+    # Admin AI quiz generation wizard
     if st.get("mode") == "wait_ai_topic" and uid == ADMIN_ID:
         topic = normalize(message.text or "")
         if not topic:
@@ -3846,10 +3868,21 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not (message.text or "").isdigit():
             await message.reply_text("❌ Please send a number.")
             return
-        count = min(50, max(1, int(message.text)))
-        st["mode"] = "done"
-        await message.reply_text(f"🤖 Generating {count} questions on *{st['ai_topic']}*... Please wait.", parse_mode="Markdown")
-        await generate_ai_quiz(uid, st["ai_topic"], count, context, message.chat_id)
+        st["ai_count"] = min(50, max(1, int(message.text)))
+        st["mode"] = "wait_ai_level"
+        await message.reply_text("🎚 Select question difficulty:", reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("Easy", callback_data="ai_level|Easy"),
+             InlineKeyboardButton("Moderate", callback_data="ai_level|Moderate")],
+            [InlineKeyboardButton("Hard", callback_data="ai_level|Hard"),
+             InlineKeyboardButton("Very Hard", callback_data="ai_level|Very Hard")],
+            [InlineKeyboardButton("ASRB NET", callback_data="ai_level|ASRB NET")],
+            [InlineKeyboardButton("❌ Cancel", callback_data="mainmenu")]
+        ]))
+        return
+
+    if st.get("mode") == "wait_ai_prompt" and uid == ADMIN_ID:
+        st["ai_custom_prompt"] = normalize(message.text or "")[:2500]
+        await finish_ai_quiz_wizard(uid, st, context, message.chat_id)
         return
 
     # Admin set welcome texts
@@ -4514,6 +4547,9 @@ def prepare_quiz_for_run(quiz):
             }
             if original.get("photo"):
                 q["photo"] = original["photo"]
+            for photo_meta in ("photo_source", "photo_title", "photo_credit", "photo_license", "photo_source_url"):
+                if original.get(photo_meta):
+                    q[photo_meta] = original[photo_meta]
             if original.get("timer"):
                 try:
                     q["timer"] = max(5, min(600, int(original["timer"])))
@@ -4659,7 +4695,7 @@ async def send_group_question(sid, context):
                 try:
                     m1 = await context.bot.send_photo(
                         session["chat_id"], q["photo"],
-                        caption=body[:1024], parse_mode="Markdown"
+                        caption=build_question_photo_caption(q, body), parse_mode="Markdown"
                     )
                     session.setdefault("sent_msgs", []).append(m1.message_id)
                 except Exception:
@@ -5901,7 +5937,54 @@ async def generate_pdf_question_bank(quiz, context, chat_id):
 # AI QUIZ CREATOR (Gemini – Admin only)
 # =========================================================
 
-async def generate_ai_quiz(uid, topic, count, context, chat_id):
+async def finish_ai_quiz_wizard(uid, st, context, chat_id):
+    topic = st.get("ai_topic", "")
+    count = int(st.get("ai_count", 10))
+    config = {
+        "level": st.get("ai_level", "Moderate"),
+        "formats": st.get("ai_formats", ["direct"]),
+        "attach_photos": bool(st.get("ai_attach_photos")),
+        "photo_scope": st.get("ai_photo_scope", "none"),
+        "custom_prompt": st.get("ai_custom_prompt", "")
+    }
+    st["mode"] = "done"
+    await context.bot.send_message(chat_id, f"🤖 Starting AI quiz generation: {count} questions · {config['level']}...")
+    await generate_ai_quiz(uid, topic, count, context, chat_id, config)
+
+
+async def _commons_image_for_question(question_text):
+    """Find a relevant freely reusable educational image on Wikimedia Commons."""
+    try:
+        terms = re.sub(r"[^A-Za-z0-9 ]", " ", str(question_text or ""))[:180]
+        terms = " ".join(terms.split()[:12])
+        if not terms: return None
+        params = urllib.parse.urlencode({
+            "action":"query", "generator":"search", "gsrsearch":terms,
+            "gsrnamespace":6, "gsrlimit":5, "prop":"imageinfo",
+            "iiprop":"url|extmetadata", "iiurlwidth":900, "format":"json"
+        })
+        url = "https://commons.wikimedia.org/w/api.php?" + params
+        def fetch():
+            req = urllib.request.Request(url, headers={"User-Agent":"HorticultureMasterBot/1.0 (educational quiz image search)"})
+            with urllib.request.urlopen(req, timeout=8) as response:
+                return json.loads(response.read().decode("utf-8"))
+        data = await asyncio.to_thread(fetch)
+        pages = (data.get("query") or {}).get("pages") or {}
+        for page in pages.values():
+            info = (page.get("imageinfo") or [{}])[0]
+            image_url = info.get("thumburl") or info.get("url")
+            if image_url and re.search(r"\.(jpg|jpeg|png|webp)(\?|$)", image_url, re.I):
+                meta = info.get("extmetadata") or {}
+                return {"url": image_url, "title": page.get("title",""),
+                        "source_url": "https://commons.wikimedia.org/wiki/" + urllib.parse.quote(str(page.get("title","")).replace(" ", "_")),
+                        "license": (meta.get("LicenseShortName") or {}).get("value",""),
+                        "artist": (meta.get("Artist") or {}).get("value","")}
+    except Exception as exc:
+        logger.info("Commons image lookup skipped: %s", exc)
+    return None
+
+
+async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
     """Generate quiz with Gemini + light progress animation."""
     global needs_save
     if not HAS_GEMINI:
@@ -5930,18 +6013,29 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id):
         model_name = (ai_provider_config("gemini") or {}).get("model") or "gemini-4-hydrogen"
         client = genai.Client(api_key=key)
 
+        config = config or {}
+        level = config.get("level", "Moderate")
+        formats = config.get("formats") or ["direct"]
+        format_guide = {
+            "direct": "Direct conceptual/factual MCQs.",
+            "statement": "Statement-based MCQs with numbered statements and options selecting the correct combination.",
+            "matching": "Match List-I with List-II; options must represent pair combinations.",
+            "assertion": "Assertion (A) and Reason (R), with standard four assertion-reason answer choices.",
+            "four_statement": "Exactly four numbered statements; options identify which statements are correct.",
+            "unique": "A fresh competitive-exam style such as sequence/order, odd-one-out, identify-the-correct-pair, case/application, or multi-concept MCQ."
+        }
+        chosen_formats = "\\n".join("- " + format_guide.get(x, x) for x in formats)
+        custom = str(config.get("custom_prompt") or "").strip()
         prompt = (
-            f"Generate exactly {count} high-quality multiple-choice questions for Indian agriculture / horticulture competitive exams "
-            f"(ICAR, state agriculture exams) on the topic: '{topic}'.\n\n"
-            "For EACH question use this EXACT format:\n"
-            "Q1. <question text>\n"
-            "A) option1\n"
-            "B) option2\n"
-            "C) option3\n"
-            "D) option4\n"
-            "Correct Answer: A\n"
-            "Explanation: <short explanation>\n\n"
-            "Do not add any other text. Make questions realistic and useful for students."
+            f"Generate exactly {count} rigorous MCQs for Indian agriculture/horticulture competitive exams on '{topic}'.\n"
+            f"Difficulty: {level}. ASRB NET means advanced, research-oriented, technically precise questions.\n"
+            f"Use these selected formats and distribute them across the quiz: {', '.join(formats)}.\n{chosen_formats}\n"
+            "Rotate formats; do not make every question direct unless only direct is selected.\n"
+            "For each question use Q1. ... then A) ... D) ..., Correct Answer: A, Explanation: ... .\n"
+            "For statement/matching/assertion formats, preserve the complete statements/lists and provide four plausible options.\n"
+            "Exactly one unambiguous correct answer per question. Do not guess facts, repeat questions, or invent citations.\n"
+            "Do not add image markup or non-question commentary.\n"
+            + (f"Additional admin instructions: {custom}\\n" if custom else "")
         )
 
         try:
@@ -5985,6 +6079,35 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id):
                 await context.bot.send_message(chat_id, "❌ AI returned unparseable text. Try again.")
             return
 
+        # Attach relevant images sourced from Wikimedia Commons only when requested.
+        image_count = 0
+        if config.get("attach_photos"):
+            scope = config.get("photo_scope", "all")
+            image_semaphore = asyncio.Semaphore(4)
+
+            async def attach_one_image(question):
+                async with image_semaphore:
+                    found = await _commons_image_for_question(question.get("question", ""))
+                    if not found:
+                        return False
+                    question["photo"] = found["url"]
+                    question["photo_source"] = "Wikimedia Commons"
+                    question["photo_title"] = found.get("title", "")
+                    question["photo_credit"] = found.get("artist", "")
+                    question["photo_license"] = found.get("license", "")
+                    question["photo_source_url"] = found.get("source_url", "")
+                    return True
+
+            selected_questions = [
+                question for qi, question in enumerate(qs[:count])
+                if scope != "occasional" or qi % 3 == 0
+            ]
+            image_results = await asyncio.gather(
+                *(attach_one_image(question) for question in selected_questions),
+                return_exceptions=True
+            )
+            image_count = sum(result is True for result in image_results)
+
         quiz_id = f"ai_{uid}_{int(time.time() * 1000)}"
         quizzes[quiz_id] = {
             "quiz_id": quiz_id,
@@ -6013,7 +6136,10 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id):
                 text=(
                     f"✅ *AI Quiz Created Successfully!*\n\n"
                     f"📚 Topic: *{escape_markdown(topic)}*\n"
-                    f"❓ Questions: *{len(qs[:count])}*\n\n"
+                    f"❓ Questions: *{len(qs[:count])}*\n"
+                    f"🎚 Level: *{escape_markdown(level)}*\n"
+                    f"🧩 Formats: *{escape_markdown(', '.join(formats))}*\n"
+                    f"🖼️ Internet images attached: *{image_count}*\n\n"
                     f"You can now edit or share it from My Quizzes."
                 ),
                 parse_mode="Markdown",
@@ -7906,6 +8032,101 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode="Markdown",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="admin_control")]])
         )
+        return
+
+    # AI Quiz Creator wizard callbacks
+    if data.startswith("ai_level|"):
+        if uid != ADMIN_ID: return
+        st = creation.setdefault(uid, {})
+        st["ai_level"] = data.split("|", 1)[1]
+        st["ai_formats"] = []
+        st["mode"] = "wait_ai_formats"
+        labels = [
+            ("direct", "Direct Questions"), ("statement", "Statement-based"),
+            ("matching", "Matching Questions"), ("assertion", "Assertion & Reason"),
+            ("four_statement", "Four-statement (select correct)"),
+            ("unique", "New / Unique Format")
+        ]
+        buttons = [[InlineKeyboardButton(("☑ " if k in st["ai_formats"] else "☐ ") + label,
+                    callback_data=f"ai_fmt|{k}")] for k, label in labels]
+        buttons.append([InlineKeyboardButton("☑ All Formats", callback_data="ai_fmt_all")])
+        buttons.append([InlineKeyboardButton("➡ Continue", callback_data="ai_formats_done")])
+        buttons.append([InlineKeyboardButton("❌ Cancel", callback_data="mainmenu")])
+        await query.edit_message_text("🧩 Select one or more question formats (tap to tick):", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("ai_fmt|"):
+        if uid != ADMIN_ID: return
+        st = creation.setdefault(uid, {})
+        key = data.split("|", 1)[1]
+        selected = st.setdefault("ai_formats", [])
+        if key in selected: selected.remove(key)
+        else: selected.append(key)
+        labels = [("direct","Direct Questions"),("statement","Statement-based"),("matching","Matching Questions"),
+                  ("assertion","Assertion & Reason"),("four_statement","Four-statement (select correct)"),("unique","New / Unique Format")]
+        buttons = [[InlineKeyboardButton(("☑ " if k in selected else "☐ ") + label, callback_data=f"ai_fmt|{k}")] for k,label in labels]
+        buttons += [[InlineKeyboardButton("☑ All Formats" if len(selected)==len(labels) else "□ All Formats", callback_data="ai_fmt_all")],
+                    [InlineKeyboardButton("➡ Continue", callback_data="ai_formats_done")],
+                    [InlineKeyboardButton("❌ Cancel", callback_data="mainmenu")]]
+        await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data == "ai_fmt_all":
+        if uid != ADMIN_ID: return
+        st = creation.setdefault(uid, {})
+        all_formats = ["direct","statement","matching","assertion","four_statement","unique"]
+        st["ai_formats"] = [] if st.get("ai_formats") == all_formats else all_formats[:]
+        labels = [("direct","Direct Questions"),("statement","Statement-based"),("matching","Matching Questions"),
+                  ("assertion","Assertion & Reason"),("four_statement","Four-statement (select correct)"),("unique","New / Unique Format")]
+        buttons = [[InlineKeyboardButton(("☑ " if k in st["ai_formats"] else "☐ ") + label, callback_data=f"ai_fmt|{k}")] for k,label in labels]
+        buttons += [[InlineKeyboardButton(("☑ " if len(st["ai_formats"]) == len(all_formats) else "☐ ") + "All Formats", callback_data="ai_fmt_all")],
+                    [InlineKeyboardButton("➡ Continue", callback_data="ai_formats_done")],
+                    [InlineKeyboardButton("❌ Cancel", callback_data="mainmenu")]]
+        await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data == "ai_formats_done":
+        if uid != ADMIN_ID: return
+        st = creation.setdefault(uid, {})
+        if not st.get("ai_formats"):
+            await query.answer("Select at least one format.", show_alert=True); return
+        st["mode"] = "wait_ai_photos"
+        await query.edit_message_text("📷 Attach relevant images from the internet?", reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("✅ Yes", callback_data="ai_photos|yes"), InlineKeyboardButton("❌ No", callback_data="ai_photos|no")],
+            [InlineKeyboardButton("Cancel", callback_data="mainmenu")]]))
+        return
+
+    if data.startswith("ai_photos|"):
+        if uid != ADMIN_ID: return
+        st = creation.setdefault(uid, {})
+        st["ai_attach_photos"] = data.endswith("|yes")
+        if st["ai_attach_photos"]:
+            st["mode"] = "wait_ai_photo_scope"
+            await query.edit_message_text("🖼️ Where should images be attached?", reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("All Questions", callback_data="ai_photo_scope|all")],
+                [InlineKeyboardButton("Occasionally (selected questions)", callback_data="ai_photo_scope|occasional")],
+                [InlineKeyboardButton("Back", callback_data="ai_formats_done")]]))
+        else:
+            st["ai_photo_scope"] = "none"
+            st["mode"] = "wait_ai_prompt"
+            await query.edit_message_text("✍️ Optional custom prompt / instructions. Send text, or tap Skip & Generate.",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⏭ Skip & Generate", callback_data="ai_prompt_skip")]]))
+        return
+
+    if data.startswith("ai_photo_scope|"):
+        if uid != ADMIN_ID: return
+        st = creation.setdefault(uid, {})
+        st["ai_photo_scope"] = data.split("|",1)[1]
+        st["mode"] = "wait_ai_prompt"
+        await query.edit_message_text("✍️ Optional custom prompt / instructions. Send text, or tap Skip & Generate.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⏭ Skip & Generate", callback_data="ai_prompt_skip")]]))
+        return
+
+    if data == "ai_prompt_skip":
+        if uid != ADMIN_ID: return
+        st = creation.setdefault(uid, {})
+        st["ai_custom_prompt"] = ""
+        await finish_ai_quiz_wizard(uid, st, context, query.message.chat_id)
         return
 
     # AI Quiz start
