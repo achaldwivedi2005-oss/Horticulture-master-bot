@@ -5985,7 +5985,7 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, settings=None):
         return
     key = ai_provider_key("gemini")
     if not key:
-        await context.bot.send_message(chat_id, "❌ Gemini API key not set. Go to Admin Control → Set Gemini Key.")
+        await context.bot.send_message(chat_id, "❌ Gemini API key not set. Open Admin Control → AI Providers & Assistant → Gemini → Set / Replace API Key, then send the key in this private chat.")
         return
 
     # Light animation frames
