@@ -584,6 +584,7 @@ async def init_db():
         c.execute("CREATE TABLE IF NOT EXISTS gallery_audit (audit_id INTEGER PRIMARY KEY AUTOINCREMENT, entry_id TEXT, actor_uid TEXT NOT NULL, action TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)")
         c.execute("CREATE TABLE IF NOT EXISTS gallery_publications (publication_id TEXT PRIMARY KEY, entry_id TEXT NOT NULL, destination TEXT NOT NULL, chat_id TEXT, message_id INTEGER, scheduled_at TEXT, status TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL)")
         c.execute("CREATE TABLE IF NOT EXISTS gallery_consents (consent_id TEXT PRIMARY KEY, entry_id TEXT NOT NULL, subject_uid TEXT NOT NULL, consent_status TEXT NOT NULL, recorded_at TEXT NOT NULL, revoked_at TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS miniapp_prime_members (uid TEXT PRIMARY KEY, starts_at TEXT NOT NULL, expires_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active')")
         c.execute("CREATE TABLE IF NOT EXISTS mock_tests (test_id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'draft', starts_at TEXT, data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
         c.execute("CREATE TABLE IF NOT EXISTS mock_attempts (attempt_id TEXT PRIMARY KEY, test_id TEXT NOT NULL, uid TEXT NOT NULL, started_at TEXT NOT NULL, deadline_at TEXT NOT NULL, submitted_at TEXT, status TEXT NOT NULL, answers_json TEXT NOT NULL, result_json TEXT)")
         c.execute("CREATE TABLE IF NOT EXISTS mock_error_bank (error_id TEXT PRIMARY KEY, uid TEXT NOT NULL, test_id TEXT NOT NULL, attempt_id TEXT NOT NULL, question_id TEXT NOT NULL, question_json TEXT NOT NULL, user_answer TEXT, correct_answer TEXT, created_at TEXT NOT NULL)")
@@ -9224,13 +9225,16 @@ createSnow();loadHome();
             self._json(401, {"error": "invalid_or_expired_init_data"}); return
         uid = str(user["id"])
         if path == "/api/dashboard":
-            with self._db() as db: profile_row=db.execute("SELECT data FROM users WHERE uid=?",(uid,)).fetchone()
+            with self._db() as db:
+                profile_row=db.execute("SELECT data FROM users WHERE uid=?",(uid,)).fetchone()
+                prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
+            miniapp_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
             try: profile=json.loads(profile_row["data"] or "{}") if profile_row else {}
             except Exception: profile={}
             phone = str(profile.get("phone_number") or "")
             phone_verified = bool(profile.get("phone_verified") and phone)
             phone_masked = ("•••• " + phone[-4:]) if phone_verified and len(phone) >= 4 else ""
-            self._json(200, {"name": profile.get("name") or user.get("first_name", "Student"), "streak": int(profile.get("streak",0) or 0), "xp": int(profile.get("xp",0) or 0), "played": int(profile.get("played",0) or 0), "last_study_date": profile.get("last_study_date",""), "phone_verified": phone_verified, "phone_masked": phone_masked, "admin": self._is_admin(user), "modules": ["Home", "Take Quiz", "Full-Length Mock Test", "Practice", "Profile", "Leaderboard", "Horticulture News", "Digital Library", "Prime Membership", "🌟 Gallery", "Achievements", "My Certificates", "Support"]}); return
+            self._json(200, {"name": profile.get("name") or user.get("first_name", "Student"), "streak": int(profile.get("streak",0) or 0), "xp": int(profile.get("xp",0) or 0), "played": int(profile.get("played",0) or 0), "last_study_date": profile.get("last_study_date",""), "phone_verified": phone_verified, "phone_masked": phone_masked, "miniapp_prime": miniapp_prime, "admin": self._is_admin(user), "modules": ["Home", "Take Quiz", "Full-Length Mock Test", "Practice", "Profile", "Leaderboard", "Horticulture News", "Digital Library", "Prime Membership", "🌟 Gallery", "Achievements", "My Certificates", "Support"]}); return
         if path == "/api/gallery":
             with self._db() as db:
                 rows = db.execute("SELECT entry_id,owner_uid,visibility,status,data FROM gallery_entries").fetchall()
@@ -9382,8 +9386,9 @@ createSnow();loadHome();
             with self._db() as db:
                 rows=db.execute("SELECT test_id,status,data FROM mock_tests"+("" if admin_path else " WHERE status IN ('published','active','upcoming')")).fetchall()
                 lock_rows=db.execute("SELECT category,locked FROM test_series_category_locks").fetchall()
+                prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
             locks={str(x["category"]):bool(x["locked"]) for x in lock_rows}; items=[]
-            is_prime=bool(premium_members.get(uid,{}).get("status")=="active")
+            is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
             for row in rows:
                 item=json.loads(row["data"]); kind=item.get("test_type","full_mock"); category=item.get("series_category","")
                 if not admin_path and (kind!=wanted or (kind=="test_series" and locks.get(category,False))): continue
@@ -9398,8 +9403,9 @@ createSnow();loadHome();
             with self._db() as db:
                 rows=db.execute("SELECT test_id,data FROM mock_tests WHERE status IN ('published','active','upcoming')").fetchall()
                 lock_rows=db.execute("SELECT category,locked FROM test_series_category_locks").fetchall()
+                prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
             locks={str(x["category"]):bool(x["locked"]) for x in lock_rows}; items=[]
-            is_prime=bool(premium_members.get(uid,{}).get("status")=="active")
+            is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
             for row in rows:
                 item=json.loads(row["data"])
                 if item.get("test_type")!="test_series" or locks.get(item.get("series_category",""),False): continue
@@ -9531,6 +9537,18 @@ createSnow();loadHome();
                     tid=uuid.uuid4().hex; status="draft"
                     db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,'draft',?,?,?)",(tid,json.dumps(data,ensure_ascii=False),now,now))
             self._json(200 if path.endswith("/update") else 201,{"test_id":tid,"status":status,"questions":len(questions)}); return
+        if path == "/api/admin/miniapp-prime/activate":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            target=str(body.get("uid","")).strip()
+            active=bool(body.get("active",True))
+            if not target or len(target)>64: self._json(400,{"error":"invalid_user_id"}); return
+            now=int(time.time()); expires=now+60*24*60*60
+            with self._db() as db:
+                if active:
+                    db.execute("INSERT INTO miniapp_prime_members(uid,starts_at,expires_at,status) VALUES(?,?,?,'active') ON CONFLICT(uid) DO UPDATE SET starts_at=excluded.starts_at,expires_at=excluded.expires_at,status='active'",(target,str(now),str(expires)))
+                else:
+                    db.execute("UPDATE miniapp_prime_members SET status='inactive' WHERE uid=?",(target,))
+            self._json(200,{"uid":target,"active":active,"duration_days":60}); return
         if path == "/api/admin/my-quiz/manage":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             qid=str(body.get("quiz_id","")); action=str(body.get("action",""))
@@ -9652,8 +9670,8 @@ createSnow();loadHome();
                 if not row or row["status"] not in ("published","active","upcoming"): self._json(404,{"error":"test_unavailable"}); return
                 test=json.loads(row["data"])
                 if test.get("source_quiz_id") and test.get("prime_only",True):
-                    member=premium_members.get(uid,{})
-                    if member.get("status")!="active": self._json(403,{"error":"prime_membership_required"}); return
+                    prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
+                    if not prime_row or int(prime_row["expires_at"] or 0)<=int(time.time()): self._json(403,{"error":"prime_membership_required"}); return
                 if test.get("is_locked",False): self._json(403,{"error":"quiz_locked"}); return
                 questions=test.get("questions",[]); duration=max(1,min(600,int(test.get("duration_minutes",120))))
                 now=int(time.time()); attempt=uuid.uuid4().hex
