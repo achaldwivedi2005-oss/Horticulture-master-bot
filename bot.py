@@ -10125,6 +10125,22 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
 
 
 
+async def setgeminikey_cmd(update, context):
+    """Begin a private, admin-only Gemini key setup; the key arrives in the next message."""
+    uid = update.effective_user.id if update.effective_user else 0
+    chat = update.effective_chat
+    if uid != ADMIN_ID or not chat or chat.type != "private":
+        if update.effective_message:
+            await update.effective_message.reply_text("This command is available only to the bot owner in private chat.")
+        return
+    creation[uid] = {"mode": "wait_ai_key", "ai_provider": "gemini"}
+    await update.effective_message.reply_text(
+        "🔐 Send your Gemini API key in your next private message. "
+        "It will be encrypted in persistent storage and the key message will be deleted when Telegram allows it. "
+        "The bot will never display the saved key."
+    )
+
+
 def main():
     """Render-safe startup: bind PORT first, then run Telegram polling."""
     # 1) Health server FIRST so Render detects an open port
@@ -10234,6 +10250,7 @@ def main():
     app.add_handler(CommandHandler("quizhistory", quizhistory_cmd))
     app.add_handler(CommandHandler("tutor", tutor_cmd))
     app.add_handler(CommandHandler("assistant", assistant_cmd))
+    app.add_handler(CommandHandler("setgeminikey", setgeminikey_cmd))
     app.add_handler(CommandHandler("privacy", privacy_cmd))
     app.add_handler(CommandHandler("deletedata", deletedata_cmd))
     app.add_handler(CommandHandler("backup", backup_cmd))
