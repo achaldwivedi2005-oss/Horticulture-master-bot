@@ -6118,6 +6118,7 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, settings=None):
             "ai_settings": settings
         }
         needs_save = True
+        await save_db_sync()
 
         photo_indexes = [i for i, item in enumerate(qs[:count]) if item.get("photo_brief")] if photo_choice == "yes" else []
         if photo_indexes:
