@@ -8571,8 +8571,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     if not options or correct is None: continue
                     if isinstance(correct,str):
                         token=correct.strip()
-                        letter=re.fullmatch(r"(?i)(?:option|choice)?\\s*([A-D])",token)
-                        number=re.fullmatch(r"(?i)(?:option|choice)?\\s*([1-4])",token)
+                        letter=re.fullmatch(r"(?i)(?:option|choice)?\s*([A-D])",token)
+                        number=re.fullmatch(r"(?i)(?:option|choice)?\s*([1-4])",token)
                         if letter: correct=ord(letter.group(1).upper())-65
                         elif number: correct=int(number.group(1))-1
                         else:
