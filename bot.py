@@ -9062,7 +9062,7 @@ def validate_init_data(raw, bot_token, max_age=86400):
 
 def _parse_practice_question_text(raw_text):
     """Parse MCQ/PYQ text with A-D or (1)-(4) options and optional source IDs."""
-    chunks = re.split(r"(?im)(?=^\\s*(?:Q(?:uestion)?\\s*)?\\d+\\s*[).:-])", raw_text or "")
+    chunks = re.split(r"(?im)(?=^\s*(?:Q(?:uestion)?\s*)?\d+\s*[).:-])", raw_text or "")
     parsed = []
     for chunk in chunks:
         lines = [line.strip() for line in chunk.splitlines() if line.strip()]
@@ -9070,10 +9070,10 @@ def _parse_practice_question_text(raw_text):
         qlines, options, explanation = [], [], []
         answer, source_id, in_explanation = None, None, False
         for line in lines:
-            mid = re.match(r"^(?:question\\s*id|qid)\\s*[:#=-]\\s*([A-Za-z0-9_-]+)", line, re.I)
-            ma = re.match(r"^(?:correct\\s+answer|answer|ans)\\s*[:=-]\\s*(?:(?:option|choice)\\s*)?([1-9]|[A-D])\\b", line, re.I)
-            mo = re.match(r"^\\(?([1-9]|[A-D])\\)?\\s*[).:-]?\\s+(.+)$", line, re.I)
-            me = re.match(r"^(?:explanation|solution)\\s*[:=-]\\s*(.*)$", line, re.I)
+            mid = re.match(r"^(?:question\s*id|qid)\s*[:#=-]\s*([A-Za-z0-9_-]+)", line, re.I)
+            ma = re.match(r"^(?:correct\s+answer|answer|ans)\s*[:=-]\s*(?:(?:option|choice)\s*)?([1-9]|[A-D])\b", line, re.I)
+            mo = re.match(r"^\(?([1-9]|[A-D])\)?\s*[).:-]?\s+(.+)$", line, re.I)
+            me = re.match(r"^(?:explanation|solution)\s*[:=-]\s*(.*)$", line, re.I)
             if mid: source_id = mid.group(1)
             elif ma:
                 token = ma.group(1).upper()
@@ -9085,7 +9085,7 @@ def _parse_practice_question_text(raw_text):
                 if me.group(1): explanation.append(me.group(1).strip())
             elif in_explanation: explanation.append(line)
             else:
-                cleaned = re.sub(r"^(?:Q(?:uestion)?\\s*)?\\d+\\s*[).:-]\\s*", "", line, flags=re.I)
+                cleaned = re.sub(r"^(?:Q(?:uestion)?\s*)?\d+\s*[).:-]\s*", "", line, flags=re.I)
                 if cleaned: qlines.append(cleaned)
         question = " ".join(qlines).strip()
         if question and len(options) >= 2 and answer is not None and 0 <= answer < len(options):
