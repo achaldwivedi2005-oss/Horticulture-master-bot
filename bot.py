@@ -7606,7 +7606,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if uid != ADMIN_ID: return
         needs_save = True
         await save_db_sync()
-        await query.answer("Document settings saved to SQLite.", show_alert=True)
+        await query.answer("Document settings saved to the database.", show_alert=True)
         return
 
     if data == "doc_restore_confirm":
@@ -8694,6 +8694,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.answer("Access denied.",show_alert=True); return
         if action not in ("add","remove","lock","unlock","prime_on","prime_off","mini_quiz_add","mini_quiz_remove"):
             await query.answer("Invalid action.",show_alert=True); return
+        if action in ("add","mini_quiz_add") and quiz_missing_answer_numbers(quiz):
+            await query.answer("Add blocked: fix missing answer keys first (Edit Quiz → Fix Missing Answers).",show_alert=True); return
         if action in ("mini_quiz_add","mini_quiz_remove"):
             prefix="botquizmini_"+quiz_id+"_"
             missing=quiz_missing_answer_numbers(quiz)
@@ -9324,6 +9326,7 @@ def _parse_practice_question_text(raw_text):
     parsed = []
     chunks = []
     current = []
+    current_source_id = None
     for raw_line in (raw_text or "").replace("\r", "\n").split("\n"):
         line = raw_line.strip()
         if not line:
@@ -9331,12 +9334,13 @@ def _parse_practice_question_text(raw_text):
         qstart = re.match(r"^(?:Q(?:uestion)?\s*)?(\d{1,4})\s*[).:-]\s*(.*)$", line, re.I)
         if qstart:
             if current:
-                chunks.append(current)
+                chunks.append((current_source_id, current))
+            current_source_id = "Q" + qstart.group(1)
             current = [qstart.group(2).strip()] if qstart.group(2).strip() else []
         elif current:
             current.append(line)
     if current:
-        chunks.append(current)
+        chunks.append((current_source_id, current))
 
     promo = re.compile(
         r"join horticulture master|whatsapp community|official platforms|google website|"
@@ -9345,10 +9349,10 @@ def _parse_practice_question_text(raw_text):
         r"use the links below|study resources",
         re.I,
     )
-    for lines in chunks:
+    for auto_source_id, lines in chunks:
         question_lines, options, explanation_lines = [], [], []
         answer = None
-        source_id = None
+        source_id = auto_source_id
         in_explanation = False
         for line in lines:
             id_match = re.search(r"(?:question\s*id|qid)\s*[:#=-]\s*([A-Za-z0-9_-]+)", line, re.I)
