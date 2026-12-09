@@ -9059,6 +9059,41 @@ def validate_init_data(raw, bot_token, max_age=86400):
         return None
 
 
+
+def _parse_practice_question_text(raw_text):
+    """Parse MCQ/PYQ text with A-D or (1)-(4) options and optional source IDs."""
+    chunks = re.split(r"(?im)(?=^\\s*(?:Q(?:uestion)?\\s*)?\\d+\\s*[).:-])", raw_text or "")
+    parsed = []
+    for chunk in chunks:
+        lines = [line.strip() for line in chunk.splitlines() if line.strip()]
+        if not lines: continue
+        qlines, options, explanation = [], [], []
+        answer, source_id, in_explanation = None, None, False
+        for line in lines:
+            mid = re.match(r"^(?:question\\s*id|qid)\\s*[:#=-]\\s*([A-Za-z0-9_-]+)", line, re.I)
+            ma = re.match(r"^(?:correct\\s+answer|answer|ans)\\s*[:=-]\\s*(?:(?:option|choice)\\s*)?([1-9]|[A-D])\\b", line, re.I)
+            mo = re.match(r"^\\(?([1-9]|[A-D])\\)?\\s*[).:-]?\\s+(.+)$", line, re.I)
+            me = re.match(r"^(?:explanation|solution)\\s*[:=-]\\s*(.*)$", line, re.I)
+            if mid: source_id = mid.group(1)
+            elif ma:
+                token = ma.group(1).upper()
+                answer = int(token)-1 if token.isdigit() else ord(token)-65
+            elif mo and ((mo.group(1).isdigit() and 1 <= int(mo.group(1)) <= 4) or mo.group(1).upper() in "ABCD"):
+                options.append(mo.group(2).strip())
+            elif me:
+                in_explanation = True
+                if me.group(1): explanation.append(me.group(1).strip())
+            elif in_explanation: explanation.append(line)
+            else:
+                cleaned = re.sub(r"^(?:Q(?:uestion)?\\s*)?\\d+\\s*[).:-]\\s*", "", line, flags=re.I)
+                if cleaned: qlines.append(cleaned)
+        question = " ".join(qlines).strip()
+        if question and len(options) >= 2 and answer is not None and 0 <= answer < len(options):
+            item = {"question":question,"options":options,"correct":answer,"explanation":" ".join(explanation).strip()}
+            if source_id: item["source_question_id"] = source_id
+            parsed.append(item)
+    return parsed
+
 class MiniAppHandler(BaseHTTPRequestHandler):
     db_path = ""
     bot_token = ""
@@ -9897,24 +9932,7 @@ createEffects();loadHome();
             qs=body.get("questions",[])
             if body.get("manual_text") and not qs and isinstance(body.get("manual_text"),str):
                 raw_text=body.get("manual_text","")
-                chunks=re.split(r"(?im)(?=^\s*(?:Q(?:uestion)?\s*)?\d+\s*[\).:-])",raw_text)
-                qs=[]
-                for chunk in chunks:
-                    lines=[line.strip() for line in chunk.splitlines() if line.strip()]
-                    if not lines: continue
-                    qlines=[]; options=[]; answer=None; explanation=[]; in_explanation=False
-                    for line in lines:
-                        om=re.match(r"^([A-D])\s*[\).:-]\s*(.+)$",line,re.I)
-                        am=re.match(r"^(?:answer|ans|correct(?:\s+answer)?)\s*[:=-]\s*([A-D])\b",line,re.I)
-                        em=re.match(r"^(?:explanation|solution)\s*[:=-]\s*(.*)$",line,re.I)
-                        if om: options.append(om.group(2).strip())
-                        elif am: answer=ord(am.group(1).upper())-65
-                        elif em: in_explanation=True; explanation.append(em.group(1).strip())
-                        elif in_explanation: explanation.append(line)
-                        elif not re.match(r"^(?:Q(?:uestion)?\s*)?\d+\s*[\).:-]?$",line,re.I): qlines.append(line)
-                    question=" ".join(qlines).strip()
-                    if question and len(options)>=2 and answer is not None:
-                        qs.append({"question":question,"options":options,"correct":answer,"explanation":" ".join(explanation)})
+                qs = _parse_practice_question_text(raw_text)
             if body.get("file_base64"):
                 try:
                     raw=base64.b64decode(str(body.get("file_base64")),validate=True)
@@ -9935,24 +9953,7 @@ createEffects();loadHome();
                             for row in table.rows: extracted+="\n"+" ".join(cell.text for cell in row.cells)
                     else: extracted=raw.decode("utf-8-sig",errors="replace")
                     if not isinstance(qs,list) or not qs: 
-                        chunks=re.split(r"(?im)(?=^\s*(?:Q(?:uestion)?\s*)?\d+\s*[\).:-])",extracted)
-                        qs=[]
-                        for chunk in chunks:
-                            lines=[line.strip() for line in chunk.splitlines() if line.strip()]
-                            if not lines: continue
-                            qlines=[]; options=[]; answer=None; explanation=[]; in_explanation=False
-                            for line in lines:
-                                om=re.match(r"^([A-D])\s*[\).:-]\s*(.+)$",line,re.I)
-                                am=re.match(r"^(?:answer|ans|correct(?:\s+answer)?)\s*[:=-]\s*([A-D])\b",line,re.I)
-                                em=re.match(r"^(?:explanation|solution)\s*[:=-]\s*(.*)$",line,re.I)
-                                if om: options.append(om.group(2).strip())
-                                elif am: answer=ord(am.group(1).upper())-65
-                                elif em: in_explanation=True; explanation.append(em.group(1).strip())
-                                elif in_explanation: explanation.append(line)
-                                elif not re.match(r"^(?:Q(?:uestion)?\s*)?\d+\s*[\).:-]?$",line,re.I): qlines.append(line)
-                            question=" ".join(qlines).strip()
-                            if question and len(options)>=2 and answer is not None:
-                                qs.append({"question":question,"options":options,"correct":answer,"explanation":" ".join(explanation)})
+                        qs = _parse_practice_question_text(extracted)
                 except Exception as exc:
                     self._json(400,{"error":"file_import_failed","message":str(exc)[:180]}); return
             if tier not in ("public","premium") or not topic or not isinstance(qs,list) or not 1<=len(qs)<=1000 or qtype not in ("mcq","flashcard","truefalse","origin"):
