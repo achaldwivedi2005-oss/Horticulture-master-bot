@@ -6096,6 +6096,14 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, settings=None):
             )
             return
 
+        photo_indexes = [i for i, item in enumerate(qs[:count]) if item.get("photo_brief")] if photo_choice == "yes" else []
+        if photo_choice == "yes" and photo_scope == "all" and len(photo_indexes) != count:
+            await context.bot.edit_message_text(
+                chat_id=chat_id, message_id=anim.message_id,
+                text=f"⚠️ Gemini marked only {len(photo_indexes)} of {count} questions for photos. No quiz was saved because you selected photos for every question. Please retry."
+            )
+            return
+
         quiz_id = f"ai_{uid}_{int(time.time() * 1000)}"
         quizzes[quiz_id] = {
             "quiz_id": quiz_id,
@@ -6120,7 +6128,6 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, settings=None):
         needs_save = True
         await save_db_sync()
 
-        photo_indexes = [i for i, item in enumerate(qs[:count]) if item.get("photo_brief")] if photo_choice == "yes" else []
         if photo_indexes:
             creation[uid] = {
                 "mode": "wait_ai_photos_upload",
