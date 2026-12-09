@@ -9088,7 +9088,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            logger.debug("Mini App client disconnected before response completed")
 
     def _body(self):
         size = int(self.headers.get("Content-Length", "0"))
@@ -10153,6 +10156,7 @@ def main():
         Application.builder()
         .token(token)
         .request(t_request)
+        .concurrent_updates(8)
         .post_init(post_init)
         .build()
     )
@@ -10195,7 +10199,7 @@ def main():
     app.add_handler(PreCheckoutQueryHandler(precheckout_handler))
     app.add_error_handler(error_handler)
 
-    logger.info("🌿 Horticulture Master Prime Bot v37.0 starting polling…")
+    logger.info("🌿 Horticulture Master Prime Bot v37.0 starting polling with 8 concurrent update workers…")
     try:
         app.run_polling(
             allowed_updates=Update.ALL_TYPES,
