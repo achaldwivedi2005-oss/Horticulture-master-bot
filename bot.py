@@ -1583,7 +1583,7 @@ def parse_question(block):
         custom_timer = int(timer_match.group(1))
         block = block[:timer_match.start()] + block[timer_match.end():]
     answer_idx = -1
-    source_id_match = re.search(r"(?im)^\s*(?:question\s*id|qid)\s*[:#=-]\s*([A-Za-z0-9_-]+)\s*$", block)
+    source_id_match = re.search(r"(?im)^\s*(?:question\s*id|qid)\s*[:#=-]\s*([A-Za-z0-9_-]+)", block)
     source_question_id = source_id_match.group(1) if source_id_match else ""
     explanation = "No explanation provided."
     exp_match = EXP_REGEX.search(block)
