@@ -112,9 +112,10 @@ except ImportError:
     HAS_CLAMD = False
 
 try:
-    import google.generativeai as genai
+    from google import genai
     HAS_GEMINI = True
 except ImportError:
+    genai = None
     HAS_GEMINI = False
 
 try:
@@ -334,7 +335,7 @@ question_upload_attempts = {}
 
 AI_PROVIDER_PRESETS = {
     "openai": {"label": "OpenAI", "type": "openai", "base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini"},
-    "gemini": {"label": "Google Gemini", "type": "gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta", "model": "gemini-2.5-flash"},
+    "gemini": {"label": "Google Gemini", "type": "gemini", "base_url": "https://generativelanguage.googleapis.com", "model": "gemini-4-hydrogen"},
     "claude": {"label": "Anthropic Claude", "type": "anthropic", "base_url": "https://api.anthropic.com", "model": "claude-3-5-haiku-latest"},
     "grok": {"label": "xAI Grok", "type": "openai", "base_url": "https://api.x.ai/v1", "model": "grok-3-mini"},
     "groq": {"label": "Groq / hosted open models", "type": "openai", "base_url": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile"},
@@ -521,10 +522,13 @@ def sync_call_ai_provider(provider, prompt):
         raise RuntimeError("Set a model name for the selected provider.")
     system_prompt = "You are Horticulture Master Assistant, a careful horticulture study assistant. Answer clearly. If uncertain, say so."
     if cfg["type"] == "gemini":
-        url = f"{base_url}/models/{urllib.parse.quote(model, safe='')}:generateContent?key={urllib.parse.quote(api_key)}"
-        data = _post_json(url, {"systemInstruction": {"parts": [{"text": system_prompt}]}, "contents": [{"role": "user", "parts": [{"text": prompt}]}]}, {"Content-Type": "application/json"})
-        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-        answer = "\n".join(str(part.get("text", "")) for part in parts if part.get("text"))
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=model,
+            contents=prompt,
+            config={"system_instruction": system_prompt},
+        )
+        answer = (getattr(response, "text", None) or "").strip()
     elif cfg["type"] == "anthropic":
         data = _post_json(f"{base_url}/v1/messages", {"model": model, "max_tokens": 900, "system": system_prompt, "messages": [{"role": "user", "content": prompt}]}, {"Content-Type": "application/json", "x-api-key": api_key, "anthropic-version": "2023-06-01"})
         answer = "\n".join(str(block.get("text", "")) for block in data.get("content", []) if block.get("type") == "text")
@@ -739,6 +743,11 @@ async def load_all_data():
                 needs_save = True
             except Exception as exc:
                 logger.error("Could not migrate legacy Gemini key (%s)", exc.__class__.__name__)
+        # Move existing installations off the retired Gemini 2.5 default without
+        # overwriting a model explicitly selected by the admin.
+        if gemini_cfg.get("model") in (None, "", "gemini-2.5-flash"):
+            gemini_cfg["model"] = "gemini-4-hydrogen"
+            needs_save = True
         # Never write provider secrets back into PostgreSQL as plaintext.
         if system_data.get("gemini_api_key") or system_data.get("gemini_api_keys"):
             needs_save = True
@@ -5894,7 +5903,7 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id):
     """Generate quiz with Gemini + light progress animation."""
     global needs_save
     if not HAS_GEMINI:
-        await context.bot.send_message(chat_id, "❌ `google-generativeai` library not installed on server.\nRun: `pip install google-generativeai`")
+        await context.bot.send_message(chat_id, "❌ Google Gen AI SDK is unavailable. Install the updated requirements.txt (google-genai>=3.8.0).")
         return
     key = ai_provider_key("gemini")
     if not key:
@@ -5915,13 +5924,9 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id):
     await asyncio.sleep(0.6)
 
     try:
-        genai.configure(api_key=key)
-        # Prefer faster flash model; fall back gracefully
-        model_name = (ai_provider_config("gemini") or {}).get("model") or "gemini-2.5-flash"
-        try:
-            model = genai.GenerativeModel(model_name)
-        except Exception:
-            model = genai.GenerativeModel(model_name)
+        # Use the current Google Gen AI SDK client; model is configurable by admin.
+        model_name = (ai_provider_config("gemini") or {}).get("model") or "gemini-4-hydrogen"
+        client = genai.Client(api_key=key)
 
         prompt = (
             f"Generate exactly {count} high-quality multiple-choice questions for Indian agriculture / horticulture competitive exams "
@@ -5946,8 +5951,12 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id):
         except Exception:
             pass
 
-        response = await asyncio.to_thread(model.generate_content, prompt)
-        text = (response.text or "").strip()
+        response = await asyncio.to_thread(
+            client.models.generate_content,
+            model=model_name,
+            contents=prompt,
+        )
+        text = (getattr(response, "text", None) or "").strip()
 
         try:
             await context.bot.edit_message_text(
@@ -6759,12 +6768,12 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text(
             "📦 *Server install commands*\n\n"
             "```\n"
-            "pip install google-generativeai\n"
+            "pip install --upgrade 'google-genai>=3.8.0'\n"
             "pip install python-telegram-bot==21.6\n"
             "pip install python-docx PyPDF2 pytesseract pillow\n"
             "```\n"
             "On PythonAnywhere: open *Bash* console, run the lines, then restart the bot.\n"
-            "Gemini key: paste in chat via Admin → Gemini API Keys.",
+            "Gemini key: paste in private chat via Admin → Gemini API Keys. It is encrypted and deleted when possible.",
             parse_mode="Markdown",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙", callback_data="admin_gemini_keys")]])
         )
