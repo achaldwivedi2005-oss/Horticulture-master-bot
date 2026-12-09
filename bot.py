@@ -22,6 +22,7 @@ Major upgrades:
 """
 
 import os
+import html
 import re
 import json
 import base64
@@ -1770,6 +1771,26 @@ def parse_many(text):
         deduped.append(q)
 
     return deduped
+
+def build_question_photo_caption(question, caption):
+    """Add readable attribution for web-sourced quiz images without breaking Telegram Markdown."""
+    source = str(question.get("photo_source") or "").strip()
+    if not source:
+        return str(caption)[:1024]
+    title = re.sub(r"<[^>]+>", "", str(question.get("photo_title") or "")).strip()
+    credit = html.unescape(re.sub(r"<[^>]+>", "", str(question.get("photo_credit") or ""))).strip()
+    license_name = re.sub(r"<[^>]+>", "", str(question.get("photo_license") or "")).strip()
+    attribution = [f"📷 Source: {source}"]
+    if title:
+        attribution.append(title[:100])
+    if credit:
+        attribution.append("Author: " + credit[:100])
+    if license_name:
+        attribution.append("License: " + license_name[:60])
+    suffix = "\\n\\n" + " · ".join(attribution)
+    base = str(caption)
+    return (base[:max(0, 1024-len(suffix))] + suffix)[:1024]
+
 
 def clean_markdown_name(name):
     return str(name or "Unknown").replace("*", "").replace("_", "").replace("`", "").replace("[", "").replace("]", "")
@@ -4525,6 +4546,9 @@ def prepare_quiz_for_run(quiz):
             }
             if original.get("photo"):
                 q["photo"] = original["photo"]
+            for photo_meta in ("photo_source", "photo_title", "photo_credit", "photo_license", "photo_source_url"):
+                if original.get(photo_meta):
+                    q[photo_meta] = original[photo_meta]
             if original.get("timer"):
                 try:
                     q["timer"] = max(5, min(600, int(original["timer"])))
@@ -4670,7 +4694,7 @@ async def send_group_question(sid, context):
                 try:
                     m1 = await context.bot.send_photo(
                         session["chat_id"], q["photo"],
-                        caption=body[:1024], parse_mode="Markdown"
+                        caption=build_question_photo_caption(q, body), parse_mode="Markdown"
                     )
                     session.setdefault("sent_msgs", []).append(m1.message_id)
                 except Exception:
@@ -5951,6 +5975,7 @@ async def _commons_image_for_question(question_text):
             if image_url and re.search(r"\.(jpg|jpeg|png|webp)(\?|$)", image_url, re.I):
                 meta = info.get("extmetadata") or {}
                 return {"url": image_url, "title": page.get("title",""),
+                        "source_url": "https://commons.wikimedia.org/wiki/" + urllib.parse.quote(str(page.get("title","")).replace(" ", "_")),
                         "license": (meta.get("LicenseShortName") or {}).get("value",""),
                         "artist": (meta.get("Artist") or {}).get("value","")}
     except Exception as exc:
@@ -6064,8 +6089,10 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
                 if found:
                     question["photo"] = found["url"]
                     question["photo_source"] = "Wikimedia Commons"
+                    question["photo_title"] = found.get("title", "")
                     question["photo_credit"] = found.get("artist", "")
                     question["photo_license"] = found.get("license", "")
+                    question["photo_source_url"] = found.get("source_url", "")
                     image_count += 1
                 await asyncio.sleep(0.15)
 
