@@ -8536,9 +8536,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with connect_database() as db:
             row=db.execute("SELECT COUNT(*) AS n FROM practice_questions WHERE topic=?",(topic,)).fetchone()
         count=int(row["n"] or 0) if row else 0
-        action="remove" if count else "add"
-        buttons=[[InlineKeyboardButton("🗑 Remove Mini Quiz" if count else "➕ Add Mini Quiz to Question Bank",callback_data=f"miniappminiact|{quiz_id}|{action}")],
-                 [InlineKeyboardButton("🔙 Edit Quiz",callback_data=f"editquiz|{quiz_id}")]]
+        buttons=[[InlineKeyboardButton("🔄 Update Mini Quiz" if count else "➕ Add Mini Quiz to Question Bank",callback_data=f"miniappminiact|{quiz_id}|add")]]
+        if count: buttons.append([InlineKeyboardButton("🗑 Remove Mini Quiz",callback_data=f"miniappminiact|{quiz_id}|remove")])
+        buttons.append([InlineKeyboardButton("🔙 Edit Quiz",callback_data=f"editquiz|{quiz_id}")])
         await query.edit_message_text("📝 *Mini Quiz (Question Bank)*\n\nStatus: "+("Added · "+str(count)+" questions" if count else "Not added")+"\\nQuestions are added to the Mini App topic-wise practice bank.",parse_mode="Markdown",reply_markup=InlineKeyboardMarkup(buttons)); return
     if data.startswith("miniappminiact|"):
         _,quiz_id,action=data.split("|",2); quiz=quizzes.get(quiz_id)
@@ -8558,6 +8558,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await query.answer("This quiz has no questions.",show_alert=True); return
                 tier=str(quiz.get("miniapp_access_tier","premium")).lower()
                 if tier not in ("public","premium"): tier="premium"
+                db.execute("DELETE FROM practice_questions WHERE topic=?",(topic,))
                 saved=0
                 for index,q in enumerate(raw_questions):
                     if not isinstance(q,dict): continue
