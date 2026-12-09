@@ -1584,6 +1584,10 @@ def parse_question(block):
     image_tokens = re.findall(r"\[\[HMP_IMAGE_(\d+)\]\]", block)
     if image_tokens:
         block = re.sub(r"\[\[HMP_IMAGE_\d+\]\]", "", block)
+    photo_brief_match = re.search(r"(?im)^\s*\[PHOTO BRIEF:\s*(.*?)\]\s*$", block)
+    photo_brief = photo_brief_match.group(1).strip() if photo_brief_match else ""
+    if photo_brief_match:
+        block = block[:photo_brief_match.start()] + block[photo_brief_match.end():]
     tag_match = re.search(r"(?im)^\s*(?:tag|exam|year)\s*:\s*(.+?)\s*$", block)
     question_tag = tag_match.group(1).strip() if tag_match else ""
     if tag_match:
@@ -1677,14 +1681,16 @@ def parse_question(block):
         options = options[:10]
     if not question or len(options) < 2:
         return None
-    answer_missing = answer_idx == -1
-    if answer_idx == -1 or answer_idx >= len(options):
+    answer_missing = answer_idx < 0 or answer_idx >= len(options)
+    if answer_missing:
         answer_idx = 0
     result = {"question": question, "options": options, "correct": answer_idx, "explanation": explanation}
     if question_tag:
         result["tag"] = question_tag
     if answer_missing:
         result["answer_missing"] = True
+    if photo_brief:
+        result["photo_brief"] = photo_brief
     if custom_timer:
         result["timer"] = custom_timer
     if image_tokens:
@@ -3846,10 +3852,59 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not (message.text or "").isdigit():
             await message.reply_text("❌ Please send a number.")
             return
-        count = min(50, max(1, int(message.text)))
+        st["ai_count"] = min(50, max(1, int(message.text)))
+        st["ai_formats"] = []
+        st["mode"] = "wait_ai_level"
+        rows = [
+            [InlineKeyboardButton("Easy", callback_data="aiq_level|Easy"), InlineKeyboardButton("Moderate", callback_data="aiq_level|Moderate")],
+            [InlineKeyboardButton("Hard", callback_data="aiq_level|Hard"), InlineKeyboardButton("Very Hard", callback_data="aiq_level|Very Hard")],
+            [InlineKeyboardButton("ASRB NET", callback_data="aiq_level|ASRB NET")],
+            [InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]
+        ]
+        await message.reply_text("🎯 *Select Question Difficulty Level*", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(rows))
+        return
+
+    if st.get("mode") == "wait_ai_prompt" and uid == ADMIN_ID:
+        prompt_text = normalize(message.text or "")
+        st["ai_extra_prompt"] = "" if prompt_text.lower() in ("skip", "done", "/skip") else prompt_text[:1500]
         st["mode"] = "done"
-        await message.reply_text(f"🤖 Generating {count} questions on *{st['ai_topic']}*... Please wait.", parse_mode="Markdown")
-        await generate_ai_quiz(uid, st["ai_topic"], count, context, message.chat_id)
+        settings = {k: st.get(k) for k in ("ai_level", "ai_formats", "ai_photos", "ai_photo_scope", "ai_extra_prompt")}
+        await message.reply_text("🤖 Generating your quiz with the selected settings. Please wait…")
+        await generate_ai_quiz(uid, st["ai_topic"], st["ai_count"], context, message.chat_id, settings)
+        return
+
+    if st.get("mode") == "wait_ai_photos_upload" and uid == ADMIN_ID:
+        quiz = quizzes.get(st.get("ai_quiz_id"))
+        if not quiz:
+            st["mode"] = "done"
+            await message.reply_text("The generated quiz could not be found. Please open My Quizzes.")
+            return
+        if (message.text or "").strip().lower() in ("done", "skip", "finish"):
+            remaining = len(st.get("ai_photo_indexes", []))
+            st["mode"] = "done"
+            await save_db_sync()
+            await message.reply_text(f"✅ Photo upload finished. Quiz saved with {st.get('ai_photo_uploaded', 0)} attached image(s).")
+            return
+        if not message.photo:
+            await message.reply_text("Send a photo for the next question, or type DONE to finish without the remaining photos.")
+            return
+        pending = st.setdefault("ai_photo_indexes", [])
+        if not pending:
+            st["mode"] = "done"
+            await message.reply_text("All requested question photos are already attached.")
+            return
+        index = pending.pop(0)
+        quiz["questions"][index]["photo"] = message.photo[-1].file_id
+        st["ai_photo_uploaded"] = int(st.get("ai_photo_uploaded", 0)) + 1
+        needs_save = True
+        if pending:
+            next_index = pending[0]
+            brief = quiz["questions"][next_index].get("photo_brief", "")
+            await message.reply_text(f"✅ Photo attached to Q{index+1}.\n\n📷 Now send the photo for Q{next_index+1}:\n{brief}")
+        else:
+            st["mode"] = "done"
+            await save_db_sync()
+            await message.reply_text(f"✅ All {st['ai_photo_uploaded']} question photo(s) attached. Quiz saved.")
         return
 
     # Admin set welcome texts
@@ -4187,7 +4242,7 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     if total_found > len(qs):
                         msg_txt += f"\n\n⚠️ Limit: max {MAX_QUESTIONS} questions per quiz."
                     if missing_answer_count:
-                        msg_txt += f"\n\n⚠️ {missing_answer_count} imported question(s) have no answer key. They currently default to option A. Review them in Edit Quiz before running."
+                        msg_txt += f"\n\n⚠️ {missing_answer_count} imported question(s) have no answer key. They are flagged and cannot be run until you select the correct option in Edit Quiz → Fix Missing Answers."
                         if filename.endswith(".pdf") and not HAS_FITZ:
                             msg_txt += "\nGreen answer colours in PDFs need PyMuPDF (`pip install PyMuPDF`); upload the PDF again after installing it."
                     m = await message.reply_text(
@@ -4207,7 +4262,7 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     if total_found > len(qs):
                         msg_txt += f"\n\n⚠️ Limit: max {MAX_QUESTIONS} questions per quiz."
                     if missing_answer_count:
-                        msg_txt += f"\n\n⚠️ {missing_answer_count} imported question(s) have no answer key. They currently default to option A. Review them in Edit Quiz before running."
+                        msg_txt += f"\n\n⚠️ {missing_answer_count} imported question(s) have no answer key. They are flagged and cannot be run until you select the correct option in Edit Quiz → Fix Missing Answers."
                         if filename.endswith(".pdf") and not HAS_FITZ:
                             msg_txt += "\nGreen answer colours in PDFs need PyMuPDF (`pip install PyMuPDF`); upload the PDF again after installing it."
                     m = await message.reply_text(msg_txt, parse_mode="Markdown", reply_markup=question_menu())
@@ -4493,11 +4548,24 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # QUIZ ENGINE (unchanged core + referral reward)
 # =========================================================
 
+def quiz_missing_answer_numbers(quiz):
+    """Return 1-based question numbers whose correct answer is absent or invalid."""
+    missing = []
+    for index, item in enumerate(quiz.get("questions", [])):
+        options = item.get("options") or []
+        correct = item.get("correct")
+        if item.get("answer_missing") or not isinstance(correct, int) or correct < 0 or correct >= len(options):
+            missing.append(index + 1)
+    return missing
+
+
 def prepare_quiz_for_run(quiz):
-    """Sanitize questions so Telegram polls never fail."""
+    """Sanitize questions so Telegram polls never fail; never run an unkeyed question."""
     questions = []
     for original in quiz.get("questions", []):
         try:
+            if original.get("answer_missing"):
+                continue
             opts = [str(o).strip()[:100] for o in (original.get("options") or []) if str(o).strip()]
             if len(opts) < 2:
                 continue
@@ -4547,6 +4615,14 @@ async def start_quiz_from_lobby(sid, context, message=None):
         except Exception:
             pass
         group_sessions.pop(sid, None)
+        return
+    missing_answers = quiz_missing_answer_numbers(quiz)
+    if missing_answers:
+        message_text = "⚠️ Quiz start blocked. Correct answers are missing for: " + ", ".join(f"Q{x}" for x in missing_answers[:30]) + ".\nOpen Edit Quiz → Fix Missing Answers, then start again."
+        try:
+            await context.bot.send_message(session["chat_id"], message_text)
+        except Exception:
+            pass
         return
     questions = session.get("questions") or prepare_quiz_for_run(quiz)
     if not questions:
@@ -5901,7 +5977,7 @@ async def generate_pdf_question_bank(quiz, context, chat_id):
 # AI QUIZ CREATOR (Gemini – Admin only)
 # =========================================================
 
-async def generate_ai_quiz(uid, topic, count, context, chat_id):
+async def generate_ai_quiz(uid, topic, count, context, chat_id, settings=None):
     """Generate quiz with Gemini + light progress animation."""
     global needs_save
     if not HAS_GEMINI:
@@ -5909,7 +5985,7 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id):
         return
     key = ai_provider_key("gemini")
     if not key:
-        await context.bot.send_message(chat_id, "❌ Gemini API key not set. Go to Admin Control → Set Gemini Key.")
+        await context.bot.send_message(chat_id, "❌ Gemini API key not set. Open Admin Control → AI Providers & Assistant → Gemini → Set / Replace API Key, then send the key in this private chat.")
         return
 
     # Light animation frames
@@ -5930,18 +6006,39 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id):
         model_name = (ai_provider_config("gemini") or {}).get("model") or "gemini-4-hydrogen"
         client = genai.Client(api_key=key)
 
+        settings = settings or {}
+        level = settings.get("ai_level", "Moderate")
+        format_map = {
+            "direct": "Direct MCQ questions",
+            "matching": "Matching-column questions with clear List I and List II",
+            "assertion": "Assertion–Reason questions with standard four relationship options",
+            "four_statement": "Four-statement questions (I–IV) asking which combination of statements is correct",
+            "unique": "innovative exam-appropriate formats such as case-based, sequence/order, data interpretation and multi-statement MCQs",
+        }
+        selected_formats = [format_map[k] for k in settings.get("ai_formats", []) if k in format_map]
+        photo_choice = settings.get("ai_photos", "no")
+        photo_scope = settings.get("ai_photo_scope", "none")
+        if photo_choice == "yes" and photo_scope == "all":
+            photo_instruction = "Every question must be visual/photo-based and must include a one-line [PHOTO BRIEF: exact educational image description] on its own line."
+        elif photo_choice == "yes":
+            photo_instruction = "Make approximately one in four questions visual/photo-based. Add [PHOTO BRIEF: exact educational image description] only to those selected questions."
+        else:
+            photo_instruction = "Do not make any question dependent on a photograph or unseen image."
+        extra_prompt = settings.get("ai_extra_prompt", "").strip()
         prompt = (
-            f"Generate exactly {count} high-quality multiple-choice questions for Indian agriculture / horticulture competitive exams "
-            f"(ICAR, state agriculture exams) on the topic: '{topic}'.\n\n"
-            "For EACH question use this EXACT format:\n"
-            "Q1. <question text>\n"
-            "A) option1\n"
-            "B) option2\n"
-            "C) option3\n"
-            "D) option4\n"
-            "Correct Answer: A\n"
-            "Explanation: <short explanation>\n\n"
-            "Do not add any other text. Make questions realistic and useful for students."
+            f"Generate exactly {count} high-quality MCQs for Indian agriculture and horticulture competitive exams on '{topic}'. "
+            f"Difficulty level: {level}. Question formats to distribute across the quiz: {'; '.join(selected_formats)}. "
+            "Mix the selected formats rather than repeating one format. Use accurate, exam-relevant facts. "
+            "Matching items must show two columns and four coded choices. Assertion–Reason items must show both statements and four standard relationship choices. "
+            "Four-statement items must show statements I, II, III and IV and ask which combination is correct. "
+            "Every item must contain exactly four options and exactly one unambiguous correct answer. "
+            f"{photo_instruction}\nAdditional optional user instructions: {extra_prompt if extra_prompt else 'None'}.\n\n"
+            "Use this exact parseable structure for every question:\n"
+            "Q1. <question text; include all statements/columns in the question>\n"
+            "A) option 1\nB) option 2\nC) option 3\nD) option 4\n"
+            "Correct Answer: A\nExplanation: <short accurate explanation>\n"
+            "For visual questions add [PHOTO BRIEF: ...] on its own line. "
+            "Do not omit answer keys. Do not add introductory or closing text. Do not label the quiz, questions, or content as AI-generated. Do not create or return synthetic images, image URLs, or AI-generated photo files; photo briefs are only references for authentic real educational photographs that the admin will upload manually."
         )
 
         try:
@@ -5985,12 +6082,34 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id):
                 await context.bot.send_message(chat_id, "❌ AI returned unparseable text. Try again.")
             return
 
+        if len(qs) < count:
+            await context.bot.edit_message_text(
+                chat_id=chat_id, message_id=anim.message_id,
+                text=f"⚠️ AI returned only {len(qs)} of {count} valid questions. No partial quiz was saved. Try fewer questions or a clearer topic."
+            )
+            return
+        missing_keys = [i + 1 for i, item in enumerate(qs[:count]) if item.get("answer_missing")]
+        if missing_keys:
+            await context.bot.edit_message_text(
+                chat_id=chat_id, message_id=anim.message_id,
+                text="⚠️ AI omitted correct answer keys for: " + ", ".join(f"Q{x}" for x in missing_keys[:25]) + ". No quiz was saved; please retry generation."
+            )
+            return
+
+        photo_indexes = [i for i, item in enumerate(qs[:count]) if item.get("photo_brief")] if photo_choice == "yes" else []
+        if photo_choice == "yes" and photo_scope == "all" and len(photo_indexes) != count:
+            await context.bot.edit_message_text(
+                chat_id=chat_id, message_id=anim.message_id,
+                text=f"⚠️ Gemini marked only {len(photo_indexes)} of {count} questions for photos. No quiz was saved because you selected photos for every question. Please retry."
+            )
+            return
+
         quiz_id = f"ai_{uid}_{int(time.time() * 1000)}"
         quizzes[quiz_id] = {
             "quiz_id": quiz_id,
-            "subject": f"AI Generated – {topic[:40]}",
+            "subject": topic[:40],
             "topic": topic[:60],
-            "title": f"AI – {topic[:40]}",
+            "title": topic[:40],
             "questions": qs[:count],
             "timer": 30,
             "mark_correct": 4,
@@ -6003,9 +6122,28 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id):
             "owner": uid,
             "created": time.time(),
             "leaderboard": [],
-            "ai_generated": True
+            "ai_generated": True,
+            "ai_settings": settings
         }
         needs_save = True
+        await save_db_sync()
+
+        if photo_indexes:
+            creation[uid] = {
+                "mode": "wait_ai_photos_upload",
+                "ai_quiz_id": quiz_id,
+                "ai_photo_indexes": photo_indexes[:count],
+                "ai_photo_uploaded": 0,
+            }
+            first_index = photo_indexes[0]
+            first_brief = qs[first_index].get("photo_brief", "")
+            await context.bot.edit_message_text(
+                chat_id=chat_id, message_id=anim.message_id,
+                text=f"✅ Quiz created with {len(qs[:count])} questions.\n\n📷 Upload one image for each marked question, in order. First: Q{first_index+1}\n{first_brief}\n\nSend DONE to finish early."
+            )
+            return
+        if photo_choice == "yes":
+            await context.bot.send_message(chat_id, "⚠️ No photo briefs were produced, so this quiz was saved without attached photos.")
 
         try:
             await context.bot.edit_message_text(
@@ -6053,6 +6191,10 @@ async def send_direct_polls_task(chat_id, quiz_id, context):
     global needs_save
     quiz = quizzes.get(quiz_id)
     if not quiz:
+        return
+    missing_answers = quiz_missing_answer_numbers(quiz)
+    if missing_answers:
+        await context.bot.send_message(chat_id, "⚠️ Direct polls blocked. Correct answers are missing for: " + ", ".join(f"Q{x}" for x in missing_answers[:30]) + ". Fix these in Edit Quiz first.")
         return
     questions = prepare_quiz_for_run(quiz)
     sid = f"d_{int(time.time() * 1000)}_{random.randint(100, 999)}"
@@ -6243,14 +6385,22 @@ async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = "📂 *BROWSE BY CATEGORY*\n\n👇 Select a Subject/Category:"
     await target.edit_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
 
+async def redispatch_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, data: str):
+    """Re-enter callback routing without mutating Telegram's read-only CallbackQuery.data."""
+    context.user_data["_hmp_internal_callback_data"] = data
+    await callback_handler(update, context)
+
+
 async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global needs_save, system_data
     query = update.callback_query
-    await query.answer()
+    internal_data = context.user_data.pop("_hmp_internal_callback_data", None)
+    if internal_data is None:
+        await query.answer()
     uid = query.from_user.id
     if await is_banned(uid):
         return
-    data = query.data or ""
+    data = internal_data if internal_data is not None else (query.data or "")
     guest_prime_keys = {item[0] for _, items in PRIME_FEATURE_GROUPS.values() for item in items}
     guest_free_keys = {"show_profile", "student_report_card", "my_quiz_export", "question_of_day", "qod_profile", "show_invite", "referral_lb"}
     if data in guest_prime_keys and data not in guest_free_keys and uid != ADMIN_ID and uid not in approved_users and not await is_premium(uid):
@@ -6265,6 +6415,66 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ])
         )
         return
+    # AI Quiz Generator setup wizard (admin only)
+    if data.startswith("aiq_"):
+        if uid != ADMIN_ID:
+            return
+        st = creation.get(uid, {})
+        if not st.get("mode", "").startswith("wait_ai_"):
+            await query.answer("This AI quiz setup has expired. Start again.", show_alert=True)
+            return
+        if data.startswith("aiq_level|"):
+            st["ai_level"] = data.split("|", 1)[1]
+            st["mode"] = "wait_ai_formats"
+            labels = [("direct","Direct Questions"),("matching","Matching Questions"),("assertion","Assertion–Reason"),("four_statement","Four-Statement (select correct statements)"),("unique","Unique New Format")]
+            rows = [[InlineKeyboardButton("□ " + label, callback_data=f"aiq_fmt|{key}")] for key,label in labels]
+            rows += [[InlineKeyboardButton("□ All Formats", callback_data="aiq_fmt|all")],[InlineKeyboardButton("➡ Continue", callback_data="aiq_formats_done")],[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]]
+            await query.edit_message_text("🧩 *Select Question Formats*\nYou can select multiple formats, or choose All Formats.", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(rows))
+            return
+        if data.startswith("aiq_fmt|"):
+            key = data.split("|",1)[1]
+            keys = ["direct","matching","assertion","four_statement","unique"]
+            selected = st.setdefault("ai_formats", [])
+            if key == "all":
+                st["ai_formats"] = [] if len(selected) == len(keys) else keys[:]
+            elif key in keys:
+                if key in selected: selected.remove(key)
+                else: selected.append(key)
+            labels = [("direct","Direct Questions"),("matching","Matching Questions"),("assertion","Assertion–Reason"),("four_statement","Four-Statement (select correct statements)"),("unique","Unique New Format")]
+            rows = [[InlineKeyboardButton(("☑ " if k in st["ai_formats"] else "□ ") + label, callback_data=f"aiq_fmt|{k}")] for k,label in labels]
+            rows += [[InlineKeyboardButton(("☑ " if len(st["ai_formats"]) == len(keys) else "□ ") + "All Formats", callback_data="aiq_fmt|all")],[InlineKeyboardButton("➡ Continue", callback_data="aiq_formats_done")],[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]]
+            await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(rows))
+            return
+        if data == "aiq_formats_done":
+            if not st.get("ai_formats"):
+                await query.answer("Select at least one format or All Formats.", show_alert=True)
+                return
+            st["mode"] = "wait_ai_photo_choice"
+            await query.edit_message_text("🖼 *Should this quiz include question photos?*", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Yes", callback_data="aiq_photo|yes"),InlineKeyboardButton("No", callback_data="aiq_photo|no")],[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]]))
+            return
+        if data.startswith("aiq_photo|"):
+            st["ai_photos"] = data.split("|",1)[1]
+            if st["ai_photos"] == "yes":
+                st["mode"] = "wait_ai_photo_scope"
+                await query.edit_message_text("📷 *Where should photos be included?*", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("All Questions", callback_data="aiq_scope|all"),InlineKeyboardButton("Occasional Questions", callback_data="aiq_scope|occasional")],[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]]))
+            else:
+                st["ai_photo_scope"] = "none"
+                st["mode"] = "wait_ai_prompt"
+                await query.edit_message_text("✍️ *Optional extra prompt*\nSend extra instructions, or tap Skip to continue.", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⏭ Skip", callback_data="aiq_prompt_skip")]]))
+            return
+        if data.startswith("aiq_scope|"):
+            st["ai_photo_scope"] = data.split("|",1)[1]
+            st["mode"] = "wait_ai_prompt"
+            await query.edit_message_text("✍️ *Optional extra prompt*\nSend extra instructions, or tap Skip to continue.", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⏭ Skip", callback_data="aiq_prompt_skip")]]))
+            return
+        if data == "aiq_prompt_skip":
+            st["ai_extra_prompt"] = ""
+            st["mode"] = "done"
+            settings = {k: st.get(k) for k in ("ai_level", "ai_formats", "ai_photos", "ai_photo_scope", "ai_extra_prompt")}
+            await query.edit_message_text("🤖 Generating your quiz with the selected settings. Please wait…")
+            await generate_ai_quiz(uid, st["ai_topic"], st["ai_count"], context, query.message.chat_id, settings)
+            return
+
     if data == "prime_membership":
         await query.edit_message_text(
             "⭐ *HORTICULTURE MASTER PRIME*\\n\\n"
@@ -7037,8 +7247,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         _, event, key = data.split("|", 2)
         animation_settings()["assignments"][event] = "" if key == "-" else key
         needs_save = True
-        query.data = "anim_assign"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, "anim_assign")
         return
 
     if data == "public_menu_manage":
@@ -7073,8 +7282,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             selected.add(key)
         system_data["public_menu_buttons"] = sorted(selected)
         needs_save = True
-        query.data = "public_menu_manage"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, "public_menu_manage")
         return
 
     if data == "public_menu_all":
@@ -7082,8 +7290,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         system_data["public_menu_buttons"] = [key for key, _ in PUBLIC_MENU_CHOICES]
         needs_save = True
-        query.data = "public_menu_manage"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, "public_menu_manage")
         return
 
     if data == "public_menu_default":
@@ -7095,8 +7302,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "buy_prime_stars", "stars_packages", "public_menu", "channel_link", "group_link",
             "admin_contact", "private_locked", "mainmenu"]
         needs_save = True
-        query.data = "public_menu_manage"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, "public_menu_manage")
         return
 
     if data == "admin_menu_manage":
@@ -7129,16 +7335,14 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             selected.add(key)
         system_data["admin_main_menu_buttons"] = [item for item, _ in ADMIN_MENU_CHOICES if item in selected]
         needs_save = True
-        query.data = "admin_menu_manage"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, "admin_menu_manage")
         return
 
     if data == "admin_menu_default":
         if uid != ADMIN_ID or query.message.chat.type != "private": return
         system_data["admin_main_menu_buttons"] = [key for key, _ in ADMIN_MENU_CHOICES]
         needs_save = True
-        query.data = "admin_menu_manage"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, "admin_menu_manage")
         return
 
     if data == "admin_other_menu":
@@ -7261,15 +7465,13 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parts = cfg.get("part_ids", [])
         try: part_id = parts[int(part_number)]
         except (ValueError, IndexError): return
-        query.data = f"share|{part_id}"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, f"share|{part_id}")
         return
 
     if data.startswith("split_start|"):
         if uid != ADMIN_ID: return
         split_id = data.split("|", 1)[1]
-        query.data = f"split_share|{split_id}|0"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, f"split_share|{split_id}|0")
         return
 
     if data.startswith("split_toggle_auto|"):
@@ -7279,8 +7481,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if cfg:
             cfg["auto_continue"] = not bool(cfg.get("auto_continue", False))
             needs_save = True
-            query.data = f"split_view|{split_id}"
-            await callback_handler(update, context)
+            await redispatch_callback(update, context, f"split_view|{split_id}")
         return
 
     if data.startswith("split_countdown|"):
@@ -7299,8 +7500,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         cfg = system_data.get("quiz_splits", {}).get(split_id)
         if cfg:
             cfg["countdown_seconds"] = int(seconds); needs_save = True
-            query.data = f"split_view|{split_id}"
-            await callback_handler(update, context)
+            await redispatch_callback(update, context, f"split_view|{split_id}")
         return
 
     if data.startswith("split_delete_confirm|"):
@@ -7343,8 +7543,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             values = get_document_settings()["types"][doc_type]
             values[field] = not bool(values.get(field, True))
             needs_save = True
-            query.data = f"doc_type|{doc_type}"
-            await callback_handler(update, context)
+            await redispatch_callback(update, context, f"doc_type|{doc_type}")
             return
         creation[uid] = {"mode": "wait_document_setting", "document_type": doc_type, "document_field": field}
         await query.edit_message_text(f"Send the new value for {field}. Send '-' to clear optional text fields.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Cancel", callback_data=f"doc_type|{doc_type}")]]))
@@ -7382,8 +7581,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             get_document_settings()["assets"][slot] = ""
         get_document_settings().setdefault("asset_data", {}).pop(slot, None)
         needs_save = True
-        query.data = "doc_assets"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, "doc_assets")
         return
 
     if data == "doc_links":
@@ -7409,15 +7607,14 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             needs_save = True
         except (ValueError, IndexError):
             pass
-        query.data = "doc_links"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, "doc_links")
         return
 
     if data == "doc_save":
         if uid != ADMIN_ID: return
         needs_save = True
         await save_db_sync()
-        await query.answer("Document settings saved to SQLite.", show_alert=True)
+        await query.answer("Document settings saved to the database.", show_alert=True)
         return
 
     if data == "doc_restore_confirm":
@@ -7500,8 +7697,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if key not in ACHIEVEMENT_DEFINITIONS: return
         state = system_data.setdefault("achievement_status", {})
         state[key] = not state.get(key, True); needs_save = True
-        query.data = "achievement_manager"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, "achievement_manager")
         return
 
     if data == "level_threshold_add":
@@ -7523,8 +7719,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 notice += "\n⚠️ Scanner unavailable; protection is degraded and files will not be changed."
             try: await context.bot.send_message(int(group_id), notice)
             except Exception as exc: logger.warning("Security group notification failed: %s", exc)
-        query.data = "security_dashboard"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, "security_dashboard")
         return
 
     if data == "security_group_set":
@@ -7546,8 +7741,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         mode = data.split("|", 1)[1]
         if mode not in ("monitor_only", "admin_approval", "strict_confirmed"): return
         system_data["security_mode"] = mode; needs_save = True
-        query.data = "security_dashboard"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, "security_dashboard")
         return
 
     if data == "security_test":
@@ -7717,8 +7911,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         system_data[feat_key] = not system_data.get(feat_key, True)
         needs_save = True
         await query.answer(f"{feat_key}: {'ON' if system_data[feat_key] else 'OFF'}")
-        query.data = "admin_features"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, "admin_features")
         return
 
     if data == "admin_add_prem":
@@ -8368,6 +8561,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
         chat_id = int(gid)
+        missing_answers = quiz_missing_answer_numbers(quiz)
+        if missing_answers:
+            await query.edit_message_text("⚠️ Quiz start blocked. Correct answers are missing for: " + ", ".join(f"Q{x}" for x in missing_answers[:30]) + ".\nOpen Edit Quiz → Fix Missing Answers, then share again.")
+            return
         prepared = prepare_quiz_for_run(quiz)
         if not prepared:
             await query.edit_message_text("❌ This quiz has no valid questions (need ≥2 options each).")
@@ -8486,22 +8683,47 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.answer("Access denied.",show_alert=True); return
         with connect_database() as db:
             rows=db.execute("SELECT test_id,status,data FROM mock_tests WHERE test_id LIKE ?",("botquiz_"+quiz_id+"_s%",)).fetchall()
+            mini_prefix="botquizmini_"+quiz_id+"_"
+            mini_count=db.execute("SELECT COUNT(*) AS n FROM practice_questions WHERE substr(question_id,1,?)=?",(len(mini_prefix),mini_prefix)).fetchone()["n"]
         linked=any(x["status"] in ("published","active","upcoming") for x in rows); locked=any(bool(json.loads(x["data"] or "{}").get("is_locked",False)) for x in rows)
         prime=all(bool(json.loads(x["data"] or "{}").get("prime_only",True)) for x in rows) if rows else True
         buttons=[]
-        if not linked: buttons.append([InlineKeyboardButton("➕ Add Test Series to Mini App",callback_data=f"miniappact|{quiz_id}|add")])
+        if not linked: buttons.append([InlineKeyboardButton("➕ Add to Test Series",callback_data=f"miniappact|{quiz_id}|add")])
         else:
             buttons.append([InlineKeyboardButton("🗑 Remove Test Series",callback_data=f"miniappact|{quiz_id}|remove")])
-            buttons.append([InlineKeyboardButton("🔒 Lock Quiz" if not locked else "🔓 Unlock Quiz",callback_data=f"miniappact|{quiz_id}|{'lock' if not locked else 'unlock'}")])
+            buttons.append([InlineKeyboardButton("🔒 Lock Series" if not locked else "🔓 Unlock Series",callback_data=f"miniappact|{quiz_id}|{'lock' if not locked else 'unlock'}")])
             buttons.append([InlineKeyboardButton("⭐ Prime Members: ON" if prime else "⭐ Prime Members: OFF",callback_data=f"miniappact|{quiz_id}|{'prime_off' if prime else 'prime_on'}")])
+        buttons.append([InlineKeyboardButton("🧩 Remove from Mini Quiz" if mini_count else "🧩 Add to Mini Quiz",callback_data=f"miniappact|{quiz_id}|{'mini_quiz_remove' if mini_count else 'mini_quiz_add'}")])
         buttons.append([InlineKeyboardButton("🔙 Edit Quiz",callback_data=f"editquiz|{quiz_id}")])
-        await query.edit_message_text("📱 *Mini App Test Series*\n\nStatus: "+("Added" if linked else "Not added")+"\nAccess: "+("Prime members only" if prime else "Open to all Mini App users")+"\nLock: "+("Locked" if locked else "Unlocked")+"\n\nAdded quizzes are split into sets of 10 questions.",parse_mode="Markdown",reply_markup=InlineKeyboardMarkup(buttons)); return
+        await query.edit_message_text("📱 *Mini App Publishing Options*\n\nTest Series: "+("Added" if linked else "Not added")+"\nMini Quiz Bank: "+(f"Added ({mini_count} questions)" if mini_count else "Not added")+"\n\nChoose separately where this quiz should appear.",parse_mode="Markdown",reply_markup=InlineKeyboardMarkup(buttons)); return
     if data.startswith("miniappact|"):
         _,quiz_id,action=data.split("|",2); quiz=quizzes.get(quiz_id)
         if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)):
             await query.answer("Access denied.",show_alert=True); return
-        if action not in ("add","remove","lock","unlock","prime_on","prime_off"):
+        if action not in ("add","remove","lock","unlock","prime_on","prime_off","mini_quiz_add","mini_quiz_remove"):
             await query.answer("Invalid action.",show_alert=True); return
+        if action in ("add","mini_quiz_add") and quiz_missing_answer_numbers(quiz):
+            await query.answer("Add blocked: fix missing answer keys first (Edit Quiz → Fix Missing Answers).",show_alert=True); return
+        if action in ("mini_quiz_add","mini_quiz_remove"):
+            prefix="botquizmini_"+quiz_id+"_"
+            missing=quiz_missing_answer_numbers(quiz)
+            if action=="mini_quiz_add" and missing:
+                await query.answer("Add blocked: fix missing answer keys first (Edit Quiz → Fix Missing Answers).",show_alert=True); return
+            now=str(int(time.time()))
+            with connect_database() as db:
+                if action=="mini_quiz_add":
+                    qs=quiz.get("questions",[])
+                    for index,item in enumerate(qs):
+                        qdata={k:item.get(k) for k in ("question","options","correct","explanation","tag") if item.get(k) is not None}
+                        qdata["source_quiz_id"]=quiz_id
+                        qdata["source_question_number"]=index+1
+                        db.execute("INSERT INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(question_id) DO UPDATE SET topic=excluded.topic,question_json=excluded.question_json,access_tier=excluded.access_tier",(prefix+str(index+1),str(quiz.get("topic") or quiz.get("subject") or "Horticulture Master")[:80],None,None,"mcq",json.dumps(qdata,ensure_ascii=False),now,"premium",0))
+                    saved=len(qs)
+                else:
+                    cur=db.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?",(len(prefix),prefix))
+                    saved=cur.rowcount
+            await query.edit_message_text(("✅ Added " + str(saved) + " question(s) to the Mini Quiz bank. They are available under topic-wise Mini Quizzes for Prime members.") if action=="mini_quiz_add" else ("✅ Removed " + str(saved) + " linked question(s) from the Mini Quiz bank."),reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📱 Publishing Options",callback_data=f"miniappquiz|{quiz_id}")],[InlineKeyboardButton("🔙 Edit Quiz",callback_data=f"editquiz|{quiz_id}")]]))
+            return
         now=str(int(time.time()))
         with connect_database() as db:
             rows=db.execute("SELECT test_id,data FROM mock_tests WHERE test_id LIKE ?",("botquiz_"+quiz_id+"_s%",)).fetchall()
@@ -8559,6 +8781,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [InlineKeyboardButton("📕 PDF Question Bank", callback_data=f"eq_dl_pdf|{quiz_id}")],
             [InlineKeyboardButton("🔙 Back to Quiz", callback_data=f"quizview|{quiz_id}")]
         ]
+        missing_answers = quiz_missing_answer_numbers(quiz)
+        if missing_answers:
+            buttons.insert(2, [InlineKeyboardButton(f"⚠️ Fix Missing Answers ({len(missing_answers)})", callback_data=f"eq_missing_answers|{quiz_id}")])
         if uid == ADMIN_ID:
             buttons.insert(2, [InlineKeyboardButton("✂ Split Quiz", callback_data=f"split_choose|{quiz_id}")])
         auto_del_val = int(quiz.get('auto_delete', 0))
@@ -8708,8 +8933,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             quizzes[quiz_id]["timer"] = int(val)
             needs_save = True
         await query.answer("✅ Timer Updated!")
-        query.data = f"editquiz|{quiz_id}"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, f"editquiz|{quiz_id}")
         return
 
     if data.startswith("eq_val_mark|"):
@@ -8719,8 +8943,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             quizzes[quiz_id]["mark_wrong"] = float(w)
             needs_save = True
         await query.answer("✅ Marking Updated!")
-        query.data = f"editquiz|{quiz_id}"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, f"editquiz|{quiz_id}")
         return
 
     if data.startswith("eq_val_shuf|"):
@@ -8729,8 +8952,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             quizzes[quiz_id]["shuffle"] = val
             needs_save = True
         await query.answer("✅ Shuffle Updated!")
-        query.data = f"editquiz|{quiz_id}"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, f"editquiz|{quiz_id}")
         return
 
     if data.startswith("eq_val_mode|"):
@@ -8739,8 +8961,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             quizzes[quiz_id]["mode"] = val
             needs_save = True
         await query.answer("✅ Mode Updated!")
-        query.data = f"editquiz|{quiz_id}"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, f"editquiz|{quiz_id}")
         return
 
     if data.startswith("eq_val_autodel|"):
@@ -8749,8 +8970,45 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             quizzes[quiz_id]["auto_delete"] = int(val)
             needs_save = True
         await query.answer("✅ Auto-Delete Updated!")
-        query.data = f"editquiz|{quiz_id}"
-        await callback_handler(update, context)
+        await redispatch_callback(update, context, f"editquiz|{quiz_id}")
+        return
+
+    if data.startswith("eq_missing_answers|"):
+        quiz_id = data.split("|", 1)[1]
+        quiz = quizzes.get(quiz_id)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            await query.answer("Access denied.", show_alert=True)
+            return
+        missing = quiz_missing_answer_numbers(quiz)
+        if not missing:
+            await query.edit_message_text("✅ All questions now have a valid answer key.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Edit Quiz", callback_data=f"editquiz|{quiz_id}")]]))
+            return
+        index = missing[0] - 1
+        question = quiz["questions"][index]
+        options = question.get("options", [])
+        rows = [[InlineKeyboardButton(f"{chr(65+i)}. {str(option)[:38]}", callback_data=f"eq_fix_answer|{quiz_id}|{index}|{i}")] for i, option in enumerate(options[:10])]
+        rows.append([InlineKeyboardButton("🔙 Edit Quiz", callback_data=f"editquiz|{quiz_id}")])
+        await query.edit_message_text(f"⚠️ *Fix correct answer*\n\nQuestion {index+1} of {len(quiz['questions'])}:\n{escape_markdown(question.get('question',''))}\n\nChoose the correct option. Remaining: {len(missing)}", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(rows))
+        return
+
+    if data.startswith("eq_fix_answer|"):
+        _, quiz_id, raw_index, raw_answer = data.split("|", 3)
+        quiz = quizzes.get(quiz_id)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            await query.answer("Access denied.", show_alert=True)
+            return
+        try:
+            index, answer = int(raw_index), int(raw_answer)
+            question = quiz["questions"][index]
+            if not 0 <= answer < len(question.get("options", [])):
+                raise ValueError()
+        except (ValueError, IndexError):
+            await query.answer("Invalid question or option.", show_alert=True)
+            return
+        question["correct"] = answer
+        question.pop("answer_missing", None)
+        needs_save = True
+        await redispatch_callback(update, context, f"eq_missing_answers|{quiz_id}")
         return
 
     if data.startswith("eq_spec_q|"):
@@ -9076,6 +9334,7 @@ def _parse_practice_question_text(raw_text):
     parsed = []
     chunks = []
     current = []
+    current_source_id = None
     for raw_line in (raw_text or "").replace("\r", "\n").split("\n"):
         line = raw_line.strip()
         if not line:
@@ -9083,12 +9342,13 @@ def _parse_practice_question_text(raw_text):
         qstart = re.match(r"^(?:Q(?:uestion)?\s*)?(\d{1,4})\s*[).:-]\s*(.*)$", line, re.I)
         if qstart:
             if current:
-                chunks.append(current)
+                chunks.append((current_source_id, current))
+            current_source_id = "Q" + qstart.group(1)
             current = [qstart.group(2).strip()] if qstart.group(2).strip() else []
         elif current:
             current.append(line)
     if current:
-        chunks.append(current)
+        chunks.append((current_source_id, current))
 
     promo = re.compile(
         r"join horticulture master|whatsapp community|official platforms|google website|"
@@ -9097,10 +9357,10 @@ def _parse_practice_question_text(raw_text):
         r"use the links below|study resources",
         re.I,
     )
-    for lines in chunks:
+    for auto_source_id, lines in chunks:
         question_lines, options, explanation_lines = [], [], []
         answer = None
-        source_id = None
+        source_id = auto_source_id
         in_explanation = False
         for line in lines:
             id_match = re.search(r"(?:question\s*id|qid)\s*[:#=-]\s*([A-Za-z0-9_-]+)", line, re.I)
@@ -9270,14 +9530,14 @@ function verifyPhone(){
 }
 async function refreshPhoneStatus(){try{const d=await api("/api/dashboard");phoneVerified=!!d.phone_verified;phoneMasked=d.phone_masked||"";const statusEl=document.getElementById("phoneStatus"),buttonEl=document.getElementById("phoneVerifyBtn");if(statusEl)statusEl.textContent=phoneVerified?"Verified · "+phoneMasked:"Not verified · Optional";if(buttonEl){buttonEl.textContent=phoneVerified?"Verified ✓":"Verify phone";buttonEl.className="btn "+(phoneVerified?"secondary":"")}}catch(e){}}
 function loadHomeCounts(){Promise.all([api("/api/mock/tests?kind=full_mock"),api("/api/test-series"),api("/api/practice/topics")]).then(([m,t,p])=>{const put=(id,n)=>{let e=document.getElementById(id);if(e)e.textContent=String(n)};put("countMocks",(m.tests||[]).length);put("countSeries",(t.tests||[]).length);put("countMini",(p.topics||[]).length)}).catch(()=>{})}
-function home(){navActive(0);const q=[['“The important thing is to never stop questioning.”','Albert Einstein'],['“Nothing in life is to be feared, it is only to be understood.”','Marie Curie'],['“Science is organized knowledge.”','Herbert Spencer'],['“The greatest enemy of knowledge is not ignorance, it is the illusion of knowledge.”','Stephen Hawking']][new Date().getDate()%4];setPage('<section class="hero"><div class="eyebrow">Your learning journey starts here</div><h1>Welcome back, '+esc(userName)+' 👋</h1><p>Build your exam confidence with focused practice, full-length tests and brain games.</p><div class="hero-actions"><button class="btn" onclick="showTests()">Start learning →</button><button class="btn secondary" onclick="showGames()">Play games</button></div><div class="stats" id="homeCounts"><div class="stat"><b id="countMocks">—</b><span>Total Mock Tests</span></div><div class="stat"><b id="countMini">—</b><span>Mini Quiz Sets</span></div><div class="stat"><b id="countSeries">—</b><span>Test Series</span></div><div class="stat"><b>'+streak+'</b><span>Day streak 🔥</span></div></div></section><section class="section"><div class="panel"><div class="testrow"><div><b>📱 Phone verification</b><p class="muted" id="phoneStatus">'+(phoneVerified?'Verified · '+esc(phoneMasked):'Not verified · Optional')+'</p></div><button id="phoneVerifyBtn" class="btn '+(phoneVerified?'secondary':'')+'" onclick="verifyPhone()">'+(phoneVerified?'Verified ✓':'Verify phone')+'</button></div></div></section><section class="section"><div class="sectionhead"><h2>Explore learning</h2><span class="sub">Choose your path</span></div><div class="grid"><div class="tile" onclick="showTests()"><div class="ico">📝</div><b>Test Series & Full Mock Tests</b><small>ICAR • CUET PG • SRF • NET</small></div><div class="tile" onclick="showFlashcards()"><div class="ico">🃏</div><b>Flash Cards</b><small>Create and share flashcards with the community</small></div><div class="tile" onclick="showGames()"><div class="ico">🧩</div><b>Mind Games</b><small>Train your focus and logic</small></div><div class="tile prime-row" onclick="showPrimePlans()"><div class="ico">⭐</div><b>Prime Membership</b><small>'+ (miniappPrime?'⭐ PRIME ACTIVE · All premium learning benefits':'Plans from ₹149 · Save up to ₹100') +'</small></div><div class="tile" onclick="showProfile()"><div class="ico">📊</div><b>My Profile</b><small>Track your learning journey</small></div><div class="tile" onclick="showPractice()"><div class="ico">📚</div><b>Question Bank</b><small>Topic-wise practice and revision</small></div><div class="tile" onclick="showLeaderboard()"><div class="ico">🏆</div><b>Leaderboard & Participants</b><small>Live participants and rankings</small></div><div class="tile" onclick="showStreak()"><div class="ico">🔥</div><b>Study Streak</b><small>Daily consistency and XP points</small></div></div></section>'+(isAdmin?'<section class="section"><div class="panel"><b>Admin Center</b><p class="muted">Manage question banks, test series and mock tests.</p><button class="btn" style="width:100%;margin:5px 0" onclick="practiceAdminPanel()">＋ Add Questions</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminPanel()">⚙ Test Admin</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminMockAttempts()">📊 Mock Test Attempts</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="myQuizAdminPanel()">📚 My Quiz · Mini App Management</button><input id="miniPrimeUid" class="field" placeholder="Telegram user ID to add / remove Prime member"><button class="btn secondary" style="width:100%;margin:5px 0" onclick="grantMiniPrime()">⭐ Add Prime Member · 3 months</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="revokeMiniPrime()">Remove Prime Member by ID</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminPrimeMembers()">⭐ View Prime Members</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminAnnouncements()">📢 Homepage Announcements</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminEffects()">❄️ Snow & Star Effects</button></div></section>':'')+'<div class="plain-quote">'+q[0]+'<small>— '+q[1]+'</small></div>');loadHomeCounts()}
+function home(){navActive(0);const q=[['“The important thing is to never stop questioning.”','Albert Einstein'],['“Nothing in life is to be feared, it is only to be understood.”','Marie Curie'],['“Science is organized knowledge.”','Herbert Spencer'],['“The greatest enemy of knowledge is not ignorance, it is the illusion of knowledge.”','Stephen Hawking']][new Date().getDate()%4];setPage('<section class="hero"><div class="eyebrow">Your learning journey starts here</div><h1>Welcome back, '+esc(userName)+' 👋</h1><p>Build your exam confidence with focused practice, full-length tests and brain games.</p><div class="hero-actions"><button class="btn" onclick="showLearningHub()">Start learning →</button><button class="btn secondary" onclick="showGames()">Play games</button></div><div class="stats" id="homeCounts"><div class="stat"><b id="countMocks">—</b><span>Total Mock Tests</span></div><div class="stat"><b id="countMini">—</b><span>Mini Quiz Sets</span></div><div class="stat"><b id="countSeries">—</b><span>Test Series</span></div><div class="stat"><b>'+streak+'</b><span>Day streak 🔥</span></div></div></section><section class="section"><div class="panel"><div class="testrow"><div><b>📱 Phone verification</b><p class="muted" id="phoneStatus">'+(phoneVerified?'Verified · '+esc(phoneMasked):'Not verified · Optional')+'</p></div><button id="phoneVerifyBtn" class="btn '+(phoneVerified?'secondary':'')+'" onclick="verifyPhone()">'+(phoneVerified?'Verified ✓':'Verify phone')+'</button></div></div></section><section class="section"><div class="sectionhead"><h2>Explore learning</h2><span class="sub">Choose your path</span></div><div class="grid"><div class="tile" onclick="showLearningHub()"><div class="ico">📝</div><b>Practice & Exams</b><small>Mock Tests • Test Series • PYQs • Mini Quizzes</small></div><div class="tile" onclick="showFlashcards()"><div class="ico">🃏</div><b>Flash Cards</b><small>Create and share flashcards with the community</small></div><div class="tile" onclick="showGames()"><div class="ico">🧩</div><b>Mind Games</b><small>Train your focus and logic</small></div><div class="tile prime-row" onclick="showPrimePlans()"><div class="ico">⭐</div><b>Prime Membership</b><small>'+ (miniappPrime?'⭐ PRIME ACTIVE · All premium learning benefits':'Plans from ₹149 · Save up to ₹100') +'</small></div><div class="tile" onclick="showProfile()"><div class="ico">📊</div><b>My Profile</b><small>Track your learning journey</small></div><div class="tile" onclick="showLeaderboard()"><div class="ico">🏆</div><b>Leaderboard & Participants</b><small>Live participants and rankings</small></div><div class="tile" onclick="showStreak()"><div class="ico">🔥</div><b>Study Streak</b><small>Daily consistency and XP points</small></div></div></section>'+(isAdmin?'<section class="section"><div class="panel"><b>Admin Center</b><p class="muted">Manage question banks, test series and mock tests.</p><button class="btn" style="width:100%;margin:5px 0" onclick="practiceAdminPanel()">＋ Add Questions</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminPanel()">⚙ Test Admin</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminMockAttempts()">📊 Mock Test Attempts</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="myQuizAdminPanel()">📚 My Quiz · Mini App Management</button><input id="miniPrimeUid" class="field" placeholder="Telegram user ID to add / remove Prime member"><button class="btn secondary" style="width:100%;margin:5px 0" onclick="grantMiniPrime()">⭐ Add Prime Member · 3 months</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="revokeMiniPrime()">Remove Prime Member by ID</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminPrimeMembers()">⭐ View Prime Members</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminAnnouncements()">📢 Homepage Announcements</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminEffects()">❄️ Snow & Star Effects</button></div></section>':'')+'<div class="plain-quote">'+q[0]+'<small>— '+q[1]+'</small></div>');loadHomeCounts()}
 async function loadHome(){try{let d=await api("/api/dashboard");userName=d.name||"Student";isAdmin=!!d.admin;miniappPrime=!!d.miniapp_prime;window.hmEffects=d.effects||{snow:true,stars:true};createEffects();loadAnnouncements();phoneVerified=!!d.phone_verified;phoneMasked=d.phone_masked||"";streak=Number(d.streak||0);userXP=Number(d.xp||0);userPlayed=Number(d.played||0);userPhoto=(tg.initDataUnsafe&&tg.initDataUnsafe.user&&tg.initDataUnsafe.user.photo_url)||"";let av=document.getElementById("avatar");av.classList.toggle("prime",miniappPrime);if(userPhoto)av.innerHTML='<img src="'+esc(userPhoto)+'" alt="'+esc(userName)+'" style="width:100%;height:100%;border-radius:50%;object-fit:cover">';else av.textContent=(userName[0]||"H").toUpperCase();let t=await api("/api/mock/tests?kind=full_mock");tests=t.tests||[];pingPresence();setInterval(pingPresence,30000)}catch(e){userName="Guest";tests=[]}home();hideSplash()}
-function showPractice(){navActive(1);setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>📚 Horticulture Practice Hub</h2><span class="pill">10-question drills</span></div>'+(isAdmin?'<button class="btn secondary" style="width:100%;margin:8px 0" onclick="practiceAdminPanel()">＋ Upload / Manage Question Bank & PYQs</button>':'')+'<div class="grid"><div class="tile" onclick="showPYQ()"><div class="ico">📜</div><b>Previous Year Questions</b><small>ICAR JRF • SRF • ASRB NET</small></div><div class="tile" onclick="showFlashcards()"><div class="ico">🃏</div><b>Flashcards</b><small>Scientific names, families, varieties</small></div></div><div class="sectionhead" style="margin-top:20px"><h2>Topic-wise Mini Quizzes</h2><span class="sub">10 questions each</span></div><div id="topics" class="panel">Loading subjects…</div>');api("/api/practice/topics").then(d=>{let el=document.getElementById("topics");if(!el)return;let a=d.topics||[];if(!a.length){el.innerHTML="<b>Practice questions are being added.</b><p class=muted>Pomology, Olericulture, Floriculture and Post-Harvest Technology will appear here.</p>";return}el.innerHTML=a.map(x=>'<div class="testrow" style="padding:10px 0;border-bottom:1px solid #ffffff15"><div><b>'+esc(x.topic)+'</b><p class="muted">'+x.count+' questions available</p></div>'+(x.is_locked?'<span class="pill">⭐ Prime · Locked</span>':(x.count?'<button class="btn" data-topic="'+esc(x.topic)+'" onclick="startPractice(this.dataset.topic)">Start →</button>':'<span class="pill">Coming Soon</span>'))+'</div>').join("")}).catch(e=>{let el=document.getElementById("topics");if(el)el.textContent=e.message})}
+function showPractice(){navActive(1);setPage('<button class="back" onclick="showLearningHub()">← Practice & Exams</button><div class="sectionhead"><h2>📚 Horticulture Practice Hub</h2><span class="pill">10-question drills</span></div>'+(isAdmin?'<button class="btn secondary" style="width:100%;margin:8px 0" onclick="practiceAdminPanel()">＋ Upload / Manage Question Bank & PYQs</button>':'')+'<div class="grid"><div class="tile" onclick="showFlashcards()"><div class="ico">🃏</div><b>Flashcards</b><small>Scientific names, families, varieties</small></div></div><div class="sectionhead" style="margin-top:20px"><h2>Topic-wise Mini Quizzes</h2><span class="sub">10 questions each</span></div><div id="topics" class="panel">Loading subjects…</div>');api("/api/practice/topics").then(d=>{let el=document.getElementById("topics");if(!el)return;let a=d.topics||[];if(!a.length){el.innerHTML="<b>Practice questions are being added.</b><p class=muted>Pomology, Olericulture, Floriculture and Post-Harvest Technology will appear here.</p>";return}el.innerHTML=a.map(x=>'<div class="testrow" style="padding:10px 0;border-bottom:1px solid #ffffff15"><div><b>'+esc(x.topic)+'</b><p class="muted">'+x.count+' questions available</p></div>'+(x.is_locked?'<span class="pill">⭐ Prime · Locked</span>':(x.count?'<button class="btn" data-topic="'+esc(x.topic)+'" onclick="startPractice(this.dataset.topic)">Start →</button>':'<span class="pill">Coming Soon</span>'))+'</div>').join("")}).catch(e=>{let el=document.getElementById("topics");if(el)el.textContent=e.message})}
 function startPractice(topic,query=""){practiceTopic=topic||(query.includes("type=truefalse")?"Horti Rapid Fire":query.includes("type=origin")?"Crop Origin Match":"Previous Year Questions");practiceScore=0;practiceIndex=0;practiceAnswered=false;api("/api/practice/questions?topic="+encodeURIComponent(topic)+query+"&limit=10").then(d=>{practiceQs=d.questions||[];if(!practiceQs.length){alert("No questions available for this selection yet.");return}renderPractice()}).catch(e=>alert(e.message))}
-function renderPractice(){let q=practiceQs[practiceIndex];if(!q)return;setPage('<button class="back" onclick="showPractice()">← Practice Hub</button><div class="sectionhead"><h2>'+esc(practiceTopic)+'</h2><span class="pill">'+(practiceIndex+1)+' / '+practiceQs.length+'</span></div><div class="bar"><i style="width:'+((practiceIndex+1)/practiceQs.length*100)+'%"></i></div><div class="panel" style="'+(q.is_golden?'border:1px solid #d4a72c;box-shadow:0 0 18px #d4a72c55;background:linear-gradient(145deg,#2b230d,#10251b)':'')+'">'+(q.is_golden?'<div style="color:#ffd700;font-weight:900;text-shadow:0 0 9px #ffd70088;margin-bottom:8px">✨ GOLDEN QUESTION ✨</div>':'')+'<div class="sub">QUESTION '+(practiceIndex+1)+'</div><div class="qtext">'+esc(q.question||q.text||"")+'</div>'+(q.options||[]).map((o,i)=>'<button class="option" id="pracopt'+i+'" onclick="answerPractice('+i+')">'+String.fromCharCode(65+i)+'. '+esc(o)+'</button>').join("")+'<div id="pracfeedback" class="muted" style="margin-top:12px"></div><button id="pracnext" class="btn" style="width:100%;margin-top:14px" disabled onclick="nextPractice()">'+(practiceIndex===practiceQs.length-1?"Finish drill":"Next question →")+'</button></div>')}
+function renderPractice(){let q=practiceQs[practiceIndex];if(!q)return;setPage('<button class="back" onclick="showLearningHub()">← Practice & Exams</button><div class="sectionhead"><h2>'+esc(practiceTopic)+'</h2><span class="pill">'+(practiceIndex+1)+' / '+practiceQs.length+'</span></div><div class="bar"><i style="width:'+((practiceIndex+1)/practiceQs.length*100)+'%"></i></div><div class="panel" style="'+(q.is_golden?'border:1px solid #d4a72c;box-shadow:0 0 18px #d4a72c55;background:linear-gradient(145deg,#2b230d,#10251b)':'')+'">'+(q.is_golden?'<div style="color:#ffd700;font-weight:900;text-shadow:0 0 9px #ffd70088;margin-bottom:8px">✨ GOLDEN QUESTION ✨</div>':'')+'<div class="sub">QUESTION '+(practiceIndex+1)+'</div>'+(q.source_question_id?'<div class="sub">Question ID: '+esc(q.source_question_id)+'</div>':'')+'<div class="qtext">'+esc(q.question||q.text||"")+'</div>'+(q.options||[]).map((o,i)=>'<button class="option" id="pracopt'+i+'" onclick="answerPractice('+i+')">'+String.fromCharCode(65+i)+'. '+esc(o)+'</button>').join("")+'<div id="pracfeedback" class="muted" style="margin-top:12px"></div><button id="pracnext" class="btn" style="width:100%;margin-top:14px" disabled onclick="nextPractice()">'+(practiceIndex===practiceQs.length-1?"Finish drill":"Next question →")+'</button></div>')}
 function answerPractice(i){if(practiceAnswered)return;practiceAnswered=true;let q=practiceQs[practiceIndex],ok=Array.isArray(q.correct)?q.correct.includes(i):Number(q.correct)===i;if(ok)practiceScore++;(q.options||[]).forEach((o,j)=>{let el=document.getElementById("pracopt"+j);if(el){el.disabled=true;if(Array.isArray(q.correct)?q.correct.includes(j):Number(q.correct)===j)el.style.borderColor="#8fe7a1";else if(j===i)el.style.borderColor="#e58f80"}});let fb=document.getElementById("pracfeedback");if(fb)fb.innerHTML=(ok?"<b style=color:#9bea9a>Correct! ✓</b>":"<b style=color:#ffb6a9>Incorrect</b>")+"<p>Correct answer: "+esc(Array.isArray(q.correct)?q.correct.map(x=>q.options[x]).join(", "):q.options[Number(q.correct)]||q.correct)+"</p>"+(q.explanation?'<p>'+esc(q.explanation)+'</p>':"");let n=document.getElementById("pracnext");if(n)n.disabled=false}
-function nextPractice(){if(!practiceAnswered)return;practiceIndex++;practiceAnswered=false;if(practiceIndex>=practiceQs.length){api("/api/practice/complete",{score:practiceScore,total:practiceQs.length}).catch(()=>{});setPage('<button class="back" onclick="showPractice()">← Practice Hub</button><div class="hero"><div class="eyebrow">Drill completed</div><h1>Good work! 🌱</h1><div style="font-size:36px;color:var(--gold);font-weight:900">'+practiceScore+' / '+practiceQs.length+'</div><p>Your practice score</p></div><button class="btn" style="width:100%;margin-top:16px" onclick="startPractice(\''+esc(practiceTopic)+'\')">Retry drill</button>');return}renderPractice()}
-function showPYQ(){setPage('<button class="back" onclick="showPractice()">← Practice Hub</button><h2>📜 Previous Year Questions</h2>'+(isAdmin?'<button class="btn secondary" style="width:100%;margin:8px 0" onclick="practiceAdminPanel()">＋ Upload / Manage PYQs</button>':'')+'<p class="muted">Practice uploaded previous-year questions by exam and year. Explanations are shown only when provided with a question.</p><select id="pyqexam" class="field"><option value="">All exams</option><option>ICAR JRF</option><option>ICAR SRF</option><option>ASRB NET</option></select><select id="pyqyear" class="field"><option value="">All years</option>'+Array.from({length:15},(_,i)=>'<option>'+(2026-i)+'</option>').join("")+'</select><button class="btn" style="width:100%" onclick="loadPYQ()">Find questions</button><div id="pyqstatus" class="muted"></div>')}
+function nextPractice(){if(!practiceAnswered)return;practiceIndex++;practiceAnswered=false;if(practiceIndex>=practiceQs.length){api("/api/practice/complete",{score:practiceScore,total:practiceQs.length}).catch(()=>{});setPage('<button class="back" onclick="showLearningHub()">← Practice & Exams</button><div class="hero"><div class="eyebrow">Drill completed</div><h1>Good work! 🌱</h1><div style="font-size:36px;color:var(--gold);font-weight:900">'+practiceScore+' / '+practiceQs.length+'</div><p>Your practice score</p></div><button class="btn" style="width:100%;margin-top:16px" onclick="startPractice(\''+esc(practiceTopic)+'\')">Retry drill</button>');return}renderPractice()}
+function showPYQ(){navActive(1);setPage('<button class="back" onclick="showLearningHub()">← Practice & Exams</button><h2>📜 Previous Year Questions</h2>'+(isAdmin?'<button class="btn secondary" style="width:100%;margin:8px 0" onclick="practiceAdminPanel()">＋ Upload / Manage PYQs</button>':'')+'<p class="muted">Practice uploaded previous-year questions by exam and year. Explanations are shown only when provided with a question.</p><select id="pyqexam" class="field"><option value="">All exams</option><option>ICAR JRF</option><option>ICAR SRF</option><option>ASRB NET</option></select><select id="pyqyear" class="field"><option value="">All years</option>'+Array.from({length:15},(_,i)=>'<option>'+(2026-i)+'</option>').join("")+'</select><button class="btn" style="width:100%" onclick="loadPYQ()">Find questions</button><div id="pyqstatus" class="muted"></div>')}
 function loadPYQ(){let e=document.getElementById("pyqexam").value,y=document.getElementById("pyqyear").value;startPractice("",(e?"&exam="+encodeURIComponent(e):"")+(y?"&year="+y:""))}
 function showFlashcards(){navActive(1);setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>🃏 Flash Cards</h2><span class="pill">Community learning</span></div><div class="panel"><b>Create a Flashcard</b><p class="muted">Share important updates, new varieties, scientific names, schemes and exam facts with the community.</p><label class="sub">Question / Front</label><textarea id="newFlashFront" class="field" rows="2" maxlength="240" placeholder="Write your question in English"></textarea><label class="sub">Answer / Back</label><textarea id="newFlashBack" class="field" rows="3" maxlength="500" placeholder="Write the answer in English"></textarea><button class="btn" style="width:100%;margin-top:10px" onclick="addCommunityFlashcard()">＋ Share Flashcard</button><div class="sub" id="flashSubmitStatus"></div></div><div class="grid" style="margin:14px 0"><button class="btn" onclick="loadCommunityFlashcards(false)">🌐 Community Feed</button><button class="btn secondary" onclick="loadCommunityFlashcards(true)">👤 My Flashcards</button></div><div class="sectionhead"><h2 id="communityFlashTitle">Community Flashcards</h2><span class="sub" id="communityFlashCount">Loading…</span></div><div id="communityFlashcards" class="panel">Loading flashcards…</div><div class="panel"><b>📚 Horticulture Master Study Cards</b><p class="muted">Explore admin-published scientific names, families, chromosome numbers and varieties.</p><button class="btn secondary" onclick="showSharedFlashcards()">Open Study Cards</button></div>');loadCommunityFlashcards(false)}
 async function addCommunityFlashcard(){let f=document.getElementById("newFlashFront")?.value.trim(),b=document.getElementById("newFlashBack")?.value.trim(),s=document.getElementById("flashSubmitStatus");if(!f||!b){if(s)s.textContent="Enter both a question and an answer.";return}if(s)s.textContent="Sharing…";try{await api("/api/community/flashcards",{front:f,back:b});document.getElementById("newFlashFront").value="";document.getElementById("newFlashBack").value="";if(s)s.textContent="Your flashcard has been shared with the community.";await loadCommunityFlashcards(false)}catch(e){if(s)s.textContent=e.message||"Unable to share this flashcard."}}
@@ -9287,7 +9547,8 @@ function showSharedFlashcards(){api("/api/practice/questions?type=flashcard&limi
 async function grantMiniPrime(){let uid=document.getElementById("miniPrimeUid")?.value.trim();if(!uid){alert("Enter the Telegram user ID.");return}try{await api("/api/admin/miniapp-prime/activate",{uid:uid,active:true,duration_days:90});alert("⭐ Prime Members activated for 3 months.");document.getElementById("miniPrimeUid").value="";adminPrimeMembers()}catch(e){alert(e.message)}}async function revokeMiniPrime(){let uid=document.getElementById("miniPrimeUid")?.value.trim();if(!uid){alert("Enter the Telegram user ID to remove.");return}if(!confirm("Remove Prime Members access for ID "+uid+"?"))return;try{await api("/api/admin/miniapp-prime/activate",{uid:uid,active:false});alert("Prime Members access removed.");document.getElementById("miniPrimeUid").value=""}catch(e){alert(e.message)}}function showPrimePlans(){navActive(0);setPage('<button class="back" onclick="home()">← Home</button><div class="hero"><div class="eyebrow">Horticulture Master Prime</div><h1>Unlock your full learning potential ⭐</h1><p>Get premium access to exclusive question banks, mock tests and test series.</p></div><div class="section"><div class="sectionhead"><h2>Choose Your Membership</h2><span class="sub">Limited-time launch offer</span></div><div class="panel" style="border:1px solid #d9ad4e;background:linear-gradient(145deg,#302918,#14251b)"><div class="eyebrow">3-MONTH PLAN</div><h2 style="margin:8px 0;font-size:28px;color:#ffe49a">₹149 <del style="font-size:15px;color:#9bb5a5;font-weight:500">₹199</del></h2><p class="muted">Save ₹50 · Full Prime access for 3 months</p><button class="btn" style="width:100%;margin-top:10px" onclick="primeInterest(\'3_month\')">Get 3-Month Plan · ₹149</button></div><div class="panel" style="border:1px solid #d9ad4e;background:linear-gradient(145deg,#302918,#14251b)"><div class="testrow"><div class="eyebrow">8-MONTH PLAN</div><span class="prime-tag">BEST VALUE</span></div><h2 style="margin:8px 0;font-size:28px;color:#ffe49a">₹299 <del style="font-size:15px;color:#9bb5a5;font-weight:500">₹399</del></h2><p class="muted">Save ₹100 · Full Prime access for 8 months</p><button class="btn" style="width:100%;margin-top:10px" onclick="primeInterest(\'8_month\')">Get 8-Month Plan · ₹299</button></div><div class="panel"><b>Prime Membership Benefits</b><p class="muted">• Unlimited premium mock test attempts<br>• Exclusive premium test series and question banks<br>• Access to premium practice content<br>• Learn anytime during your membership</p></div></div>');}async function primeInterest(plan){const plans={"3_month":{label:"3 Months",price:149,original:199},"8_month":{label:"8 Months",price:299,original:399}};const p=plans[plan];if(!p)return;try{await api("/api/prime/interest",{plan:plan})}catch(e){}const msg="Hi, I am interested in the Horticulture Master Prime "+p.label+" Plan (₹"+p.price+"; regular price ₹"+p.original+"). Please share the QR code.";const url="https://t.me/Akash_dwivedii?text="+encodeURIComponent(msg);if(tg&&typeof tg.openTelegramLink==="function")tg.openTelegramLink(url);else window.open(url,"_blank")}async function adminMockAttempts(){if(!isAdmin)return;setPage('<button class="back" onclick="home()">← Home</button><h2>📊 Mock Test Attempts</h2><div id="mockAttemptList" class="panel">Loading attempts…</div>');try{let d=await api("/api/admin/mock-attempts"),el=document.getElementById("mockAttemptList");if(!el)return;let a=d.attempts||[];el.innerHTML='<b>'+a.length+' recent attempts</b>'+(a.map(x=>'<div class="testrow" style="padding:10px 0;border-bottom:1px solid #ffffff18"><div><b>'+esc(x.name)+'</b><p>'+esc(x.title)+'</p><p class="muted">ID: '+esc(x.uid)+' · '+esc(x.status)+' · '+esc(x.when||"")+(x.score!==null?' · Score '+esc(x.score)+' / '+esc(x.maximum):"")+(x.percentage!==null?' · '+Number(x.percentage).toFixed(1)+'%':"")+'</p></div></div>').join('')||'<p>No attempts yet.</p>')}catch(e){let el=document.getElementById("mockAttemptList");if(el)el.textContent=e.message}}async function adminPrimeMembers(){if(!isAdmin)return;setPage('<button class="back" onclick="home()">← Home</button><h2>⭐ Prime Members</h2><div id="primeMembers" class="panel">Loading members…</div>');try{let d=await api("/api/admin/miniapp-prime/list"),el=document.getElementById("primeMembers");if(!el)return;el.innerHTML='<div class="stats"><div class="stat"><b>'+d.active_count+'</b><span>Active</span></div><div class="stat"><b>'+d.total_count+'</b><span>Total records</span></div></div>'+((d.members||[]).map(m=>'<div class="testrow" style="padding:12px 0;border-bottom:1px solid #ffffff18"><div><b>'+esc(m.name)+'</b><p>ID: '+esc(m.uid)+' · '+(m.username?'@'+esc(m.username):'No username')+'</p><p class="muted">'+(m.active?'⭐ ACTIVE':'Expired / Removed')+' · Expires '+(m.expires_at?new Date(m.expires_at*1000).toLocaleDateString():'—')+'</p></div><button class="btn secondary" data-id="'+esc(m.uid)+'" onclick="adminRemovePrime(this.dataset.id)">Remove</button></div>').join('')||'<p>No Prime Members yet.</p>')}catch(e){let el=document.getElementById("primeMembers");if(el)el.textContent=e.message}}async function adminRemovePrime(uid){if(!confirm("Remove Prime access for "+uid+"?"))return;try{await api("/api/admin/miniapp-prime/activate",{uid:uid,active:false});adminPrimeMembers()}catch(e){alert(e.message)}}
 async function adminAnnouncements(){if(!isAdmin)return;setPage('<button class="back" onclick="home()">← Home</button><h2>📢 Homepage Announcements</h2><p class="muted">Notices scroll horizontally on the homepage. Use this for quiz schedules, Prime offers, official website updates and important news.</p><input id="noticeId" type="hidden"><textarea id="noticeText" class="field" rows="3" placeholder="Write announcement (max 240 characters)"></textarea><button class="btn" style="width:100%" onclick="saveAnnouncement()">Publish / Update notice</button><div id="noticeList" class="panel">Loading announcements…</div>');loadAdminAnnouncements()}async function loadAdminAnnouncements(){try{let d=await api("/api/admin/announcements"),el=document.getElementById("noticeList");if(!el)return;el.innerHTML='<b>Saved notices</b>'+((d.announcements||[]).map(x=>'<div class="testrow" style="padding:10px 0;border-bottom:1px solid #ffffff18"><span>'+esc(x.message)+'</span><span><button class="btn secondary" data-id="'+esc(x.id)+'" data-message="'+esc(x.message)+'" onclick="editAnnouncement(this.dataset.id,this.dataset.message)">Edit</button> <button class="btn secondary" data-id="'+esc(x.id)+'" onclick="deleteAnnouncement(this.dataset.id)">Delete</button></span></div>').join('')||'<p>No announcements.</p>')}catch(e){let el=document.getElementById("noticeList");if(el)el.textContent=e.message}}function editAnnouncement(id,msg){document.getElementById("noticeId").value=id;document.getElementById("noticeText").value=msg}async function saveAnnouncement(){let message=document.getElementById("noticeText").value.trim(),id=document.getElementById("noticeId").value;if(!message){alert("Write an announcement first.");return}try{await api("/api/admin/announcements/save",{id:id||undefined,message:message,active:true});document.getElementById("noticeId").value="";document.getElementById("noticeText").value="";loadAdminAnnouncements();loadAnnouncements()}catch(e){alert(e.message)}}async function deleteAnnouncement(id){if(!confirm("Delete this announcement?"))return;try{await api("/api/admin/announcements/delete",{id:id});loadAdminAnnouncements();loadAnnouncements()}catch(e){alert(e.message)}}
 function adminEffects(){if(!isAdmin)return;let fx=window.hmEffects||{snow:true,stars:true};setPage('<button class="back" onclick="home()">← Home</button><h2>✨ Mini App Visual Effects</h2><div class="panel"><label style="display:flex;align-items:center;gap:12px;padding:12px 0"><input id="snowToggle" type="checkbox" '+(fx.snow?'checked':'')+'> ❄️ Snowfall animation</label><label style="display:flex;align-items:center;gap:12px;padding:12px 0"><input id="starToggle" type="checkbox" '+(fx.stars?'checked':'')+'> ⭐ Starfall animation</label><button class="btn" style="width:100%" onclick="saveEffects()">Save effects settings</button></div>')}async function saveEffects(){let snow=document.getElementById("snowToggle").checked,stars=document.getElementById("starToggle").checked;try{await api("/api/admin/effects",{snow:snow,stars:stars});window.hmEffects={snow:snow,stars:stars};createEffects();alert("Visual effects settings saved.")}catch(e){alert(e.message)}}
-async function myQuizAdminPanel(){if(!isAdmin){alert("Admin access required");return}setPage('<button class="back" onclick="home()">← Home</button><h2>📚 My Quiz · Mini App Management</h2><p class="muted">Manage your Bot quizzes as Prime Members ⭐ Test Series. Prime members get access to all enabled quizzes, full mock tests and upcoming test series.</p><div id="myquizadmin" class="panel">Loading your quizzes…</div>');try{let d=await api("/api/admin/my-quizzes"),el=document.getElementById("myquizadmin");if(!el)return;let a=d.quizzes||[];if(!a.length){el.textContent="No Bot quizzes found.";return}el.innerHTML=a.map(q=>'<div class="panel" style="margin:10px 0"><b>'+esc(q.title)+'</b><p class="muted">'+esc(q.subject)+' · '+q.questions+' questions</p><p class="muted">Mini App: '+(q.enabled?'Added':'Not added')+' · '+(q.locked?'Locked':'Unlocked')+' · '+(q.prime_only===false?'Open access':'Prime only')+'</p><div class="hero-actions"><button class="btn" data-id="'+esc(q.id)+'" data-action="'+(q.enabled?'remove':'add')+'" onclick="manageMiniQuiz(this.dataset.id,this.dataset.action)">'+(q.enabled?'Remove Series':'Add Test Series')+'</button>'+(q.enabled?'<button class="btn secondary" data-id="'+esc(q.id)+'" data-action="'+(q.locked?'unlock':'lock')+'" onclick="manageMiniQuiz(this.dataset.id,this.dataset.action)">'+(q.locked?'Unlock Quiz':'Lock Quiz')+'</button><button class="btn secondary" data-id="'+esc(q.id)+'" data-action="'+(q.prime_only===false?'prime_on':'prime_off')+'" onclick="manageMiniQuiz(this.dataset.id,this.dataset.action)">Prime '+(q.prime_only===false?'OFF':'ON')+'</button>':'')+'</div></div>').join("")}catch(e){let el=document.getElementById("myquizadmin");if(el)el.textContent=e.message}}async function manageMiniQuiz(id,action){try{await api("/api/admin/my-quiz/manage",{quiz_id:id,action:action});myQuizAdminPanel()}catch(e){alert(e.message)}}function showTests(kind="full_mock"){navActive(1);setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>Tests & Test Series</h2><span class="pill">Exam practice</span></div><div class="hero-actions"><button class="btn '+(kind==='test_series'?'secondary':'')+'" onclick="showTests(\'full_mock\')">Full Mock Tests</button><button class="btn '+(kind==='full_mock'?'secondary':'')+'" onclick="showTests(\'test_series\')">Test Series</button></div><p class="muted">'+(kind==='test_series'?'Subject-wise practice grouped by horticulture science.':'Timed full-length exams with instant reports.')+'</p><div id="testlist"><div class="panel">Loading tests…</div></div>'+(isAdmin?'<div class="panel"><b>Admin tools</b><p class="muted">Upload, edit and lock Test Series categories.</p><button class="btn" style="width:100%;margin:6px 0" onclick="adminPanel()">＋ Manage test uploads</button><button class="btn secondary" style="width:100%;margin:6px 0" onclick="manageSeriesLocks()">🔒 Test Series locks</button></div>':''));let endpoint=kind==='test_series'?"/api/test-series":"/api/mock/tests?kind=full_mock";api(endpoint).then(d=>{let el=document.getElementById("testlist");if(!el)return;let a=d.tests||[];if(!a.length){el.innerHTML='<div class="panel"><b>'+ (kind==='test_series'?'No unlocked Test Series yet':'No Full Mock Tests yet')+'</b><p class="muted">New material will appear when uploaded by the admin.</p></div>';return}if(kind==='test_series'){let cats=['Fruit Science','Vegetable Science','General Horticulture'];el.innerHTML=cats.map(c=>{let group=a.filter(t=>t.series_category===c);return group.length?'<h3>'+esc(categoryLabel(c))+'</h3>'+group.map(renderTestCard).join(''):''}).join('')}else el.innerHTML=a.map(renderTestCard).join('')}).catch(e=>{let el=document.getElementById("testlist");if(el)el.textContent=e.message})}function categoryLabel(c){return c==="Fruit Science"?"Fruit Science (Pomology)":c==="Vegetable Science"?"Vegetable Science (Olericulture)":c}function renderTestCard(t){let upcoming=t.status==="upcoming",premium=t.access_tier==="premium",locked=premium&&!miniappPrime;let label=upcoming?"Upcoming":premium?"⭐ Premium": "🌐 Public";return '<div class="panel '+(premium?"prime-row":"")+'"><div class="testrow"><div><h3>'+esc(t.title)+'</h3><p>'+(t.questions_count||120)+' Questions · '+(t.duration_minutes||120)+' Minutes</p></div><span class="pill">'+label+'</span></div>'+(upcoming?'<button class="btn secondary" style="width:100%;margin-top:14px" disabled>Coming soon</button>':locked?'<button class="btn secondary" style="width:100%;margin-top:14px" onclick="primeInterest()">⭐ Unlock with Prime</button>':'<button class="btn" style="width:100%;margin-top:14px" onclick="startTest(this.dataset.id)" data-id="'+esc(t.id)+'">Start →</button>')+'</div>'}
+async function myQuizAdminPanel(){if(!isAdmin){alert("Admin access required");return}setPage('<button class="back" onclick="home()">← Home</button><h2>📚 My Quiz · Mini App Management</h2><p class="muted">Manage your Bot quizzes as Prime Members ⭐ Test Series. Prime members get access to all enabled quizzes, full mock tests and upcoming test series.</p><div id="myquizadmin" class="panel">Loading your quizzes…</div>');try{let d=await api("/api/admin/my-quizzes"),el=document.getElementById("myquizadmin");if(!el)return;let a=d.quizzes||[];if(!a.length){el.textContent="No Bot quizzes found.";return}el.innerHTML=a.map(q=>'<div class="panel" style="margin:10px 0"><b>'+esc(q.title)+'</b><p class="muted">'+esc(q.subject)+' · '+q.questions+' questions</p><p class="muted">Mini App: '+(q.enabled?'Added':'Not added')+' · '+(q.locked?'Locked':'Unlocked')+' · '+(q.prime_only===false?'Open access':'Prime only')+'</p><div class="hero-actions"><button class="btn" data-id="'+esc(q.id)+'" data-action="'+(q.enabled?'remove':'add')+'" onclick="manageMiniQuiz(this.dataset.id,this.dataset.action)">'+(q.enabled?'Remove Series':'Add Test Series')+'</button>'+(q.enabled?'<button class="btn secondary" data-id="'+esc(q.id)+'" data-action="'+(q.locked?'unlock':'lock')+'" onclick="manageMiniQuiz(this.dataset.id,this.dataset.action)">'+(q.locked?'Unlock Quiz':'Lock Quiz')+'</button><button class="btn secondary" data-id="'+esc(q.id)+'" data-action="'+(q.prime_only===false?'prime_on':'prime_off')+'" onclick="manageMiniQuiz(this.dataset.id,this.dataset.action)">Prime '+(q.prime_only===false?'OFF':'ON')+'</button>':'')+'</div></div>').join("")}catch(e){let el=document.getElementById("myquizadmin");if(el)el.textContent=e.message}}async function manageMiniQuiz(id,action){try{await api("/api/admin/my-quiz/manage",{quiz_id:id,action:action});myQuizAdminPanel()}catch(e){alert(e.message)}}function showLearningHub(){navActive(1);setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>📝 Practice & Exams</h2><span class="pill">Choose a section</span></div><p class="muted">Mock Tests and Previous Year Questions are separate sections. Mini Quizzes and Test Series are available here too.</p><div class="grid"><div class="tile" onclick="showTests(\'full_mock\')"><div class="ico">📝</div><b>Mock Tests</b><small>Full-length timed examinations</small></div><div class="tile" onclick="showPYQ()"><div class="ico">📜</div><b>Previous Year Questions</b><small>ICAR JRF • SRF • ASRB NET</small></div><div class="tile" onclick="showPractice()"><div class="ico">📚</div><b>Mini Quizzes</b><small>Topic-wise 10-question practice</small></div><div class="tile" onclick="showTests(\'test_series\')"><div class="ico">📖</div><b>Test Series</b><small>Subject-wise practice sets</small></div></div>'+(isAdmin?'<div class="panel"><b>Admin upload tools</b><button class="btn" style="width:100%;margin-top:10px" onclick="adminPanel()">Manage Mock Tests / Test Series</button><button class="btn secondary" style="width:100%;margin-top:8px" onclick="practiceAdminPanel()">Upload PYQs / Mini Quiz Questions</button></div>':''))}
+function showTests(kind="full_mock"){navActive(1);setPage('<button class="back" onclick="showLearningHub()">← Practice & Exams</button><div class="sectionhead"><h2>Tests & Test Series</h2><span class="pill">Exam practice</span></div><div class="hero-actions"><button class="btn '+(kind==='test_series'?'secondary':'')+'" onclick="showTests(\'full_mock\')">Full Mock Tests</button><button class="btn '+(kind==='full_mock'?'secondary':'')+'" onclick="showTests(\'test_series\')">Test Series</button></div><p class="muted">'+(kind==='test_series'?'Subject-wise practice grouped by horticulture science.':'Timed full-length exams with instant reports.')+'</p><div id="testlist"><div class="panel">Loading tests…</div></div>'+(isAdmin?'<div class="panel"><b>Admin tools</b><p class="muted">Upload, edit and lock Test Series categories.</p><button class="btn" style="width:100%;margin:6px 0" onclick="adminPanel()">＋ Manage test uploads</button><button class="btn secondary" style="width:100%;margin:6px 0" onclick="manageSeriesLocks()">🔒 Test Series locks</button></div>':''));let endpoint=kind==='test_series'?"/api/test-series":"/api/mock/tests?kind=full_mock";api(endpoint).then(d=>{let el=document.getElementById("testlist");if(!el)return;let a=d.tests||[];if(!a.length){el.innerHTML='<div class="panel"><b>'+ (kind==='test_series'?'No unlocked Test Series yet':'No Full Mock Tests yet')+'</b><p class="muted">New material will appear when uploaded by the admin.</p></div>';return}if(kind==='test_series'){let cats=['Fruit Science','Vegetable Science','General Horticulture'];el.innerHTML=cats.map(c=>{let group=a.filter(t=>t.series_category===c);return group.length?'<h3>'+esc(categoryLabel(c))+'</h3>'+group.map(renderTestCard).join(''):''}).join('')}else el.innerHTML=a.map(renderTestCard).join('')}).catch(e=>{let el=document.getElementById("testlist");if(el)el.textContent=e.message})}function categoryLabel(c){return c==="Fruit Science"?"Fruit Science (Pomology)":c==="Vegetable Science"?"Vegetable Science (Olericulture)":c}function renderTestCard(t){let upcoming=t.status==="upcoming",premium=t.access_tier==="premium",locked=premium&&!miniappPrime;let label=upcoming?"Upcoming":premium?"⭐ Premium": "🌐 Public";return '<div class="panel '+(premium?"prime-row":"")+'"><div class="testrow"><div><h3>'+esc(t.title)+'</h3><p>'+(t.questions_count||120)+' Questions · '+(t.duration_minutes||120)+' Minutes</p></div><span class="pill">'+label+'</span></div>'+(upcoming?'<button class="btn secondary" style="width:100%;margin-top:14px" disabled>Coming soon</button>':locked?'<button class="btn secondary" style="width:100%;margin-top:14px" onclick="primeInterest()">⭐ Unlock with Prime</button>':'<button class="btn" style="width:100%;margin-top:14px" onclick="startTest(this.dataset.id)" data-id="'+esc(t.id)+'">Start →</button>')+'</div>'}
 
 async function startTest(id){try{let d=await api("/api/mock/start",{test_id:id});attemptId=d.attempt_id;questions=d.questions||[];answers={};current=0;deadline=d.deadline;renderQuestion();clearInterval(timer);timer=setInterval(updateTimer,1000);updateTimer()}catch(e){alert(e.message==="public_mock_attempt_used"?"You have already used your one attempt for this public mock test. Join Prime for unlimited premium mock tests.":e.message)}}
 function updateTimer(){let sec=Math.max(0,deadline-Math.floor(Date.now()/1000));let el=document.getElementById("clock");if(el)el.textContent=String(Math.floor(sec/60)).padStart(2,"0")+":"+String(sec%60).padStart(2,"0");if(sec<=0){clearInterval(timer);submitTest(false)}}
@@ -9352,7 +9613,7 @@ function performanceChart(attempts){
  return '<div class="panel"><div class="testrow"><b>📈 Performance trend</b><span class="sub">Last '+values.length+' tests</span></div><svg viewBox="0 0 320 110" role="img" aria-label="Mock test percentage trend" style="width:100%;height:auto;margin-top:10px"><path d="M20 92 H300 M20 14 H300" stroke="#ffffff22" stroke-dasharray="3 4" fill="none"/><polyline points="'+pts+'" fill="none" stroke="#5de0a0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'+dots+'</svg><div class="testrow sub"><span>Older</span><span>Latest</span></div></div>';
 }
 async function refreshProfile(){const button=document.querySelector(".profile-refresh");if(button){button.disabled=true;button.textContent="Refreshing…"}try{const d=await api("/api/dashboard");userName=d.name||userName;streak=Number(d.streak||0);userXP=Number(d.xp||0);userPlayed=Number(d.played||0);phoneVerified=!!d.phone_verified;phoneMasked=d.phone_masked||"";miniappPrime=!!d.miniapp_prime;showProfile()}catch(e){const history=document.getElementById("history");if(history)history.innerHTML='<div class="panel">Refresh failed: '+esc(e.message)+'</div>';if(button){button.disabled=false;button.textContent="↻ Refresh"}}}
-function showProfile(){navActive(3);let avatar=userPhoto?'<span class="prime-avatar-wrap"><img src="'+esc(userPhoto)+'" alt="'+esc(userName)+'" style="width:58px;height:58px;border-radius:50%;object-fit:cover;border:2px solid '+(miniappPrime?"#f5d47a":"#a8f078")+'">'+(miniappPrime?'<i class="prime-avatar-star">★</i>':'')+'</span>':'<div class="avatar '+(miniappPrime?'prime':'')+'" style="width:58px;height:58px">'+esc(userName[0]||"S")+'</div>';setPage('<button class="back" onclick="home()">← Home</button><div class="profile-heading"><h2>My Learning Profile</h2><button class="btn secondary profile-refresh" onclick="refreshProfile()">↻ Refresh</button></div><div class="panel"><div class="brand">'+avatar+'<div><b>'+esc(userName)+'</b><div class="sub">Horticulture Master learner'+(miniappPrime?' <span class="prime-star">★</span> <span class="prime-tag">PRIME MEMBER</span>':'')+'</div></div></div></div><div class="hero-actions"><button class="btn" onclick="showReview()">📌 Revision Bank</button><button class="btn secondary" onclick="showLeaderboard()">🏆 Leaderboard</button></div><div class="sectionhead"><h2>All Features</h2><span class="sub">Quick access</span></div><div class="grid"><div class="tile" onclick="showTests()"><b>📝 Tests & Test Series</b><small>Mock tests and subject-wise series</small></div><div class="tile" onclick="showPractice()"><b>📚 Mini Quiz & Question Bank</b><small>Topic-wise practice and PYQs</small></div><div class="tile" onclick="showFlashcards()"><b>🃏 Flash Cards</b><small>Create and revise cards</small></div><div class="tile" onclick="showGames()"><b>🧩 Mind Games</b><small>Rapid Fire, Wordle, Chess, puzzles</small></div><div class="tile" onclick="showReview()"><b>📌 Revision Bank</b><small>Wrong answers and bookmarks</small></div><div class="tile" onclick="showLeaderboard()"><b>🏆 Leaderboard</b><small>Quiz and mock rankings</small></div><div class="tile" onclick="showStreak()"><b>🔥 Study Streak & XP</b><small>Daily progress and achievements</small></div><div class="tile" onclick="primeInterest()"><b>⭐ Prime Membership</b><small>Membership and premium access</small></div></div><div class="sectionhead"><h2>Test performance</h2><span class="sub">Latest 50 attempts</span></div><div id="history"><div class="panel">Loading your results…</div></div>');api("/api/mock/history").then(d=>{let el=document.getElementById("history");if(!el)return;let a=d.attempts||[];if(!a.length){el.innerHTML='<div class="panel"><b>No completed tests yet</b><p class="muted">Your scores and performance analysis will appear here after your first mock test.</p></div>';return}let avg=a.reduce((n,x)=>n+Number(x.percentage||0),0)/a.length;el.innerHTML=performanceChart(a)+'<div class="stats"><div class="stat"><b>'+a.length+'</b><span>Tests completed</span></div><div class="stat"><b>'+avg.toFixed(1)+'%</b><span>Average score</span></div><div class="stat"><b>'+Math.max(...a.map(x=>Number(x.percentage||0))).toFixed(1)+'%</b><span>Best score</span></div></div>'+a.map(x=>'<div class="panel"><div class="testrow"><div><h3>'+esc(x.title)+'</h3><p>'+esc(x.submitted_at||"Completed")+'</p></div><span class="pill">'+Number(x.percentage||0).toFixed(1)+'%</span></div><div class="bar"><i style="width:'+Math.max(0,Math.min(100,Number(x.percentage||0)))+'%"></i></div><p class="sub">Score '+x.score+'/'+x.maximum+' · Correct '+x.correct+' · Incorrect '+x.incorrect+' · Skipped '+x.unattempted+'</p></div>').join("")}).catch(e=>{let el=document.getElementById("history");if(el)el.innerHTML='<div class="panel">Could not load history: '+esc(e.message)+'</div>'})}
+function showProfile(){navActive(3);let avatar=userPhoto?'<span class="prime-avatar-wrap"><img src="'+esc(userPhoto)+'" alt="'+esc(userName)+'" style="width:58px;height:58px;border-radius:50%;object-fit:cover;border:2px solid '+(miniappPrime?"#f5d47a":"#a8f078")+'">'+(miniappPrime?'<i class="prime-avatar-star">★</i>':'')+'</span>':'<div class="avatar '+(miniappPrime?'prime':'')+'" style="width:58px;height:58px">'+esc(userName[0]||"S")+'</div>';setPage('<button class="back" onclick="home()">← Home</button><div class="profile-heading"><h2>My Learning Profile</h2><button class="btn secondary profile-refresh" onclick="refreshProfile()">↻ Refresh</button></div><div class="panel"><div class="brand">'+avatar+'<div><b>'+esc(userName)+'</b><div class="sub">Horticulture Master learner'+(miniappPrime?' <span class="prime-star">★</span> <span class="prime-tag">PRIME MEMBER</span>':'')+'</div></div></div></div><div class="hero-actions"><button class="btn" onclick="showReview()">📌 Revision Bank</button><button class="btn secondary" onclick="showLeaderboard()">🏆 Leaderboard</button></div><div class="sectionhead"><h2>All Features</h2><span class="sub">Quick access</span></div><div class="grid"><div class="tile" onclick="showLearningHub()"><b>📝 Practice & Exams</b><small>Mock Tests, Test Series, PYQs and Mini Quizzes</small></div><div class="tile" onclick="showFlashcards()"><b>🃏 Flash Cards</b><small>Create and revise cards</small></div><div class="tile" onclick="showGames()"><b>🧩 Mind Games</b><small>Rapid Fire, Wordle, Chess, puzzles</small></div><div class="tile" onclick="showReview()"><b>📌 Revision Bank</b><small>Wrong answers and bookmarks</small></div><div class="tile" onclick="showLeaderboard()"><b>🏆 Leaderboard</b><small>Quiz and mock rankings</small></div><div class="tile" onclick="showStreak()"><b>🔥 Study Streak & XP</b><small>Daily progress and achievements</small></div><div class="tile" onclick="primeInterest()"><b>⭐ Prime Membership</b><small>Membership and premium access</small></div></div><div class="sectionhead"><h2>Test performance</h2><span class="sub">Latest 50 attempts</span></div><div id="history"><div class="panel">Loading your results…</div></div>');api("/api/mock/history").then(d=>{let el=document.getElementById("history");if(!el)return;let a=d.attempts||[];if(!a.length){el.innerHTML='<div class="panel"><b>No completed tests yet</b><p class="muted">Your scores and performance analysis will appear here after your first mock test.</p></div>';return}let avg=a.reduce((n,x)=>n+Number(x.percentage||0),0)/a.length;el.innerHTML=performanceChart(a)+'<div class="stats"><div class="stat"><b>'+a.length+'</b><span>Tests completed</span></div><div class="stat"><b>'+avg.toFixed(1)+'%</b><span>Average score</span></div><div class="stat"><b>'+Math.max(...a.map(x=>Number(x.percentage||0))).toFixed(1)+'%</b><span>Best score</span></div></div>'+a.map(x=>'<div class="panel"><div class="testrow"><div><h3>'+esc(x.title)+'</h3><p>'+esc(x.submitted_at||"Completed")+'</p></div><span class="pill">'+Number(x.percentage||0).toFixed(1)+'%</span></div><div class="bar"><i style="width:'+Math.max(0,Math.min(100,Number(x.percentage||0)))+'%"></i></div><p class="sub">Score '+x.score+'/'+x.maximum+' · Correct '+x.correct+' · Incorrect '+x.incorrect+' · Skipped '+x.unattempted+'</p></div>').join("")}).catch(e=>{let el=document.getElementById("history");if(el)el.innerHTML='<div class="panel">Could not load history: '+esc(e.message)+'</div>'})}
 
 function createEffects(){let root=document.getElementById("snow");if(!root)return;root.innerHTML="";let fx=window.hmEffects||{snow:true,stars:true};if(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;for(let i=0;i<10;i++){if(fx.snow&&i<7){let f=document.createElement("i");f.className="flake";f.style.left=Math.random()*100+"%";f.style.animationDuration=(9+Math.random()*12)+"s";f.style.animationDelay=(-Math.random()*15)+"s";f.style.opacity=(.2+Math.random()*.55);root.appendChild(f)}if(fx.stars&&i<4){let f=document.createElement("i");f.className="starflake";f.textContent="✦";f.style.left=Math.random()*100+"%";f.style.animationDuration=(9+Math.random()*10)+"s";f.style.animationDelay=(-Math.random()*14)+"s";f.style.opacity=(.3+Math.random()*.6);root.appendChild(f)}}for(let i=0;i<6;i++){let leaf=document.createElement("i");leaf.className="leaf-fall";leaf.textContent=["❧","🍃","❦"][i%3];leaf.style.left=Math.random()*100+"%";leaf.style.animationDuration=(13+Math.random()*12)+"s";leaf.style.animationDelay=(-Math.random()*18)+"s";leaf.style.fontSize=(12+Math.random()*9)+"px";root.appendChild(leaf)}}
 async function loadAnnouncements(){try{let d=await api("/api/announcements"),a=d.announcements||[];let old=document.getElementById("announcementTicker");if(old)old.remove();if(!a.length)return;let el=document.createElement("div");el.id="announcementTicker";el.className="ticker";let msgs=a.map(x=>'<span>'+esc(x.message)+'</span>').join("");el.innerHTML='<span class="ticker-label">📢 NOTICE</span><div class="ticker-window"><div class="ticker-track">'+msgs+msgs+'</div></div>';document.querySelector(".top")?.after(el)}catch(e){}}
