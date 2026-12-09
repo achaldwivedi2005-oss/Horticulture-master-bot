@@ -10075,7 +10075,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                             for row in table.rows: extracted+="\n"+" ".join(cell.text for cell in row.cells)
                     else: extracted=raw.decode("utf-8-sig",errors="replace")
                     if not isinstance(qs,list) or not qs:
-                        if qtype=="mcq" and re.search(r"(?i)(?:question\\s*id|qid|correct\\s+answer\\s*:\\s*option)", extracted):
+                        if qtype=="mcq" and re.search(r"(?i)(?:question\s*id|qid|correct\s+answer\s*:\s*option)", extracted):
                             qs = _parse_practice_question_text(extracted)
                             if not qs: qs = parse_many(extracted)
                         else:
