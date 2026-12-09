@@ -3014,7 +3014,7 @@ async def finalize_quiz(uid, context, target_message):
                 try: await target_message.delete()
                 except Exception: pass
                 st["mode"] = "done"
-                await context.bot.send_message(ADMIN_ID, f"API key securely saved for {cfg['label']}. The key target_message was deleted when Telegram allowed it.", reply_markup=ai_manager_keyboard())
+                await context.bot.send_message(ADMIN_ID, f"API key securely saved for {cfg['label']}. The key message was deleted when Telegram allowed it.", reply_markup=ai_manager_keyboard())
             except Exception as exc:
                 try: await target_message.delete()
                 except Exception: pass
