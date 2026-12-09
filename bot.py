@@ -8427,7 +8427,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         quiz_id=data.split("|",1)[1]; quiz=quizzes.get(quiz_id)
         if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)):
             await query.answer("Access denied.",show_alert=True); return
-        with db_connection() as db:
+        with connect_database() as db:
             rows=db.execute("SELECT test_id,status,data FROM mock_tests WHERE test_id LIKE ?",("botquiz_"+quiz_id+"_s%",)).fetchall()
         linked=bool(rows); locked=any(bool(json.loads(x["data"] or "{}").get("is_locked",False)) for x in rows)
         prime=all(bool(json.loads(x["data"] or "{}").get("prime_only",True)) for x in rows) if rows else True
@@ -8446,7 +8446,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if action not in ("add","remove","lock","unlock","prime_on","prime_off"):
             await query.answer("Invalid action.",show_alert=True); return
         now=str(int(time.time()))
-        with db_connection() as db:
+        with connect_database() as db:
             rows=db.execute("SELECT test_id,data FROM mock_tests WHERE test_id LIKE ?",("botquiz_"+quiz_id+"_s%",)).fetchall()
             if action=="add" and not rows:
                 qs=quiz.get("questions",[]); subject=str(quiz.get("subject") or "General Horticulture")
@@ -8475,8 +8475,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     elif action=="prime_off": d["prime_only"]=False
                     db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(d,ensure_ascii=False),now,row["test_id"]))
                 if action=="unlock": db.execute("UPDATE mock_tests SET status='published',updated_at=? WHERE test_id LIKE ? AND status='archived'",(now,"botquiz_"+quiz_id+"_s%"))
-        query.data=f"miniappquiz|{quiz_id}"
-        await callback_handler(update,context); return
+        await query.edit_message_text("✅ Mini App quiz settings updated.",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📱 Open Mini App settings",callback_data=f"miniappquiz|{quiz_id}")],[InlineKeyboardButton("🔙 Edit Quiz",callback_data=f"editquiz|{quiz_id}")]])); return
 
     if data.startswith("editquiz|"):
         quiz_id = data.split("|", 1)[1]
