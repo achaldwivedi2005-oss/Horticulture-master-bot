@@ -2994,16 +2994,16 @@ async def finalize_quiz(uid, context, target_message):
         return
 
     if st.get("mode") in ("wait_ai_key", "wait_ai_model", "wait_ai_base"):
-        if uid != ADMIN_ID or message.chat.type != "private":
+        if uid != ADMIN_ID or target_message.chat.type != "private":
             st["mode"] = "done"
             return
         provider = st.get("ai_provider")
         cfg = ai_provider_config(provider)
         if not cfg:
             st["mode"] = "done"
-            await message.reply_text("Unknown provider. Open AI Providers & Assistant again.")
+            await target_message.reply_text("Unknown provider. Open AI Providers & Assistant again.")
             return
-        raw_value = (message.text or "").strip()
+        raw_value = (target_message.text or "").strip()
         if st["mode"] == "wait_ai_key":
             try:
                 if not 12 <= len(raw_value) <= 1000 or any(ch.isspace() for ch in raw_value):
@@ -3011,42 +3011,42 @@ async def finalize_quiz(uid, context, target_message):
                 cfg["encrypted_key"] = encrypt_ai_key(raw_value)
                 ai_assistant_settings()["active_provider"] = provider
                 needs_save = True
-                try: await message.delete()
+                try: await target_message.delete()
                 except Exception: pass
                 st["mode"] = "done"
-                await context.bot.send_message(ADMIN_ID, f"API key securely saved for {cfg['label']}. The key message was deleted when Telegram allowed it.", reply_markup=ai_manager_keyboard())
+                await context.bot.send_message(ADMIN_ID, f"API key securely saved for {cfg['label']}. The key target_message was deleted when Telegram allowed it.", reply_markup=ai_manager_keyboard())
             except Exception as exc:
-                try: await message.delete()
+                try: await target_message.delete()
                 except Exception: pass
                 logger.warning("Provider key save failed (%s)", exc.__class__.__name__)
                 await context.bot.send_message(ADMIN_ID, "Could not save that key. Check cryptography installation and try again.")
             return
         if st["mode"] == "wait_ai_model":
             if not 1 <= len(raw_value) <= 120:
-                await message.reply_text("Send a model name up to 120 characters.")
+                await target_message.reply_text("Send a model name up to 120 characters.")
                 return
             cfg["model"] = raw_value
         else:
             if not raw_value and cfg["provider"] != "custom":
-                await message.reply_text("Send an HTTPS API base URL.")
+                await target_message.reply_text("Send an HTTPS API base URL.")
                 return
             if raw_value and (not raw_value.startswith("https://") or len(raw_value) > 300):
-                await message.reply_text("Only HTTPS API base URLs up to 300 characters are accepted.")
+                await target_message.reply_text("Only HTTPS API base URLs up to 300 characters are accepted.")
                 return
             cfg["base_url"] = raw_value.rstrip("/")
         needs_save = True
         st["mode"] = "done"
-        await message.reply_text(f"Saved {cfg['label']} settings.", reply_markup=ai_manager_keyboard())
+        await target_message.reply_text(f"Saved {cfg['label']} settings.", reply_markup=ai_manager_keyboard())
         return
 
     if st.get("mode") == "wait_assistant_prompt":
-        prompt = normalize(message.text or "")
-        if message.chat.type != "private" or (uid != ADMIN_ID and not ai_assistant_settings().get("public_enabled")):
+        prompt = normalize(target_message.text or "")
+        if target_message.chat.type != "private" or (uid != ADMIN_ID and not ai_assistant_settings().get("public_enabled")):
             st["mode"] = "done"
-            await message.reply_text("Horticulture Master Assistant is available only in private chat when enabled.")
+            await target_message.reply_text("Horticulture Master Assistant is available only in private chat when enabled.")
             return
         if not prompt or len(prompt) > 2000:
-            await message.reply_text("Send a horticulture question from 1 to 2,000 characters.")
+            await target_message.reply_text("Send a horticulture question from 1 to 2,000 characters.")
             return
         st["mode"] = "done"
         await answer_with_ai(update, prompt)
@@ -3131,7 +3131,7 @@ async def finalize_quiz(uid, context, target_message):
         track_msg(uid, msg.message_id)
 
 ANIMATION_EVENTS = {
-    "start": "Bot start screen", "welcome": "Welcome message", "quiz_start": "Quiz start",
+    "start": "Bot start screen", "welcome": "Welcome target_message", "quiz_start": "Quiz start",
     "correct": "Correct answer", "wrong": "Wrong answer", "quiz_complete": "Quiz completion",
     "leaderboard": "Leaderboard", "prime": "Prime activation", "achievement": "Achievement unlock",
     "referral": "Referral reward", "daily_bonus": "Daily bonus", "report_card": "Report card",
