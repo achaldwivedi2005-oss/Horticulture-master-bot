@@ -9061,8 +9061,8 @@ def validate_init_data(raw, bot_token, max_age=86400):
 
 
 def _parse_practice_question_text(raw_text):
-    """Parse MCQ/PYQ text with A-D or (1)-(4) options and optional source IDs."""
-    chunks = re.split(r"(?im)(?=^\s*(?:Q(?:uestion)?\s*)?\d+\s*[).:-])", raw_text or "")
+    """Parse numbered MCQs/PYQs, including combined Question ID + Correct Answer metadata."""
+    chunks = re.split(r"(?im)(?=^\\s*(?:Q(?:uestion)?\\s*)?\\d+\\s*[).:-])", raw_text or "")
     parsed = []
     for chunk in chunks:
         lines = [line.strip() for line in chunk.splitlines() if line.strip()]
@@ -9070,30 +9070,37 @@ def _parse_practice_question_text(raw_text):
         qlines, options, explanation = [], [], []
         answer, source_id, in_explanation = None, None, False
         for line in lines:
-            mid = re.match(r"^(?:question\s*id|qid)\s*[:#=-]\s*([A-Za-z0-9_-]+)", line, re.I)
-            ma = re.match(r"^(?:correct\s+answer|answer|ans)\s*[:=-]\s*(?:(?:option|choice)\s*)?([1-9]|[A-D])\b", line, re.I)
-            mo = re.match(r"^\(?([1-9]|[A-D])\)?\s*[).:-]?\s+(.+)$", line, re.I)
-            me = re.match(r"^(?:explanation|solution)\s*[:=-]\s*(.*)$", line, re.I)
+            # Both fields commonly appear together in exported PDFs.
+            mid = re.search(r"(?:question\\s*id|qid)\\s*[:#=-]\\s*([A-Za-z0-9_-]+)", line, re.I)
+            ma = re.search(r"(?:correct\\s+answer|answer|ans)\\s*[:=-]\\s*(?:(?:option|choice)\\s*)?([1-9]|[A-D])\\b", line, re.I)
             if mid: source_id = mid.group(1)
-            elif ma:
+            if ma:
                 token = ma.group(1).upper()
                 answer = int(token)-1 if token.isdigit() else ord(token)-65
-            elif mo and ((mo.group(1).isdigit() and 1 <= int(mo.group(1)) <= 4) or mo.group(1).upper() in "ABCD"):
-                options.append(mo.group(2).strip())
-            elif me:
+            if mid or ma:
+                # Metadata line may contain both fields; do not treat it as question text.
+                continue
+            me = re.match(r"^(?:explanation|solution)\\s*[:=-]\\s*(.*)$", line, re.I)
+            mo = re.match(r"^\\(?([1-9]|[A-D])\\)?\\s*[).:-]?\\s+(.+)$", line, re.I)
+            if me:
                 in_explanation = True
                 if me.group(1): explanation.append(me.group(1).strip())
+            elif mo and ((mo.group(1).isdigit() and 1 <= int(mo.group(1)) <= 4) or mo.group(1).upper() in "ABCD"):
+                option_text = re.sub(r"\\s*[✓✔☑]\\s*$", "", mo.group(2)).strip()
+                options.append(option_text)
             elif in_explanation: explanation.append(line)
             else:
-                cleaned = re.sub(r"^(?:Q(?:uestion)?\s*)?\d+\s*[).:-]\s*", "", line, flags=re.I)
+                # Ignore promotional/footer material commonly embedded in study PDFs.
+                if re.search(r"join horticulture master|whatsapp community|official platforms|google website|telegram channel|telegram group|scan the qr code|connect with horticulture master|exam preparation resources", line, re.I):
+                    continue
+                cleaned = re.sub(r"^(?:Q(?:uestion)?\\s*)?\\d+\\s*[).:-]\\s*", "", line, flags=re.I)
                 if cleaned: qlines.append(cleaned)
         question = " ".join(qlines).strip()
-        if question and len(options) >= 2 and answer is not None and 0 <= answer < len(options):
+        if question and len(options) == 4 and answer is not None and 0 <= answer < len(options):
             item = {"question":question,"options":options,"correct":answer,"explanation":" ".join(explanation).strip()}
             if source_id: item["source_question_id"] = source_id
             parsed.append(item)
     return parsed
-
 class MiniAppHandler(BaseHTTPRequestHandler):
     db_path = ""
     bot_token = ""
