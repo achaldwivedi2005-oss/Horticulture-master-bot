@@ -5554,7 +5554,10 @@ def sync_create_student_report_card(uid):
         if logo and os.path.isfile(logo):
             p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p.add_run().add_picture(logo, width=Inches(1.6))
-        # Keep the main logo at the top; omit the extra "Student Report Card" heading.\n        doc.add_paragraph(f"Student: {user.get('name', 'Student')}")
+        title = doc.add_paragraph(); title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = title.add_run(cfg.get("title", "Student Report Card")); run.bold = True
+        run.font.size = Pt(int(cfg.get("font_size", 11)) + 12); run.font.color.rgb = RGBColor.from_string(accent)
+        doc.add_paragraph(f"Student: {user.get('name', 'Student')}")
         if user.get("username"): doc.add_paragraph(f"Telegram: @{user['username']}")
         doc.add_paragraph(f"College: {user.get('college', 'Not set')}")
         doc.add_paragraph(f"Membership: {'Prime Scholar' if is_prime else 'Member'}")
@@ -5604,32 +5607,11 @@ def sync_create_student_report_card(uid):
             add_hyperlink(p, cfg.get("qr_caption", "Join Horticulture Master Official WhatsApp Group"), whatsapp_url)
         for link in get_document_settings().get("links", []):
             if link.get("enabled", True) and "student_report_card" in link.get("targets", []):
-                p         # Place the uploaded report-branding image beside the team credit at the bottom.
-        # It is intentionally not placed beneath the main logo.
-        branding_image = get_document_asset_path("report_branding")
-        credit = doc.add_table(rows=1, cols=2)
-        credit.autofit = False
-        credit.columns[0].width = Inches(1.35)
-        credit.columns[1].width = Inches(4.8)
-        image_cell, text_cell = credit.rows[0].cells
-        image_cell.width = Inches(1.35)
-        text_cell.width = Inches(4.8)
-        image_cell.vertical_alignment = 1
-        text_cell.vertical_alignment = 1
-        if branding_image and os.path.isfile(branding_image):
-            p_brand = image_cell.paragraphs[0]
-            p_brand.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            try:
-                p_brand.add_run().add_picture(branding_image, width=Inches(1.15))
-            except Exception:
-                pass
-        p_credit = text_cell.paragraphs[0]
-        p_credit.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        p_credit.add_run("Conducted by\\n").bold = True
-        team_run = p_credit.add_run("Horticulture Master Team")
-        team_run.bold = True
-        team_run.font.color.rgb = RGBColor.from_string(accent)
-ify_image):
+                p = doc.add_paragraph(); add_hyperlink(p, link.get("title", "Link"), link.get("url", ""))
+        verified = doc.add_paragraph(); verified.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        verified.add_run("Verified By\nHorticulture Master Team\n").bold = True
+        verify_image = get_document_asset_path("verified_signature")
+        if verify_image and os.path.isfile(verify_image):
             verified.add_run().add_picture(verify_image, width=Inches(1.2))
         if cfg.get("footer"): section.footer.paragraphs[0].text = cfg["footer"]
         out = BytesIO(); doc.save(out); out.seek(0); return out
