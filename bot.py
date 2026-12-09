@@ -8423,6 +8423,61 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
         return
 
+    if data.startswith("miniappquiz|"):
+        quiz_id=data.split("|",1)[1]; quiz=quizzes.get(quiz_id)
+        if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)):
+            await query.answer("Access denied.",show_alert=True); return
+        with db_connection() as db:
+            rows=db.execute("SELECT test_id,status,data FROM mock_tests WHERE test_id LIKE ?",("botquiz_"+quiz_id+"_s%",)).fetchall()
+        linked=bool(rows); locked=any(bool(json.loads(x["data"] or "{}").get("is_locked",False)) for x in rows)
+        prime=all(bool(json.loads(x["data"] or "{}").get("prime_only",True)) for x in rows) if rows else True
+        buttons=[]
+        if not linked: buttons.append([InlineKeyboardButton("➕ Add Test Series to Mini App",callback_data=f"miniappact|{quiz_id}|add")])
+        else:
+            buttons.append([InlineKeyboardButton("🗑 Remove Test Series",callback_data=f"miniappact|{quiz_id}|remove")])
+            buttons.append([InlineKeyboardButton("🔒 Lock Quiz" if not locked else "🔓 Unlock Quiz",callback_data=f"miniappact|{quiz_id}|{'lock' if not locked else 'unlock'}")])
+            buttons.append([InlineKeyboardButton("⭐ Prime Members: ON" if prime else "⭐ Prime Members: OFF",callback_data=f"miniappact|{quiz_id}|{'prime_off' if prime else 'prime_on'}")])
+        buttons.append([InlineKeyboardButton("🔙 Edit Quiz",callback_data=f"editquiz|{quiz_id}")])
+        await query.edit_message_text("📱 *Mini App Test Series*\n\nStatus: "+("Added" if linked else "Not added")+"\nAccess: "+("Prime members only" if prime else "Open to all Mini App users")+"\nLock: "+("Locked" if locked else "Unlocked")+"\n\nAdded quizzes are split into sets of 10 questions.",parse_mode="Markdown",reply_markup=InlineKeyboardMarkup(buttons)); return
+    if data.startswith("miniappact|"):
+        _,quiz_id,action=data.split("|",2); quiz=quizzes.get(quiz_id)
+        if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)):
+            await query.answer("Access denied.",show_alert=True); return
+        if action not in ("add","remove","lock","unlock","prime_on","prime_off"):
+            await query.answer("Invalid action.",show_alert=True); return
+        now=str(int(time.time()))
+        with db_connection() as db:
+            rows=db.execute("SELECT test_id,data FROM mock_tests WHERE test_id LIKE ?",("botquiz_"+quiz_id+"_s%",)).fetchall()
+            if action=="add" and not rows:
+                qs=quiz.get("questions",[]); subject=str(quiz.get("subject") or "General Horticulture")
+                category=subject if subject in ("Fruit Science","Vegetable Science","General Horticulture") else "General Horticulture"
+                for n in range(0,len(qs),10):
+                    batch=[]
+                    for ix,q in enumerate(qs[n:n+10]):
+                        correct=q.get("correct",0)
+                        if isinstance(correct,str) and len(correct)==1 and correct.upper() in "ABCD": correct=ord(correct.upper())-65
+                        if not isinstance(correct,(int,list)): correct=0
+                        batch.append({"id":str(n+ix),"question":str(q.get("question") or q.get("text") or ""),"options":q.get("options",[]),"correct":correct,"explanation":q.get("explanation","")})
+                    if not batch: continue
+                    tid="botquiz_"+quiz_id+"_s"+str(n//10+1)
+                    data={"title":str(quiz.get("topic") or subject)+" · Set "+str(n//10+1),"questions":batch,"duration_minutes":120,"test_type":"test_series","series_category":category,"marking":{"correct":4,"incorrect":1},"source_quiz_id":quiz_id,"is_locked":False,"prime_only":True}
+                    db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(test_id) DO UPDATE SET status='published',data=excluded.data,updated_at=excluded.updated_at",(tid,"published",json.dumps(data,ensure_ascii=False),now,now))
+            elif action=="remove":
+                db.execute("UPDATE mock_tests SET status='archived',updated_at=? WHERE test_id LIKE ?",(now,"botquiz_"+quiz_id+"_s%"))
+            elif not rows:
+                await query.answer("Add this quiz to Mini App first.",show_alert=True); return
+            else:
+                for row in rows:
+                    d=json.loads(row["data"] or "{}")
+                    if action=="lock": d["is_locked"]=True
+                    elif action=="unlock": d["is_locked"]=False
+                    elif action=="prime_on": d["prime_only"]=True
+                    elif action=="prime_off": d["prime_only"]=False
+                    db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(d,ensure_ascii=False),now,row["test_id"]))
+                if action=="unlock": db.execute("UPDATE mock_tests SET status='published',updated_at=? WHERE test_id LIKE ? AND status='archived'",(now,"botquiz_"+quiz_id+"_s%"))
+        query.data=f"miniappquiz|{quiz_id}"
+        await callback_handler(update,context); return
+
     if data.startswith("editquiz|"):
         quiz_id = data.split("|", 1)[1]
         quiz = quizzes.get(quiz_id)
@@ -8437,6 +8492,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [InlineKeyboardButton("⏱️ Timer", callback_data=f"eq_menu_timer|{quiz_id}"), InlineKeyboardButton("📊 Marking", callback_data=f"eq_menu_mark|{quiz_id}")],
             [InlineKeyboardButton("🔀 Shuffle", callback_data=f"eq_menu_shuf|{quiz_id}"), InlineKeyboardButton("🔄 Mode", callback_data=f"eq_menu_mode|{quiz_id}")],
             [InlineKeyboardButton("🕤 Schedule", callback_data=f"eq_menu_sch|{quiz_id}"), InlineKeyboardButton("🗑️ Auto-Delete", callback_data=f"eq_menu_autodel|{quiz_id}")],
+            [InlineKeyboardButton("📱 Mini App Test Series", callback_data=f"miniappquiz|{quiz_id}")],
             [InlineKeyboardButton("🏁 End Message", callback_data=f"eq_menu_end|{quiz_id}")],
             [InlineKeyboardButton("📄 MS Word QBank", callback_data=f"eq_dl_word|{quiz_id}")],
             [InlineKeyboardButton("📕 PDF Question Bank", callback_data=f"eq_dl_pdf|{quiz_id}")],
@@ -9056,7 +9112,7 @@ function verifyPhone(){
  catch(e){alert("Telegram contact sharing is unavailable. Open the bot chat and send /sharephone.")}
 }
 async function refreshPhoneStatus(){try{const d=await api("/api/dashboard");phoneVerified=!!d.phone_verified;phoneMasked=d.phone_masked||"";const statusEl=document.getElementById("phoneStatus"),buttonEl=document.getElementById("phoneVerifyBtn");if(statusEl)statusEl.textContent=phoneVerified?"Verified · "+phoneMasked:"Not verified · Optional";if(buttonEl){buttonEl.textContent=phoneVerified?"Verified ✓":"Verify phone";buttonEl.className="btn "+(phoneVerified?"secondary":"")}}catch(e){}}
-function home(){navActive(0);const q=[['“The important thing is to never stop questioning.”','Albert Einstein'],['“Nothing in life is to be feared, it is only to be understood.”','Marie Curie'],['“Science is organized knowledge.”','Herbert Spencer'],['“The greatest enemy of knowledge is not ignorance, it is the illusion of knowledge.”','Stephen Hawking']][new Date().getDate()%4];setPage('<section class="hero"><div class="eyebrow">Your learning journey starts here</div><h1>Welcome back, '+esc(userName)+' 👋</h1><p>Build your exam confidence with focused practice, full-length tests and brain games.</p><div class="hero-actions"><button class="btn" onclick="showTests()">Start learning →</button><button class="btn secondary" onclick="showGames()">Play games</button></div><div class="stats"><div class="stat"><b>'+tests.length+'</b><span>Available tests</span></div><div class="stat"><b>'+streak+'</b><span>Day streak 🔥</span></div><div class="stat"><b>Practice</b><span>Question bank</span></div></div></section><section class="section"><div class="panel"><div class="testrow"><div><b>📱 Phone verification</b><p class="muted" id="phoneStatus">'+(phoneVerified?'Verified · '+esc(phoneMasked):'Not verified · Optional')+'</p></div><button id="phoneVerifyBtn" class="btn '+(phoneVerified?'secondary':'')+'" onclick="verifyPhone()">'+(phoneVerified?'Verified ✓':'Verify phone')+'</button></div></div></section><section class="section"><div class="sectionhead"><h2>Explore learning</h2><span class="sub">Choose your path</span></div><div class="grid"><div class="tile" onclick="showTests()"><div class="ico">📝</div><b>Test Series & Full Mock Tests</b><small>ICAR • CUET PG • SRF • NET</small></div><div class="tile" onclick="showGames()"><div class="ico">🧩</div><b>Mind Games</b><small>Train your focus and logic</small></div><div class="tile" onclick="showProfile()"><div class="ico">📊</div><b>My Profile</b><small>Track your learning journey</small></div><div class="tile" onclick="showPractice()"><div class="ico">📚</div><b>Question Bank</b><small>Topic-wise practice and revision</small></div><div class="tile" onclick="showLeaderboard()"><div class="ico">🏆</div><b>Leaderboard & Participants</b><small>Live participants and rankings</small></div><div class="tile" onclick="showStreak()"><div class="ico">🔥</div><b>Study Streak</b><small>Daily consistency and XP points</small></div></div></section>'+(isAdmin?'<section class="section"><div class="panel"><b>Admin Center</b><p class="muted">Manage question banks, test series and mock tests.</p><button class="btn" style="width:100%;margin:5px 0" onclick="practiceAdminPanel()">＋ Add Questions</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminPanel()">⚙ Test Admin</button></div></section>':'')+'<div class="plain-quote">'+q[0]+'<small>— '+q[1]+'</small></div>')}
+function home(){navActive(0);const q=[['“The important thing is to never stop questioning.”','Albert Einstein'],['“Nothing in life is to be feared, it is only to be understood.”','Marie Curie'],['“Science is organized knowledge.”','Herbert Spencer'],['“The greatest enemy of knowledge is not ignorance, it is the illusion of knowledge.”','Stephen Hawking']][new Date().getDate()%4];setPage('<section class="hero"><div class="eyebrow">Your learning journey starts here</div><h1>Welcome back, '+esc(userName)+' 👋</h1><p>Build your exam confidence with focused practice, full-length tests and brain games.</p><div class="hero-actions"><button class="btn" onclick="showTests()">Start learning →</button><button class="btn secondary" onclick="showGames()">Play games</button></div><div class="stats"><div class="stat"><b>'+tests.length+'</b><span>Available tests</span></div><div class="stat"><b>'+streak+'</b><span>Day streak 🔥</span></div><div class="stat"><b>Practice</b><span>Question bank</span></div></div></section><section class="section"><div class="panel"><div class="testrow"><div><b>📱 Phone verification</b><p class="muted" id="phoneStatus">'+(phoneVerified?'Verified · '+esc(phoneMasked):'Not verified · Optional')+'</p></div><button id="phoneVerifyBtn" class="btn '+(phoneVerified?'secondary':'')+'" onclick="verifyPhone()">'+(phoneVerified?'Verified ✓':'Verify phone')+'</button></div></div></section><section class="section"><div class="sectionhead"><h2>Explore learning</h2><span class="sub">Choose your path</span></div><div class="grid"><div class="tile" onclick="showTests()"><div class="ico">📝</div><b>Test Series & Full Mock Tests</b><small>ICAR • CUET PG • SRF • NET</small></div><div class="tile" onclick="showTests('test_series')"><div class="ico">⭐</div><b>Mini App Prime · ₹99</b><small>2 months access · 10-question quiz sets</small></div><div class="tile" onclick="showGames()"><div class="ico">🧩</div><b>Mind Games</b><small>Train your focus and logic</small></div><div class="tile" onclick="showProfile()"><div class="ico">📊</div><b>My Profile</b><small>Track your learning journey</small></div><div class="tile" onclick="showPractice()"><div class="ico">📚</div><b>Question Bank</b><small>Topic-wise practice and revision</small></div><div class="tile" onclick="showLeaderboard()"><div class="ico">🏆</div><b>Leaderboard & Participants</b><small>Live participants and rankings</small></div><div class="tile" onclick="showStreak()"><div class="ico">🔥</div><b>Study Streak</b><small>Daily consistency and XP points</small></div></div></section>'+(isAdmin?'<section class="section"><div class="panel"><b>Admin Center</b><p class="muted">Manage question banks, test series and mock tests.</p><button class="btn" style="width:100%;margin:5px 0" onclick="practiceAdminPanel()">＋ Add Questions</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminPanel()">⚙ Test Admin</button></div></section>':'')+'<div class="plain-quote">'+q[0]+'<small>— '+q[1]+'</small></div>')}
 async function loadHome(){try{let d=await api("/api/dashboard");userName=d.name||"Student";isAdmin=!!d.admin;phoneVerified=!!d.phone_verified;phoneMasked=d.phone_masked||"";streak=Number(d.streak||0);userXP=Number(d.xp||0);userPlayed=Number(d.played||0);userPhoto=(tg.initDataUnsafe&&tg.initDataUnsafe.user&&tg.initDataUnsafe.user.photo_url)||"";let av=document.getElementById("avatar");if(userPhoto)av.innerHTML='<img src="'+esc(userPhoto)+'" alt="'+esc(userName)+'" style="width:100%;height:100%;border-radius:50%;object-fit:cover">';else av.textContent=(userName[0]||"H").toUpperCase();let t=await api("/api/mock/tests?kind=full_mock");tests=t.tests||[];pingPresence();setInterval(pingPresence,30000)}catch(e){userName="Guest";tests=[]}home()}
 function showPractice(){navActive(1);setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>📚 Horticulture Practice Hub</h2><span class="pill">10-question drills</span></div><div class="grid"><div class="tile" onclick="showPYQ()"><div class="ico">📜</div><b>Previous Year Questions</b><small>ICAR JRF • SRF • ASRB NET</small></div><div class="tile" onclick="showFlashcards()"><div class="ico">🃏</div><b>Flashcards</b><small>Scientific names, families, varieties</small></div></div><div class="sectionhead" style="margin-top:20px"><h2>Topic-wise Mini Quizzes</h2><span class="sub">10 questions each</span></div><div id="topics" class="panel">Loading subjects…</div>');api("/api/practice/topics").then(d=>{let el=document.getElementById("topics");if(!el)return;let a=d.topics||[];if(!a.length){el.innerHTML="<b>Practice questions are being added.</b><p class=muted>Pomology, Olericulture, Floriculture and Post-Harvest Technology will appear here.</p>";return}el.innerHTML=a.map(x=>'<div class="testrow" style="padding:10px 0;border-bottom:1px solid #ffffff15"><div><b>'+esc(x.topic)+'</b><p class="muted">'+x.count+' questions available</p></div>'+(x.count?'<button class="btn" data-topic="'+esc(x.topic)+'" onclick="startPractice(this.dataset.topic)">Start →</button>':'<span class="pill">Coming Soon</span>')+'</div>').join("")}).catch(e=>{let el=document.getElementById("topics");if(el)el.textContent=e.message})}
 function startPractice(topic,query=""){practiceTopic=topic||(query.includes("type=truefalse")?"Horti Rapid Fire":query.includes("type=origin")?"Crop Origin Match":"Previous Year Questions");practiceScore=0;practiceIndex=0;practiceAnswered=false;api("/api/practice/questions?topic="+encodeURIComponent(topic)+query+"&limit=10").then(d=>{practiceQs=d.questions||[];if(!practiceQs.length){alert("No questions available for this selection yet.");return}renderPractice()}).catch(e=>alert(e.message))}
@@ -9302,9 +9358,11 @@ createSnow();loadHome();
                 rows=db.execute("SELECT test_id,status,data FROM mock_tests"+("" if admin_path else " WHERE status IN ('published','active','upcoming')")).fetchall()
                 lock_rows=db.execute("SELECT category,locked FROM test_series_category_locks").fetchall()
             locks={str(x["category"]):bool(x["locked"]) for x in lock_rows}; items=[]
+            is_prime=bool(premium_members.get(uid,{}).get("status")=="active")
             for row in rows:
                 item=json.loads(row["data"]); kind=item.get("test_type","full_mock"); category=item.get("series_category","")
                 if not admin_path and (kind!=wanted or (kind=="test_series" and locks.get(category,False))): continue
+                if not admin_path and item.get("source_quiz_id") and (item.get("is_locked",False) or (item.get("prime_only",True) and not is_prime)): continue
                 item["id"]=row["test_id"]; item["status"]=row["status"]; item["test_type"]=kind; item["questions_count"]=len(item.get("questions",[])); item.pop("questions",None); items.append(item)
             self._json(200,{"tests":items}); return
         if path == "/api/test-series/categories":
@@ -9316,9 +9374,11 @@ createSnow();loadHome();
                 rows=db.execute("SELECT test_id,data FROM mock_tests WHERE status IN ('published','active','upcoming')").fetchall()
                 lock_rows=db.execute("SELECT category,locked FROM test_series_category_locks").fetchall()
             locks={str(x["category"]):bool(x["locked"]) for x in lock_rows}; items=[]
+            is_prime=bool(premium_members.get(uid,{}).get("status")=="active")
             for row in rows:
                 item=json.loads(row["data"])
                 if item.get("test_type")!="test_series" or locks.get(item.get("series_category",""),False): continue
+                if item.get("source_quiz_id") and (item.get("is_locked",False) or (item.get("prime_only",True) and not is_prime)): continue
                 item["id"]=row["test_id"]; item["questions_count"]=len(item.get("questions",[])); item.pop("questions",None); items.append(item)
             self._json(200,{"tests":items}); return
         if path == "/api/mock/history":
@@ -9446,6 +9506,71 @@ createSnow();loadHome();
                     tid=uuid.uuid4().hex; status="draft"
                     db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,'draft',?,?,?)",(tid,json.dumps(data,ensure_ascii=False),now,now))
             self._json(200 if path.endswith("/update") else 201,{"test_id":tid,"status":status,"questions":len(questions)}); return
+        if path == "/api/admin/my-quizzes":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            linked={}
+            with self._db() as db:
+                rows=db.execute("SELECT test_id,status,data FROM mock_tests WHERE test_id LIKE 'botquiz_%'").fetchall()
+            for row in rows:
+                try: d=json.loads(row["data"] or "{}")
+                except Exception: continue
+                qid=str(d.get("source_quiz_id") or "")
+                if qid:
+                    item=linked.setdefault(qid,{"enabled":False,"locked":False,"prime_only":True,"sets":0})
+                    item["enabled"]=row["status"] in ("published","active","upcoming") or item["enabled"]
+                    item["locked"]=bool(d.get("is_locked",False))
+                    item["prime_only"]=bool(d.get("prime_only",True))
+                    item["sets"]+=1
+            items=[]
+            for qid,q in quizzes.items():
+                if str(q.get("owner"))!=uid and not self._is_admin(user): continue
+                state=linked.get(str(qid),{})
+                items.append({"id":str(qid),"title":str(q.get("topic") or q.get("subject") or "My Quiz"),"subject":str(q.get("subject") or "General Horticulture"),"questions":len(q.get("questions",[])),**state})
+            self._json(200,{"quizzes":items}); return
+        if path == "/api/admin/my-quiz/manage":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            qid=str(body.get("quiz_id","")); action=str(body.get("action",""))
+            quiz=quizzes.get(qid)
+            if not quiz or (str(quiz.get("owner"))!=uid and not self._is_admin(user)):
+                self._json(404,{"error":"quiz_not_found"}); return
+            if action not in ("add","remove","lock","unlock","prime_on","prime_off"):
+                self._json(400,{"error":"invalid_action"}); return
+            now=str(int(time.time()))
+            with self._db() as db:
+                rows=db.execute("SELECT test_id,status,data FROM mock_tests WHERE test_id LIKE ?",("botquiz_"+qid+"_s%",)).fetchall()
+                if action=="add" and not rows:
+                    raw_questions=quiz.get("questions",[])
+                    if not raw_questions: self._json(400,{"error":"quiz_has_no_questions"}); return
+                    subject=str(quiz.get("subject") or "General Horticulture")
+                    category=subject if subject in ("Fruit Science","Vegetable Science","General Horticulture") else "General Horticulture"
+                    chunks=[raw_questions[i:i+10] for i in range(0,len(raw_questions),10)]
+                    for n,chunk in enumerate(chunks,1):
+                        qs=[]
+                        for i,q in enumerate(chunk):
+                            if not isinstance(q,dict): continue
+                            opts=q.get("options") or []
+                            correct=q.get("correct",q.get("answer",q.get("answer_key",0)))
+                            if isinstance(correct,str) and len(correct)==1 and correct.upper() in "ABCD": correct=ord(correct.upper())-65
+                            if not isinstance(correct,(int,list)): correct=0
+                            qs.append({"id":str(q.get("id",i)),"question":str(q.get("question") or q.get("text") or ""),"options":opts,"correct":correct,"explanation":str(q.get("explanation") or "")})
+                        if not qs: continue
+                        tid="botquiz_"+qid+"_s"+str(n)
+                        data={"title":str(quiz.get("topic") or quiz.get("subject") or "My Quiz")+" · Set "+str(n),"questions":qs,"duration_minutes":120,"test_type":"test_series","series_category":category,"marking":{"correct":4,"incorrect":1},"source_quiz_id":qid,"is_locked":False,"prime_only":True,"batch_number":n}
+                        db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(test_id) DO UPDATE SET status='published',data=excluded.data,updated_at=excluded.updated_at",(tid,"published",json.dumps(data,ensure_ascii=False),now,now))
+                elif action=="remove":
+                    db.execute("UPDATE mock_tests SET status='archived',updated_at=? WHERE test_id LIKE ?",(now,"botquiz_"+qid+"_s%"))
+                else:
+                    if not rows: self._json(404,{"error":"miniapp_series_not_added"}); return
+                    for row in rows:
+                        d=json.loads(row["data"] or "{}")
+                        if action=="lock": d["is_locked"]=True
+                        elif action=="unlock": d["is_locked"]=False
+                        elif action=="prime_on": d["prime_only"]=True
+                        elif action=="prime_off": d["prime_only"]=False
+                        db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(d,ensure_ascii=False),now,row["test_id"]))
+                    if action=="unlock":
+                        db.execute("UPDATE mock_tests SET status='published',updated_at=? WHERE test_id LIKE ? AND status='archived'",(now,"botquiz_"+qid+"_s%"))
+            self._json(200,{"saved":True,"action":action}); return
         if path == "/api/admin/test-series/category-lock":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             category=str(body.get("category","")); locked=bool(body.get("locked"))
@@ -9515,8 +9640,13 @@ createSnow();loadHome();
             test_id=str(body.get("test_id",""))
             with self._db() as db:
                 row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
-                if not row or row["status"] not in ("published","active"): self._json(404,{"error":"test_unavailable"}); return
-                test=json.loads(row["data"]); questions=test.get("questions",[]); duration=max(1,min(600,int(test.get("duration_minutes",120))))
+                if not row or row["status"] not in ("published","active","upcoming"): self._json(404,{"error":"test_unavailable"}); return
+                test=json.loads(row["data"])
+                if test.get("source_quiz_id") and test.get("prime_only",True):
+                    member=premium_members.get(uid,{})
+                    if member.get("status")!="active": self._json(403,{"error":"prime_membership_required"}); return
+                if test.get("is_locked",False): self._json(403,{"error":"quiz_locked"}); return
+                questions=test.get("questions",[]); duration=max(1,min(600,int(test.get("duration_minutes",120))))
                 now=int(time.time()); attempt=uuid.uuid4().hex
                 db.execute("INSERT INTO mock_attempts(attempt_id,test_id,uid,started_at,deadline_at,status,answers_json) VALUES(?,?,?,?,?,'running','{}')",(attempt,test_id,uid,str(now),str(now+duration*60)))
             safe=[{k:v for k,v in q.items() if k not in ("correct","answer","answer_key")} for q in questions]
