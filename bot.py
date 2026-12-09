@@ -8567,10 +8567,19 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 for index,q in enumerate(raw_questions):
                     if not isinstance(q,dict): continue
                     options=q.get("options") or []
-                    correct=q.get("correct",q.get("answer",q.get("answer_key",0)))
-                    if isinstance(correct,str) and len(correct)==1 and correct.upper() in "ABCD":
-                        correct=ord(correct.upper())-65
-                    if not isinstance(correct,(int,list)) or not options: continue
+                    correct=q.get("correct",q.get("correct_option_id",q.get("correct_idx",q.get("answer_index",q.get("answer",q.get("answer_key",q.get("correct_answer")))))))
+                    if not options or correct is None: continue
+                    if isinstance(correct,str):
+                        token=correct.strip()
+                        letter=re.fullmatch(r"(?i)(?:option|choice)?\\s*([A-D])",token)
+                        number=re.fullmatch(r"(?i)(?:option|choice)?\\s*([1-4])",token)
+                        if letter: correct=ord(letter.group(1).upper())-65
+                        elif number: correct=int(number.group(1))-1
+                        else:
+                            matched=next((ix for ix,opt in enumerate(options) if str(opt).strip().casefold()==token.casefold()),None)
+                            if matched is None: continue
+                            correct=matched
+                    if not isinstance(correct,(int,list)) or (isinstance(correct,int) and not 0<=correct<len(options)): continue
                     payload={"question":str(q.get("question") or q.get("text") or ""),
                              "options":options,"correct":correct,
                              "explanation":str(q.get("explanation") or "")}
