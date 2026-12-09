@@ -3846,10 +3846,19 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not (message.text or "").isdigit():
             await message.reply_text("❌ Please send a number.")
             return
-        count = min(50, max(1, int(message.text)))
+        st["ai_count"] = min(50, max(1, int(message.text)))
+        st["ai_formats"] = []
+        st["mode"] = "wait_ai_level"
+        rows = [[InlineKeyboardButton("Easy", callback_data="aiq_level|Easy"),InlineKeyboardButton("Moderate", callback_data="aiq_level|Moderate")],[InlineKeyboardButton("Hard", callback_data="aiq_level|Hard"),InlineKeyboardButton("Very Hard", callback_data="aiq_level|Very Hard")],[InlineKeyboardButton("ASRB NET", callback_data="aiq_level|ASRB NET")],[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]]
+        await message.reply_text("🎯 *Select Question Difficulty Level*", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(rows))
+        return
+
+    if st.get("mode") == "wait_ai_prompt" and uid == ADMIN_ID:
+        st["ai_extra_prompt"] = normalize(message.text or "")[:1500]
         st["mode"] = "done"
-        await message.reply_text(f"🤖 Generating {count} questions on *{st['ai_topic']}*... Please wait.", parse_mode="Markdown")
-        await generate_ai_quiz(uid, st["ai_topic"], count, context, message.chat_id)
+        settings = {k: st.get(k) for k in ("ai_level","ai_formats","ai_photos","ai_photo_scope","ai_extra_prompt")}
+        await message.reply_text("🤖 Generating your quiz with the selected settings. Please wait…")
+        await generate_ai_quiz(uid, st["ai_topic"], st["ai_count"], context, message.chat_id, settings)
         return
 
     # Admin set welcome texts
@@ -5901,7 +5910,7 @@ async def generate_pdf_question_bank(quiz, context, chat_id):
 # AI QUIZ CREATOR (Gemini – Admin only)
 # =========================================================
 
-async def generate_ai_quiz(uid, topic, count, context, chat_id):
+async def generate_ai_quiz(uid, topic, count, context, chat_id, settings=None):
     """Generate quiz with Gemini + light progress animation."""
     global needs_save
     if not HAS_GEMINI:
@@ -5930,18 +5939,22 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id):
         model_name = (ai_provider_config("gemini") or {}).get("model") or "gemini-4-hydrogen"
         client = genai.Client(api_key=key)
 
+        settings = settings or {}
+        level = settings.get("ai_level", "Moderate")
+        format_map = {"direct":"Direct MCQ questions","matching":"Matching-column questions","assertion":"Assertion–Reason questions","four_statement":"Four-statement questions asking which combination is correct","unique":"original, varied and innovative exam-appropriate MCQ formats"}
+        selected_formats = [format_map[k] for k in settings.get("ai_formats", []) if k in format_map]
+        photo_choice = settings.get("ai_photos", "no")
+        photo_scope = settings.get("ai_photo_scope", "none")
+        photo_instruction = (f"Create visual/photo-dependent question concepts for {'all questions' if photo_scope == 'all' else 'occasional questions'}. Add a concise [PHOTO BRIEF: ...] line for each such question describing the required educational image." if photo_choice == "yes" else "Do not make questions dependent on photographs or unseen images.")
+        extra_prompt = settings.get("ai_extra_prompt", "").strip()
         prompt = (
-            f"Generate exactly {count} high-quality multiple-choice questions for Indian agriculture / horticulture competitive exams "
-            f"(ICAR, state agriculture exams) on the topic: '{topic}'.\n\n"
-            "For EACH question use this EXACT format:\n"
-            "Q1. <question text>\n"
-            "A) option1\n"
-            "B) option2\n"
-            "C) option3\n"
-            "D) option4\n"
-            "Correct Answer: A\n"
-            "Explanation: <short explanation>\n\n"
-            "Do not add any other text. Make questions realistic and useful for students."
+            f"Generate exactly {count} high-quality MCQs for Indian agriculture/horticulture competitive exams on '{topic}'. "
+            f"Difficulty: {level}. Selected formats to mix through the quiz: {'; '.join(selected_formats)}. "
+            "Matching questions must include two clear columns and four coded options. Assertion–Reason questions must include assertion, reason and four standard relationship options. "
+            "Four-statement questions must number statements I–IV and ask which combination is correct. Every question must have four options and one unambiguous correct answer. "
+            f"{photo_instruction}\nAdditional instructions: {extra_prompt if extra_prompt else 'None'}.\n\n"
+            "Use this exact parseable structure for each item:\nQ1. <question text>\nA) option 1\nB) option 2\nC) option 3\nD) option 4\nCorrect Answer: A\nExplanation: <short accurate explanation>\n"
+            "If a visual is needed, add [PHOTO BRIEF: ...] on its own line after the question. Do not add text outside the questions."
         )
 
         try:
@@ -6265,6 +6278,65 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ])
         )
         return
+    # AI Quiz Generator configuration wizard (admin only)
+    if data.startswith("aiq_"):
+        if uid != ADMIN_ID:
+            return
+        st = creation.get(uid, {})
+        if not st.get("mode", "").startswith("wait_ai_"):
+            await query.answer("This AI quiz setup has expired. Start again.", show_alert=True)
+            return
+        if data.startswith("aiq_level|"):
+            st["ai_level"] = data.split("|", 1)[1]
+            st["mode"] = "wait_ai_formats"
+            labels = [("direct","Direct Questions"),("matching","Matching Questions"),("assertion","Assertion–Reason"),("four_statement","Four-Statement (select correct statements)"),("unique","Unique New Format")]
+            rows = [[InlineKeyboardButton("□ " + label, callback_data=f"aiq_fmt|{key}")] for key,label in labels]
+            rows += [[InlineKeyboardButton("□ All Formats", callback_data="aiq_fmt|all")],[InlineKeyboardButton("➡ Continue", callback_data="aiq_formats_done")],[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]]
+            await query.edit_message_text("🧩 *Select Question Formats*\nSelect multiple formats or choose All Formats.", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(rows))
+            return
+        if data.startswith("aiq_fmt|"):
+            key = data.split("|",1)[1]
+            keys = ["direct","matching","assertion","four_statement","unique"]
+            selected = st.setdefault("ai_formats", [])
+            if key == "all":
+                st["ai_formats"] = [] if len(selected) == len(keys) else keys[:]
+            elif key in keys:
+                if key in selected: selected.remove(key)
+                else: selected.append(key)
+            labels = [("direct","Direct Questions"),("matching","Matching Questions"),("assertion","Assertion–Reason"),("four_statement","Four-Statement (select correct statements)"),("unique","Unique New Format")]
+            rows = [[InlineKeyboardButton(("☑ " if k in st["ai_formats"] else "□ ") + label, callback_data=f"aiq_fmt|{k}")] for k,label in labels]
+            rows += [[InlineKeyboardButton(("☑ " if len(st["ai_formats"]) == len(keys) else "□ ") + "All Formats", callback_data="aiq_fmt|all")],[InlineKeyboardButton("➡ Continue", callback_data="aiq_formats_done")],[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]]
+            await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(rows))
+            return
+        if data == "aiq_formats_done":
+            if not st.get("ai_formats"):
+                await query.answer("Select at least one format or All Formats.", show_alert=True)
+                return
+            st["mode"] = "wait_ai_photo_choice"
+            await query.edit_message_text("🖼 *Should this quiz include photo-based questions?*", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Yes", callback_data="aiq_photo|yes"),InlineKeyboardButton("No", callback_data="aiq_photo|no")],[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]]))
+            return
+        if data.startswith("aiq_photo|"):
+            st["ai_photos"] = data.split("|",1)[1]
+            if st["ai_photos"] == "yes":
+                st["mode"] = "wait_ai_photo_scope"
+                await query.edit_message_text("📷 *Where should photos be included?*", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("All Questions", callback_data="aiq_scope|all"),InlineKeyboardButton("Occasional Questions", callback_data="aiq_scope|occasional")],[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]]))
+            else:
+                st["ai_photo_scope"] = "none"
+                st["mode"] = "wait_ai_prompt"
+                await query.edit_message_text("✍️ *Optional extra prompt*\nSend your instructions or tap Skip.", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⏭ Skip", callback_data="aiq_prompt_skip")]]))
+            return
+        if data.startswith("aiq_scope|"):
+            st["ai_photo_scope"] = data.split("|",1)[1]
+            st["mode"] = "wait_ai_prompt"
+            await query.edit_message_text("✍️ *Optional extra prompt*\nSend your instructions or tap Skip.", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⏭ Skip", callback_data="aiq_prompt_skip")]]))
+            return
+        if data == "aiq_prompt_skip":
+            st["ai_extra_prompt"] = ""
+            st["mode"] = "done"
+            settings = {k: st.get(k) for k in ("ai_level","ai_formats","ai_photos","ai_photo_scope","ai_extra_prompt")}
+            await query.edit_message_text("🤖 Generating your quiz with the selected settings. Please wait…")
+            await generate_ai_quiz(uid, st["ai_topic"], st["ai_count"], context, query.message.chat_id, settings)
+            return
     if data == "prime_membership":
         await query.edit_message_text(
             "⭐ *HORTICULTURE MASTER PRIME*\\n\\n"
