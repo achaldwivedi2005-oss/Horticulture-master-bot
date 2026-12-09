@@ -3628,7 +3628,8 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             }
             st["mode"] = "done"
             needs_save = True
-            await message.reply_text(f"Saved original image for {slot.replace('_', ' ')}.", reply_markup=document_customizer_keyboard())
+            await save_db_sync()
+            await message.reply_text(f"Saved original image for {slot.replace('_', ' ')}. It will be restored automatically after future updates.", reply_markup=document_customizer_keyboard())
         except Exception as exc:
             await message.reply_text(f"Could not validate or save this image: {exc}")
         return
@@ -5502,7 +5503,7 @@ def sync_create_word_report(quiz, session_questions, ranking):
             add_link_section(link.get("title", "Link"), "Open link", link.get("url", ""))
         verified = doc.add_paragraph()
         verified.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-        verified.add_run("Verified By\nHorticulture Master\n").bold = True
+        verified.add_run("Verified By\nHorticulture Master Team\n").bold = True
         if stamp_file and os.path.isfile(stamp_file):
             try: verified.add_run().add_picture(stamp_file, width=Inches(1.2))
             except Exception: pass
