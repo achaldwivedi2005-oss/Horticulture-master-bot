@@ -9354,6 +9354,27 @@ createSnow();loadHome();
                 item={"kind":kind,"id":row["error_id"] if kind=="error" else row["bookmark_id"],"question":q.get("question") or q.get("text") or q.get("front","Question"),"options":options,"explanation":q.get("explanation") or q.get("explanation_text") or q.get("back",""),"correct":answer_label(correct),"user_answer":answer_label(user_answer) if kind=="error" else None,"created_at":row["created_at"]}
                 return item
             self._json(200,{"errors":[unpack_review(x,"error") for x in errors],"bookmarks":[unpack_review(x,"bookmark") for x in marks]}); return
+        if path == "/api/admin/my-quizzes":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            linked={}
+            with self._db() as db:
+                rows=db.execute("SELECT test_id,status,data FROM mock_tests WHERE test_id LIKE 'botquiz_%'").fetchall()
+            for row in rows:
+                try: d=json.loads(row["data"] or "{}")
+                except Exception: continue
+                qid=str(d.get("source_quiz_id") or "")
+                if qid:
+                    item=linked.setdefault(qid,{"enabled":False,"locked":False,"prime_only":True,"sets":0})
+                    item["enabled"]=row["status"] in ("published","active","upcoming") or item["enabled"]
+                    item["locked"]=bool(d.get("is_locked",False))
+                    item["prime_only"]=bool(d.get("prime_only",True))
+                    item["sets"]+=1
+            items=[]
+            for qid,q in quizzes.items():
+                if str(q.get("owner"))!=uid and not self._is_admin(user): continue
+                state=linked.get(str(qid),{})
+                items.append({"id":str(qid),"title":str(q.get("topic") or q.get("subject") or "My Quiz"),"subject":str(q.get("subject") or "General Horticulture"),"questions":len(q.get("questions",[])),**state})
+            self._json(200,{"quizzes":items}); return
         if path in ("/api/mock/tests","/api/admin/mock-tests"):
             admin_path=path.startswith("/api/admin/")
             if admin_path and not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
@@ -9510,27 +9531,6 @@ createSnow();loadHome();
                     tid=uuid.uuid4().hex; status="draft"
                     db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,'draft',?,?,?)",(tid,json.dumps(data,ensure_ascii=False),now,now))
             self._json(200 if path.endswith("/update") else 201,{"test_id":tid,"status":status,"questions":len(questions)}); return
-        if path == "/api/admin/my-quizzes":
-            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
-            linked={}
-            with self._db() as db:
-                rows=db.execute("SELECT test_id,status,data FROM mock_tests WHERE test_id LIKE 'botquiz_%'").fetchall()
-            for row in rows:
-                try: d=json.loads(row["data"] or "{}")
-                except Exception: continue
-                qid=str(d.get("source_quiz_id") or "")
-                if qid:
-                    item=linked.setdefault(qid,{"enabled":False,"locked":False,"prime_only":True,"sets":0})
-                    item["enabled"]=row["status"] in ("published","active","upcoming") or item["enabled"]
-                    item["locked"]=bool(d.get("is_locked",False))
-                    item["prime_only"]=bool(d.get("prime_only",True))
-                    item["sets"]+=1
-            items=[]
-            for qid,q in quizzes.items():
-                if str(q.get("owner"))!=uid and not self._is_admin(user): continue
-                state=linked.get(str(qid),{})
-                items.append({"id":str(qid),"title":str(q.get("topic") or q.get("subject") or "My Quiz"),"subject":str(q.get("subject") or "General Horticulture"),"questions":len(q.get("questions",[])),**state})
-            self._json(200,{"quizzes":items}); return
         if path == "/api/admin/my-quiz/manage":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             qid=str(body.get("quiz_id","")); action=str(body.get("action",""))
