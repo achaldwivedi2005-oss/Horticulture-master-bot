@@ -94,6 +94,7 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
     source_id: str | None = None
     in_explanation = False
     section_mode: str | None = None
+    section_mode_done = False
 
     for raw in lines:
         line = _clean_line(raw)
@@ -126,7 +127,7 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
             continue
 
         option_match = OPTION_MARKER.match(line)
-        if not options and section_mode is None:
+        if not options and section_mode is None and not section_mode_done:
             head = " ".join(question_lines).lower()
             if re.search(r"\bmatch\b", head):
                 section_mode = "match"
@@ -135,6 +136,7 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
         if section_mode and re.search(r"choose|select the correct|which of the statements|which of the following statements|in light of the above statements", line, re.I):
             question_lines.append(line)
             section_mode = None
+            section_mode_done = True
             continue
         if section_mode and option_match:
             # A/B/C/D list entries or 1-4 numbered statements belong to the stem.
