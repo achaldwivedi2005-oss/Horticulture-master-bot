@@ -39,9 +39,18 @@ def split_question_blocks(raw_text: str) -> list[tuple[int | None, list[str]]]:
     blocks: list[tuple[int | None, list[str]]] = []
     current_number: int | None = None
     current: list[str] = []
+    in_footer = False
     for raw in lines:
         line = _clean_line(raw)
         if not line:
+            continue
+        lower_line = line.lower()
+        if "connect with horticulture master" in lower_line or "stay connected with horticulture master" in lower_line or "compiled & curated by" in lower_line:
+            in_footer = True
+            continue
+        if in_footer:
+            continue
+        if "icar pyq series - join horticulture master" in lower_line or "© horticulture master prime" in lower_line or lower_line.startswith("available on:"):
             continue
         q_header = re.match(r"^\\s*Q(?:UESTION)?\\s*\\.?\\s*(\\d{1,4})(?:\\s*[).:-]\\s*|\\s+|$)(.*)$", line, re.I)
         bare_header = re.match(r"^\\s*(\\d{1,4})\\s*[).:-]\\s*(.*)$", line)
