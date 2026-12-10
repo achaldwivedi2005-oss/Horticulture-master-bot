@@ -8738,18 +8738,26 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data == "done":
         st = creation.get(uid)
-        if not st or not st["questions"]:
-            await query.answer("❌ At least 1 question required.", show_alert=True)
+        if not st or not st.get("questions"):
+            # The callback was acknowledged at handler entry; answer the message
+            # instead of acknowledging the same callback a second time.
+            await query.edit_message_text("❌ At least 1 question is required before continuing.")
             return
-        # Show questions preview + options to continue
-        qlist = ""
-        for i, q in enumerate(st["questions"][:15], 1):
-            qlist += f"{i}. {q['question'][:60]}{'...' if len(q['question'])>60 else ''}\n"
-        if len(st["questions"]) > 15:
-            qlist += f"... +{len(st['questions'])-15} more\n"
+        # Bound the preview and escape imported PDF text so Markdown punctuation
+        # or line breaks cannot make Telegram reject the message edit.
+        preview = []
+        for i, question in enumerate(st["questions"][:8], 1):
+            question_text = str(question.get("question", "Question")).replace("\\n", " ").strip()
+            if len(question_text) > 55:
+                question_text = question_text[:52] + "..."
+            preview.append(f"{i}. {escape_markdown(question_text)}")
+        qlist = "\\n".join(preview)
+        remaining = len(st["questions"]) - len(preview)
+        if remaining > 0:
+            qlist += f"\\n... and {remaining} more"
         await query.edit_message_text(
-            f"✅ *{len(st['questions'])} Questions Ready*\n\n{qlist}\n"
-            f"You can still *Add More* or continue.\n\n"
+            f"✅ *{len(st['questions'])} Questions Ready*\\n\\n{qlist}\\n\\n"
+            f"You can still *Add More* or continue.\\n\\n"
             f"📊 Select *Difficulty Level* for this quiz:",
             parse_mode="Markdown",
             reply_markup=difficulty_menu()
