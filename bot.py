@@ -11002,12 +11002,12 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 test=json.loads(row["data"])
                 if test.get("access_tier","premium" if test.get("source_quiz_id") and test.get("prime_only",True) else "public")=="premium" or (test.get("source_quiz_id") and test.get("prime_only",True)):
                     prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
-                    if not prime_row or int(prime_row["expires_at"] or 0)<=int(time.time()): self._json(403,{"error":"prime_membership_required"}); return
+                    if not (self._is_admin(user) or (prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))): self._json(403,{"error":"prime_membership_required"}); return
                 if test.get("is_locked",False): self._json(403,{"error":"quiz_locked"}); return
                 if test.get("access_tier","public")=="public" and test.get("test_type","full_mock")=="full_mock":
                     prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
                     is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
-                    if not is_prime:
+                    if not (is_prime or self._is_admin(user)):
                         prior=db.execute("SELECT COUNT(*) AS n FROM mock_attempts WHERE uid=? AND test_id=?",(uid,test_id)).fetchone()
                         if int(prior["n"] or 0)>=1: self._json(403,{"error":"public_mock_attempt_used"}); return
                 questions=test.get("questions",[]); duration=max(1,min(600,int(test.get("duration_minutes",120))))
