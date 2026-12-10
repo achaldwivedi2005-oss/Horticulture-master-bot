@@ -4574,32 +4574,17 @@ async def _message_handler_impl(update: Update, context: ContextTypes.DEFAULT_TY
             # every saved question for every forwarded message made bulk uploads slow.
             existing_questions=st.get("_upload_duplicate_cache")
             if existing_questions is None:
-                existing_questions=[]
-                for existing_quiz in quizzes.values():
-                    existing_questions.extend(existing_quiz.get("questions",[]))
+                # Only prevent repeats inside the quiz currently being built/edited.
+                # A question already used in another quiz or practice bank may be reused.
                 if st["mode"] == "questions":
-                    existing_questions.extend(st.get("questions",[]))
+                    existing_questions=list(st.get("questions", []))
                 else:
                     target_quiz=quizzes.get(st.get("qid")) or {}
-                    existing_questions.extend(target_quiz.get("questions",[]))
-                try:
-                    with connect_database() as db:
-                        for row in db.execute(
-                            "SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 3000"
-                        ).fetchall():
-                            try: existing_questions.append(json.loads(row[0] or "{}"))
-                            except Exception: pass
-                        for row in db.execute(
-                            "SELECT data FROM mock_tests ORDER BY updated_at DESC LIMIT 500"
-                        ).fetchall():
-                            try: existing_questions.extend(json.loads(row[0] or "{}").get("questions",[]))
-                            except Exception: pass
-                except Exception:
-                    logger.exception("Question upload duplicate check failed")
+                    existing_questions=list(target_quiz.get("questions", []))
                 st["_upload_duplicate_cache"]=existing_questions
             unique=[]
             for candidate in qs:
-                duplicate,_,_=is_duplicate(candidate,existing_questions,threshold=0.90)
+                duplicate,_,_=is_duplicate(candidate,existing_questions,threshold=1.01)
                 if duplicate:
                     duplicate_count+=1
                 else:
