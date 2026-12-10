@@ -1,6 +1,8 @@
 import unittest
+from io import BytesIO
 
-from question_studio import parse_question_text, is_duplicate, build_generation_prompt
+from docx import Document
+from question_studio import parse_question_text, is_duplicate, build_generation_prompt, extract_docx_text
 
 
 class QuestionStudioTests(unittest.TestCase):
@@ -137,6 +139,16 @@ D) Banana
         a = {"question": "Which crop is called king of fruits?", "options": ["Apple", "Mango", "Guava", "Banana"]}
         b = {"question": "Which crop is known as the king of fruits?", "options": ["Apple", "Mango", "Guava", "Banana"]}
         self.assertTrue(is_duplicate(b, [a], threshold=0.80)[0])
+
+    def test_merged_docx_table_cells_are_extracted_once(self):
+        document = Document()
+        table = document.add_table(rows=1, cols=2)
+        table.cell(0, 0).merge(table.cell(0, 1)).text = "Merged Guava question"
+        buffer = BytesIO()
+        document.save(buffer)
+
+        extracted = extract_docx_text(buffer.getvalue())
+        self.assertEqual(extracted.count("Merged Guava question"), 1)
 
     def test_book_prompt_is_source_restricted(self):
         prompt = build_generation_prompt("Guava", 10, "Hard", ["matching"], source_text="Book text")
