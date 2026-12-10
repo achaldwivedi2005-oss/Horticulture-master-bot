@@ -1778,20 +1778,20 @@ def parse_explicit_options_fallback(raw_text):
     """Reliable fallback for a single pasted MCQ with an explicit Options: section."""
     raw_text = normalize(raw_text)
     lines = raw_text.split("\n")
-    option_start = next((i for i, line in enumerate(lines) if re.match(r"^\\s*options\\s*[:：-]?\\s*$", line, re.I)), None)
+    option_start = next((i for i, line in enumerate(lines) if re.match(r"^\s*options\s*[:：-]?\s*$", line, re.I)), None)
     if option_start is None:
         return []
-    question = "\\n".join(lines[:option_start]).strip()
-    question = re.sub(r"^(?:q|question|que)?\\.?\\s*\\d+\\s*[.):-]?\\s*", "", question, flags=re.I).strip()
-    answer_match = re.search(r"(?i)\\b(?:correct\\s*answer|answer|ans|correct\\s*option)\\s*(?:is\\s*)?[:=：-]?\\s*\\(?([A-E])\\)?\\b", raw_text)
-    explanation_match = re.search(r"(?im)^\\s*(?:explanation|exp|solution)\\s*[:：-]?\\s*(.*)$", raw_text, re.S)
+    question = "\n".join(lines[:option_start]).strip()
+    question = re.sub(r"^(?:q|question|que)?\.?\s*\d+\s*[.):-]?\s*", "", question, flags=re.I).strip()
+    answer_match = re.search(r"(?i)\b(?:correct\s*answer|answer|ans|correct\s*option)\s*(?:is\s*)?[:=：-]?\s*\(?([A-E])\)?\b", raw_text)
+    explanation_match = re.search(r"(?im)^\s*(?:explanation|exp|solution)\s*[:：-]?\s*(.*)$", raw_text, re.S)
     option_lines = lines[option_start + 1:]
     options = []
     labels = []
     for line in option_lines:
-        if re.match(r"^\\s*(?:answer|ans|correct\\s*answer|explanation|exp|solution)\\b", line, re.I):
+        if re.match(r"^\s*(?:answer|ans|correct\s*answer|explanation|exp|solution)\b", line, re.I):
             break
-        match = re.match(r"^\\s*\\(?([A-E])\\)?[).:-]\\s*(.+?)\\s*$", line, re.I)
+        match = re.match(r"^\s*\(?([A-E])\)?[).:-]\s*(.+?)\s*$", line, re.I)
         if match:
             labels.append(match.group(1).upper())
             options.append(match.group(2).strip())
@@ -8325,7 +8325,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     # Question Generator wizard callbacks
-    if data.startswith("ai_provider|"):
+    if data.startswith("quiz_ai_provider|"):
         if uid != ADMIN_ID:
             return
         provider = data.split("|", 1)[1].strip().lower()
@@ -8454,7 +8454,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
         buttons = [[InlineKeyboardButton(label + (" ✓" if key == ai_provider_for_category("quiz") else ""),
-                                         callback_data=f"ai_provider|{key}")] for key, label in configured]
+                                         callback_data=f"quiz_ai_provider|{key}")] for key, label in configured]
         buttons.append([InlineKeyboardButton("❌ Cancel", callback_data="mainmenu")])
         await query.edit_message_text(
             "🤖 *Question Generator*\n\nChoose which AI should create this quiz:",
