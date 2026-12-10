@@ -349,7 +349,9 @@ AI_PROVIDER_PRESETS = {
     "groq": {"label": "Groq / hosted open models", "type": "openai", "base_url": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile"},
     "openrouter": {"label": "OpenRouter / free models", "type": "openai", "base_url": "https://openrouter.ai/api/v1", "model": ""},
     "mistral": {"label": "Mistral", "type": "openai", "base_url": "https://api.mistral.ai/openai/v1", "model": "mistral-small-latest"},
-    "custom": {"label": "Custom (Manus / Meta / Musa compatible API)", "type": "openai", "base_url": "", "model": ""},
+    "meta": {"label": "Meta Llama (via OpenRouter)", "type": "openai", "base_url": "https://openrouter.ai/api/v1", "model": ""},
+    "manus": {"label": "Manus (configure compatible API endpoint)", "type": "openai", "base_url": "", "model": ""},
+    "custom": {"label": "Custom OpenAI-compatible API", "type": "openai", "base_url": "", "model": ""},
 }
 
 MAX_QUESTIONS = 1000
@@ -480,9 +482,31 @@ def ai_provider_config(provider=None):
     cfg = settings["providers"][provider]
     return {**AI_PROVIDER_PRESETS[provider], **cfg, "provider": provider}
 
+AI_PROVIDER_ENV_KEYS = {
+    "openai": ("OPENAI_API_KEY",),
+    "gemini": ("GEMINI_API_KEY", "GIMINI_API_KEY"),
+    "claude": ("ANTHROPIC_API_KEY", "CLAUDE_API_KEY"),
+    "grok": ("XAI_API_KEY", "GROK_API_KEY"),
+    "groq": ("GROQ_API_KEY",),
+    "openrouter": ("OPENROUTER_API_KEY",),
+    "mistral": ("MISTRAL_API_KEY",),
+    "meta": ("OPENROUTER_API_KEY", "META_API_KEY"),
+    "manus": ("MANUS_API_KEY",),
+    "custom": ("CUSTOM_AI_API_KEY",),
+}
+
 def ai_provider_key(provider):
     cfg = ai_provider_config(provider)
-    return decrypt_ai_key(cfg.get("encrypted_key", "")) if cfg else ""
+    if not cfg:
+        return ""
+    saved = decrypt_ai_key(cfg.get("encrypted_key", ""))
+    if saved:
+        return saved
+    for env_name in AI_PROVIDER_ENV_KEYS.get(provider, ()):
+        value = os.getenv(env_name, "").strip()
+        if value:
+            return value
+    return ""
 
 def ai_provider_for_category(category):
     settings = ai_assistant_settings()
@@ -527,7 +551,7 @@ def _post_json(url, payload, headers):
     except urllib.error.URLError:
         raise RuntimeError("Could not connect to the selected AI provider.") from None
 
-def sync_call_ai_provider(provider, prompt, max_chars=3900):
+def _sync_call_ai_provider_once(provider, prompt, max_chars=3900):
     cfg = ai_provider_config(provider)
     if not cfg:
         raise RuntimeError("Select an AI provider first.")
@@ -559,6 +583,38 @@ def sync_call_ai_provider(provider, prompt, max_chars=3900):
     if not answer:
         raise RuntimeError("Provider returned an empty answer.")
     return answer[:max(1, int(max_chars))]
+
+def sync_call_ai_provider(provider, prompt, max_chars=3900):
+    """Try the selected provider first, then configured/available providers on failure."""
+    settings = ai_assistant_settings()
+    preferred = str(provider or settings.get("active_provider") or "").strip().lower()
+    configured_order = settings.get("fallback_providers", [])
+    if not isinstance(configured_order, list):
+        configured_order = []
+    default_order = ["gemini", "groq", "openrouter", "mistral", "openai", "claude", "grok", "meta", "manus", "custom"]
+    candidates = []
+    for name in [preferred] + configured_order + default_order:
+        name = str(name or "").strip().lower()
+        if name in AI_PROVIDER_PRESETS and name not in candidates and ai_provider_key(name):
+            candidates.append(name)
+    if not candidates:
+        raise RuntimeError("No AI provider has a saved or environment API key. Configure at least one provider.")
+    failures = []
+    for name in candidates:
+        cfg = ai_provider_config(name) or {}
+        if not str(cfg.get("model", "")).strip() or (not str(cfg.get("base_url", "")).strip() and cfg.get("type") != "gemini"):
+            failures.append(f"{name}: model/base URL not configured")
+            continue
+        try:
+            answer = _sync_call_ai_provider_once(name, prompt, max_chars=max_chars)
+            if name != preferred:
+                logger.warning("AI provider fallback succeeded: requested=%s actual=%s", preferred or "auto", name)
+            return answer
+        except Exception as exc:
+            safe_message = str(exc).replace("\n", " ")[:180]
+            logger.warning("AI provider %s failed; trying next configured provider: %s", name, safe_message)
+            failures.append(f"{name}: {safe_message}")
+    raise RuntimeError("All configured AI providers failed. " + " | ".join(failures[:5]))
 
 async def answer_with_ai(update, prompt):
     global needs_save
