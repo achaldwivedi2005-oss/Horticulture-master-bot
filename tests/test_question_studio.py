@@ -1,0 +1,71 @@
+import unittest
+
+from question_studio import parse_question_text, is_duplicate, build_generation_prompt
+
+
+class QuestionStudioTests(unittest.TestCase):
+    def test_2020_letter_options_and_tick_answer(self):
+        raw = """Q.1
+Seed crops of coriander should be harvested when
+A. 10% turn yellow
+B. 30% turn yellow
+C. 50% turn yellow ✓
+D. 70% turn yellow
+"""
+        result = parse_question_text(raw)
+        self.assertEqual(result["parsed"], 1)
+        self.assertEqual(result["questions"][0]["correct"], 2)
+        self.assertEqual(result["questions"][0]["source_number"], 1)
+
+    def test_2026_numeric_options_question_id_and_answer_key(self):
+        raw = """Q1. When wheat crop attain crown root initiation stage?
+(1) 20-25 Days after sowing
+(2) 30-45 Days after sowing
+(3) 75-95 Days after sowing
+(4) 100-125 Days after sowing
+Question ID: 8841   Correct Answer: Option 1
+"""
+        result = parse_question_text(raw)
+        q = result["questions"][0]
+        self.assertEqual(q["correct"], 0)
+        self.assertEqual(q["source_question_id"], "8841")
+        self.assertNotIn("answer_missing", q)
+
+    def test_prime_docx_style_explanation(self):
+        raw = """Q1. Botanically, what are the fruit type and primary edible portion of guava?
+A) Drupe; mesocarp only
+B) Pome; fleshy thalamus only
+C) Berry; thalamus and pericarp
+D) Balausta; juicy seed coat
+Explanation: Guava is an inferior many-seeded berry.
+Correct Answer: C
+"""
+        result = parse_question_text(raw)
+        q = result["questions"][0]
+        self.assertEqual(q["correct"], 2)
+        self.assertIn("inferior many-seeded berry", q["explanation"])
+
+    def test_missing_answer_never_defaults_to_option_a(self):
+        raw = """Q2. Which crop?
+A) Apple
+B) Mango
+C) Guava
+D) Banana
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertTrue(q["answer_missing"])
+        self.assertNotIn("correct", q)
+
+    def test_duplicate_detection(self):
+        a = {"question": "Which crop is called king of fruits?", "options": ["Apple", "Mango", "Guava", "Banana"]}
+        b = {"question": "Which crop is known as the king of fruits?", "options": ["Apple", "Mango", "Guava", "Banana"]}
+        self.assertTrue(is_duplicate(b, [a], threshold=0.80)[0])
+
+    def test_book_prompt_is_source_restricted(self):
+        prompt = build_generation_prompt("Guava", 10, "Hard", ["matching"], source_text="Book text")
+        self.assertIn("ONLY the supplied source text", prompt)
+        self.assertIn("Book text", prompt)
+
+
+if __name__ == "__main__":
+    unittest.main()
