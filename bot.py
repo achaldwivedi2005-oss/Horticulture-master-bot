@@ -10365,7 +10365,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             self._json(200,{"test_id":test_id,"status":status}); return
         if path == "/api/admin/question-export":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
-            fmt=str(body.get("format","pdf")).lower(); target=str(body.get("target","private")); topic=str(body.get("topic","")).strip()[:80]; test_id=str(body.get("test_id","")).strip(); quiz_id=str(body.get("quiz_id","")).strip()
+            fmt=str(body.get("format","pdf")).lower(); target=str(body.get("target","private")); targets=body.get("targets"); topic=str(body.get("topic","")).strip()[:80]; test_id=str(body.get("test_id","")).strip(); quiz_id=str(body.get("quiz_id","")).strip()
             if fmt not in ("pdf","word") or not BOT_TOKEN: self._json(400,{"error":"export_unavailable"}); return
             title="Question Bank"; questions=[]
             if test_id:
@@ -10387,11 +10387,18 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             else:
                 self._json(400,{"error":"select_question_set"}); return
             if not questions: self._json(400,{"error":"no_questions"}); return
-            if target=="private": destination=str(uid)
-            elif target=="channel": destination=CHANNEL_USERNAME
-            else:
-                if target not in saved_groups: self._json(404,{"error":"group_not_found"}); return
-                destination=str(target)
+            requested_targets=targets if isinstance(targets,list) and targets else [target]
+            destinations=[]
+            for selected_target in requested_targets:
+                selected_target=str(selected_target)
+                if selected_target=="private": destination=str(uid)
+                elif selected_target=="channel":
+                    if not CHANNEL_USERNAME: self._json(400,{"error":"channel_not_configured"}); return
+                    destination=CHANNEL_USERNAME
+                else:
+                    if selected_target not in saved_groups: self._json(404,{"error":"group_not_found","target":selected_target}); return
+                    destination=str(selected_target)
+                if destination not in destinations: destinations.append(destination)
             try:
                 output=BytesIO()
                 safe_title=re.sub(r"[^A-Za-z0-9_-]+","_",title)[:50] or "Questions"
@@ -10438,18 +10445,21 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         if q.get("book_tag"): block.append(Paragraph("<i>Source:</i> "+escape(str(q["book_tag"])+((" · "+str(q.get("chapter_tag"))) if q.get("chapter_tag") else "")),styles["Italic"]))
                         story.append(KeepTogether(block))
                     SimpleDocTemplate(output,pagesize=A4,title=title).build(story); filename=safe_title+"_Question_Bank.pdf"; mime="application/pdf"
-                boundary="----HorticultureMaster"+uuid.uuid4().hex
-                parts=[]
-                def field(name,value):
-                    parts.append(b"--"+boundary.encode()+b"\r\nContent-Disposition: form-data; name=\""+name.encode()+b"\"\r\n\r\n"+str(value).encode()+b"\r\n")
-                field("chat_id",destination)
-                field("caption","Horticulture Master · "+title+" · "+str(len(questions))+" Questions")
-                parts.append(b"--"+boundary.encode()+b"\r\nContent-Disposition: form-data; name=\"document\"; filename=\""+filename.encode()+b"\"\r\nContent-Type: "+mime.encode()+b"\r\n\r\n"+output.getvalue()+b"\r\n")
-                parts.append(b"--"+boundary.encode()+b"--\r\n")
-                request=urllib.request.Request("https://api.telegram.org/bot"+BOT_TOKEN+"/sendDocument",data=b"".join(parts),headers={"Content-Type":"multipart/form-data; boundary="+boundary})
-                with urllib.request.urlopen(request,timeout=35) as response: telegram_result=json.loads(response.read().decode("utf-8"))
-                if not telegram_result.get("ok"): raise ValueError(str(telegram_result.get("description") or "Telegram delivery failed"))
-                self._json(200,{"sent":True,"format":fmt,"target":target,"questions":len(questions),"filename":filename}); return
+                delivered=[]
+                for destination in destinations:
+                    boundary="----HorticultureMaster"+uuid.uuid4().hex
+                    parts=[]
+                    def field(name,value):
+                        parts.append(b"--"+boundary.encode()+b"\r\nContent-Disposition: form-data; name=\""+name.encode()+b"\"\r\n\r\n"+str(value).encode()+b"\r\n")
+                    field("chat_id",destination)
+                    field("caption","Horticulture Master · "+title+" · "+str(len(questions))+" Questions")
+                    parts.append(b"--"+boundary.encode()+b"\r\nContent-Disposition: form-data; name=\"document\"; filename=\""+filename.encode()+b"\"\r\nContent-Type: "+mime.encode()+b"\r\n\r\n"+output.getvalue()+b"\r\n")
+                    parts.append(b"--"+boundary.encode()+b"--\r\n")
+                    request=urllib.request.Request("https://api.telegram.org/bot"+BOT_TOKEN+"/sendDocument",data=b"".join(parts),headers={"Content-Type":"multipart/form-data; boundary="+boundary})
+                    with urllib.request.urlopen(request,timeout=35) as response: telegram_result=json.loads(response.read().decode("utf-8"))
+                    if not telegram_result.get("ok"): raise ValueError(str(telegram_result.get("description") or "Telegram delivery failed"))
+                    delivered.append(destination)
+                self._json(200,{"sent":True,"format":fmt,"targets":delivered,"questions":len(questions),"filename":filename}); return
             except Exception as exc:
                 logger.exception("Question bank export failed")
                 self._json(400,{"error":"export_failed","message":str(exc)[:180]}); return
@@ -10482,6 +10492,11 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     try: q=json.loads(row["question_json"] or "{}")
                     except Exception: q={}
                     q.update({"question":question,"options":[str(x).strip() for x in options],"correct":correct,"explanation":str(body.get("explanation","")).strip()[:8000]})
+                    for key in ("source_question_id","book_tag","book_author","book_edition","chapter_tag","source_tag","tag"):
+                        if key in body:
+                            value=str(body.get(key) or "").strip()[:300]
+                            if value: q[key]=value
+                            else: q.pop(key,None)
                     q.pop("answer_missing",None)
                     cur=db.execute("UPDATE practice_questions SET question_json=? WHERE question_id=?",(json.dumps(q,ensure_ascii=False),qid))
                     self._json(200,{"updated":cur.rowcount,"question_id":qid}); return
@@ -10578,7 +10593,10 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 self._json(400,{"error":"invalid_year"}); return
             now=str(int(time.time())); saved=0; duplicate_skipped=0; missing_answer_count=0
             book_tag=str(body.get("book_tag","")).strip()[:160]
+            book_author=str(body.get("book_author","")).strip()[:120]
+            book_edition=str(body.get("book_edition","")).strip()[:80]
             chapter_tag=str(body.get("chapter_tag","")).strip()[:120]
+            source_tag=str(body.get("source_tag","")).strip()[:160]
             with self._db() as db:
                 existing=[]
                 for existing_row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 5000").fetchall():
@@ -10599,7 +10617,10 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         missing_answer_count+=1
                         continue
                     if book_tag: q["book_tag"]=book_tag
+                    if book_author: q["book_author"]=book_author
+                    if book_edition: q["book_edition"]=book_edition
                     if chapter_tag: q["chapter_tag"]=chapter_tag
+                    if source_tag: q["source_tag"]=source_tag
                     duplicate, duplicate_ref, duplicate_score = is_duplicate(q, existing, threshold=0.90)
                     if duplicate:
                         duplicate_skipped+=1
