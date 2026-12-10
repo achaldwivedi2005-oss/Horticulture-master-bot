@@ -511,10 +511,17 @@ def ai_provider_key(provider):
 def ai_provider_for_category(category):
     settings = ai_assistant_settings()
     routes = settings.setdefault("category_providers", {})
-    provider = str(routes.get(str(category or "").strip().lower()) or settings.get("active_provider") or "").strip().lower()
-    if provider not in AI_PROVIDER_PRESETS or not ai_provider_key(provider):
-        provider = str(settings.get("active_provider") or "").strip().lower()
-    return provider if provider in AI_PROVIDER_PRESETS and ai_provider_key(provider) else ""
+    preferred = str(routes.get(str(category or "").strip().lower()) or settings.get("active_provider") or "").strip().lower()
+    if preferred in AI_PROVIDER_PRESETS and ai_provider_key(preferred):
+        return preferred
+    fallback_order = settings.get("fallback_providers", [])
+    if not isinstance(fallback_order, list):
+        fallback_order = []
+    for name in fallback_order + ["gemini", "groq", "openrouter", "mistral", "openai", "claude", "grok", "meta", "manus", "custom"]:
+        name = str(name or "").strip().lower()
+        if name in AI_PROVIDER_PRESETS and ai_provider_key(name):
+            return name
+    return ""
 
 def seed_bundled_branding_assets():
     """Copy the four supplied originals to persistent storage once, then keep database paths."""
@@ -555,7 +562,7 @@ def _sync_call_ai_provider_once(provider, prompt, max_chars=3900):
     cfg = ai_provider_config(provider)
     if not cfg:
         raise RuntimeError("Select an AI provider first.")
-    api_key = decrypt_ai_key(cfg.get("encrypted_key", ""))
+    api_key = ai_provider_key(provider)
     if not api_key:
         raise RuntimeError("No API key is set for the selected provider.")
     base_url = str(cfg.get("base_url", "")).rstrip("/")
