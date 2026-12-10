@@ -1591,8 +1591,9 @@ def parse_question(block):
     image_tokens = re.findall(r"\[\[HMP_IMAGE_(\d+)\]\]", block)
     if image_tokens:
         block = re.sub(r"\[\[HMP_IMAGE_\d+\]\]", "", block)
-    tag_match = re.search(r"(?im)^\s*(?:tag|exam|year)\s*:\s*(.+?)\s*$", block)
-    question_tag = tag_match.group(1).strip() if tag_match else ""
+    tag_match = re.search(r"(?im)^\s*(tag|exam|year|book|chapter)\s*:\s*(.+?)\s*$", block)
+    question_tag_type = tag_match.group(1).strip().lower() if tag_match else ""
+    question_tag = tag_match.group(2).strip() if tag_match else ""
     if tag_match:
         block = block[:tag_match.start()] + block[tag_match.end():]
     custom_timer = None
@@ -1689,7 +1690,9 @@ def parse_question(block):
         answer_idx = 0
     result = {"question": question, "options": options, "correct": answer_idx, "explanation": explanation}
     if question_tag:
-        result["tag"] = question_tag
+        if question_tag_type == "book": result["book_tag"] = question_tag
+        elif question_tag_type == "chapter": result["chapter_tag"] = question_tag
+        else: result["tag"] = question_tag
     if answer_missing:
         result["answer_missing"] = True
     if custom_timer:
