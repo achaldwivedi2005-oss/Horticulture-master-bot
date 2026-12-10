@@ -110,6 +110,26 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
     section_mode: str | None = None
     section_mode_done = False
 
+    # In both ICAR PDF layouts, lettered List-I / statement rows can precede
+    # a separate "Choose the correct answer" line. Treat those rows as stem
+    # content until that instruction, rather than as the first MCQ options.
+    instruction_pattern = re.compile(
+        r"choose|select the correct|which of the statements|which of the following statements|in light of the above statements",
+        re.I,
+    )
+    instruction_index = next(
+        (index for index, value in enumerate(lines) if instruction_pattern.search(_clean_line(value))),
+        None,
+    )
+    if instruction_index is not None:
+        has_lettered_stem = any(
+            (match := OPTION_MARKER.match(_clean_line(value))) is not None
+            and bool(match.group(3) or match.group(4))
+            for value in lines[:instruction_index]
+        )
+        if has_lettered_stem:
+            section_mode = "list"
+
     for raw in lines:
         line = _clean_line(raw)
         if not line:
@@ -147,7 +167,7 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
                 section_mode = "match"
             elif re.search(r"\bstatements?\b|consider the following", head):
                 section_mode = "statements"
-        if section_mode and re.search(r"choose|select the correct|which of the statements|which of the following statements|in light of the above statements", line, re.I):
+        if section_mode and instruction_pattern.search(line):
             question_lines.append(line)
             section_mode = None
             section_mode_done = True
