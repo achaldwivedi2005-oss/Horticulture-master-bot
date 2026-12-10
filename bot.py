@@ -6116,9 +6116,9 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
         quiz_id = f"ai_{uid}_{int(time.time() * 1000)}"
         quizzes[quiz_id] = {
             "quiz_id": quiz_id,
-            "subject": f"AI Generated – {topic[:40]}",
+            "subject": topic[:40],
             "topic": topic[:60],
-            "title": f"AI – {topic[:40]}",
+            "title": topic[:40],
             "questions": qs[:count],
             "timer": 30,
             "mark_correct": 4,
@@ -6131,7 +6131,6 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
             "owner": uid,
             "created": time.time(),
             "leaderboard": [],
-            "ai_generated": True
         }
         needs_save = True
 
