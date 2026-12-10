@@ -11031,6 +11031,18 @@ def main():
             return
         raise RuntimeError("BOT_TOKEN is empty. Set BOT_TOKEN in Render Environment Variables.")
 
+    # API-only staging mode: serve the Telegram Mini App API with the configured
+    # bot token, but never start getUpdates polling alongside the production bot.
+    disable_polling = str(os.getenv("DISABLE_TELEGRAM_POLLING", "")).strip().lower() in ("1", "true", "yes")
+    if disable_polling:
+        logger.warning("STAGING_API_ONLY: Telegram polling disabled; Mini App API remains available.")
+        try:
+            while True:
+                time.sleep(60)
+        except KeyboardInterrupt:
+            logger.info("STAGING_API_ONLY: shutdown requested.")
+        return
+
     # 3) Event loop for Python 3.10+ / 3.12 (fixes: no current event loop)
     try:
         loop = asyncio.get_event_loop()
