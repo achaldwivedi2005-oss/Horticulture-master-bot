@@ -1,0 +1,314 @@
+import unittest
+import json
+from io import BytesIO
+
+from docx import Document
+from docx.shared import RGBColor
+from question_studio import (
+    parse_question_text, is_duplicate, build_generation_prompt, extract_docx_text,
+    BulkQuestionEditError, prepare_bulk_question_updates,
+)
+
+
+class QuestionStudioTests(unittest.TestCase):
+    def test_2020_letter_options_and_tick_answer(self):
+        raw = """Q.1
+Seed crops of coriander should be harvested when
+A. 10% turn yellow
+B. 30% turn yellow
+C. 50% turn yellow ✓
+D. 70% turn yellow
+"""
+        result = parse_question_text(raw)
+        self.assertEqual(result["parsed"], 1)
+        self.assertEqual(result["questions"][0]["correct"], 2)
+        self.assertEqual(result["questions"][0]["source_number"], 1)
+
+    def test_2026_numeric_options_question_id_and_answer_key(self):
+        raw = """Q1. When wheat crop attain crown root initiation stage?
+(1) 20-25 Days after sowing
+(2) 30-45 Days after sowing
+(3) 75-95 Days after sowing
+(4) 100-125 Days after sowing
+Question ID: 8841   Correct Answer: Option 1
+"""
+        result = parse_question_text(raw)
+        q = result["questions"][0]
+        self.assertEqual(q["correct"], 0)
+        self.assertEqual(q["source_question_id"], "8841")
+        self.assertNotIn("answer_missing", q)
+
+    def test_prime_docx_style_explanation(self):
+        raw = """Q1. Botanically, what are the fruit type and primary edible portion of guava?
+A) Drupe; mesocarp only
+B) Pome; fleshy thalamus only
+C) Berry; thalamus and pericarp
+D) Balausta; juicy seed coat
+Explanation: Guava is an inferior many-seeded berry.
+Correct Answer: C
+"""
+        result = parse_question_text(raw)
+        q = result["questions"][0]
+        self.assertEqual(q["correct"], 2)
+        self.assertIn("inferior many-seeded berry", q["explanation"])
+
+    def test_separate_answer_key_table_is_joined_by_question_number(self):
+        raw = """Q.1
+Seed crops of coriander should be harvested when
+A. 10% turn yellow
+B. 30% turn yellow
+C. 50% turn yellow
+D. 70% turn yellow
+
+Q.2
+Pithiness is the physiological disorder of which vegetable?
+A. Radish
+B. Tomato
+C. Cucumber
+D. Sweet potato
+
+ANSWER KEY
+Correct option for each question (A = Option 1, B = Option 2, C = Option 3, D = Option 4).
+Q.No
+Ans
+Q.No
+Ans
+1
+C
+2
+A
+"""
+        result = parse_question_text(raw)
+        self.assertEqual(result["parsed"], 2)
+        self.assertEqual(result["answer_key_entries"], 2)
+        self.assertEqual(result["questions"][0]["correct"], 2)
+        self.assertEqual(result["questions"][1]["correct"], 0)
+        self.assertEqual(result["missing_answers"], 0)
+
+    def test_matching_list_entries_are_not_mistaken_for_answer_options(self):
+        raw = """Q.9
+Match List I with List II
+List I:
+A. Gladiolus
+B. Marigold
+C. Tuberose
+D. Carnation
+List II:
+I. Caryophyllaceae
+II. Asparagaceae
+III. Iridaceae
+IV. Asteraceae
+Choose the correct answer from the options given below:
+A. A-II, B-III, C-I, D-IV
+B. A-I, B-II, C-IV, D-III
+C. A-IV, B-I, C-III, D-II
+D. A-III, B-IV, C-II, D-I
+Answer: D
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(len(q["options"]), 4)
+        self.assertEqual(q["correct"], 3)
+        self.assertIn("Gladiolus", q["question"])
+        self.assertIn("Caryophyllaceae", q["question"])
+
+    def test_four_statement_lines_remain_in_question_stem(self):
+        raw = """Q2. Consider the following statements:
+1. Statement one
+2. Statement two
+3. Statement three
+4. Statement four
+Choose the correct answer:
+A. 1 and 2 only
+B. 2 and 3 only
+C. 1, 2 and 4 only
+D. All four
+Answer: C
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(len(q["options"]), 4)
+        self.assertEqual(q["correct"], 2)
+        self.assertIn("Statement four", q["question"])
+
+    def test_lettered_stem_lists_before_choose_instruction_are_not_options(self):
+        raw = """Q9. Which diseases are favoured by acidic soils?
+A. Bacterial wilt of potato
+B. Common scab of potato
+C. Take all of wheat
+D. Clubroot of cabbage
+E. Cotton wilt
+Choose the correct answer from the options given below:
+(1) B and C only
+(2) A and D only
+(3) A, D and E only
+(4) B and E only
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(len(q["options"]), 4)
+        self.assertIn("Cotton wilt", q["question"])
+        self.assertEqual(q["options"][2], "A, D and E only")
+
+    def test_inline_lettered_stem_list_before_choose_instruction_is_not_an_option(self):
+        raw = """Q14. Arrange the apple root stocks according to vigour.
+A. M.9 B. M.27 C. M.111 D. Morton 793
+Choose the correct answer from the options given below:
+(1) A, B, C, D
+(2) B, A, C, D
+(3) C, D, B, A
+(4) D, C, A, B
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(len(q["options"]), 4)
+        self.assertIn("M.111", q["question"])
+        self.assertEqual(q["options"][1], "B, A, C, D")
+
+    def test_prime_statement_questions_without_choose_line_keep_a_to_d_options(self):
+        raw = """Q4. Statement 1: Guava is predominantly self-pollinated.
+Statement 2: Seedless cultivars are autotriploids.
+A) Both statements are correct
+B) Both statements are incorrect
+C) Statement 1 is correct, but 2 is incorrect
+D) Statement 1 is incorrect, but 2 is correct
+Explanation: The source explanation follows.
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(len(q["options"]), 4)
+        self.assertEqual(q["options"][0], "Both statements are correct")
+        self.assertIn("Statement 2:", q["question"])
+        self.assertIn("source explanation", q["explanation"])
+
+    def test_prime_matching_questions_without_choose_line_parse_four_choices(self):
+        raw = """Q8. Match the ICAR-IIHR Guava Variety/Hybrid with its Parentage:
+List I. List II
+A. Arka Mridula 1. Kamsari x Purple Local
+B. Arka Amulya 2. Purple Local x Allahabad Safeda
+C. Arka Kiran 3. Open-pollinated selection
+D. Arka Poorna 4. Allahabad Safeda x Triploid
+A) A-1, B-2, C-3, D-4
+B) A-3, B-4, C-1, D-2
+C) A-4, B-3, C-2, D-1
+D) A-2, B-1, C-4, D-3
+Explanation: Matching rationale.
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(len(q["options"]), 4)
+        self.assertEqual(q["options"][0], "A-1, B-2, C-3, D-4")
+        self.assertIn("Arka Mridula", q["question"])
+        self.assertIn("Kamsari", q["question"])
+        self.assertIn("Matching rationale", q["explanation"])
+
+    def test_missing_answer_never_defaults_to_option_a(self):
+        raw = """Q2. Which crop?
+A) Apple
+B) Mango
+C) Guava
+D) Banana
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertTrue(q["answer_missing"])
+        self.assertNotIn("correct", q)
+
+    def test_duplicate_detection(self):
+        a = {"question": "Which crop is called king of fruits?", "options": ["Apple", "Mango", "Guava", "Banana"]}
+        b = {"question": "Which crop is known as the king of fruits?", "options": ["Apple", "Mango", "Guava", "Banana"]}
+        self.assertTrue(is_duplicate(b, [a], threshold=0.80)[0])
+
+    def test_prime_docx_green_option_and_source_id_are_recognized(self):
+        document = Document()
+        document.add_paragraph("Q1. Which fruit is a berry?")
+        for text in ("A) Apple", "B) Guava", "C) Mango", "D) Banana"):
+            paragraph = document.add_paragraph()
+            run = paragraph.add_run(text)
+            if text.startswith("B)"):
+                run.font.color.rgb = RGBColor(0, 128, 0)
+        document.add_paragraph("Question ID: HM-G-21")
+        document.add_paragraph("Explanation: Guava is a many-seeded berry.")
+        buffer = BytesIO()
+        document.save(buffer)
+
+        extracted = extract_docx_text(buffer.getvalue())
+        question = parse_question_text(extracted)["questions"][0]
+        self.assertEqual(question["correct"], 1)
+        self.assertEqual(question["source_question_id"], "HM-G-21")
+        self.assertIn("many-seeded berry", question["explanation"])
+
+    def test_merged_docx_table_cells_are_extracted_once(self):
+        document = Document()
+        table = document.add_table(rows=1, cols=2)
+        table.cell(0, 0).merge(table.cell(0, 1)).text = "Merged Guava question"
+        buffer = BytesIO()
+        document.save(buffer)
+
+        extracted = extract_docx_text(buffer.getvalue())
+        self.assertEqual(extracted.count("Merged Guava question"), 1)
+
+    def test_book_prompt_is_source_restricted(self):
+        prompt = build_generation_prompt("Guava", 10, "Hard", ["matching"], source_text="Book text")
+        self.assertIn("ONLY the supplied source text", prompt)
+        self.assertIn("Book text", prompt)
+
+    def test_bulk_edit_updates_answers_explanations_and_metadata(self):
+        rows = [
+            {"question_id": "q-1", "question_json": json.dumps({
+                "question": "Which is a berry?",
+                "options": ["Apple", "Guava", "Mango", "Banana"],
+                "answer_missing": True,
+            })},
+            {"question_id": "q-2", "question_json": json.dumps({
+                "question": "Which is a drupe?",
+                "options": ["Peach", "Guava", "Grape", "Papaya"],
+            })},
+        ]
+        plan = prepare_bulk_question_updates(rows, {
+            "correct": 1,
+            "explanation": "  Guava is a berry.  ",
+            "book_tag": "  NCERT  ",
+            "book_author": "Author A",
+        })
+        self.assertEqual(plan["correct_updated"], True)
+        self.assertEqual(plan["explanation_updated"], True)
+        self.assertEqual(len(plan["updates"]), 2)
+        for encoded, _ in plan["updates"]:
+            question = json.loads(encoded)
+            self.assertEqual(question["correct"], 1)
+            self.assertEqual(question["explanation"], "Guava is a berry.")
+            self.assertEqual(question["book_tag"], "NCERT")
+            self.assertNotIn("answer_missing", question)
+
+    def test_bulk_edit_rejects_boolean_as_correct_answer(self):
+        rows = [{"question_id": "q-1", "question_json": '{"options":["A","B"]}'}]
+        with self.assertRaises(BulkQuestionEditError) as caught:
+            prepare_bulk_question_updates(rows, {"correct": True})
+        self.assertEqual(caught.exception.code, "invalid_correct_answer")
+
+    def test_bulk_edit_rejects_entire_batch_if_one_answer_is_out_of_range(self):
+        rows = [
+            {"question_id": "q-valid", "question_json": '{"options":["A","B","C","D"]}'},
+            {"question_id": "q-short", "question_json": '{"options":["A","B"]}'},
+        ]
+        with self.assertRaises(BulkQuestionEditError) as caught:
+            prepare_bulk_question_updates(rows, {"correct": 2})
+        self.assertEqual(caught.exception.code, "correct_answer_out_of_range")
+        self.assertEqual(caught.exception.details["question_id"], "q-short")
+        self.assertEqual(caught.exception.details["option_count"], 2)
+
+    def test_bulk_edit_can_clear_metadata_and_turn_golden_off(self):
+        rows = [{"question_id": "q-1", "question_json": json.dumps({
+            "options": ["A", "B"],
+            "book_tag": "Old Book",
+            "is_golden": True,
+        })}]
+        plan = prepare_bulk_question_updates(rows, {"book_tag": "", "is_golden": False})
+        question = json.loads(plan["updates"][0][0])
+        self.assertNotIn("book_tag", question)
+        self.assertTrue(plan["golden_updated"])
+        self.assertIs(plan["is_golden"], False)
+
+    def test_bulk_edit_requires_at_least_one_change(self):
+        rows = [{"question_id": "q-1", "question_json": '{"options":["A","B"]}'}]
+        with self.assertRaises(BulkQuestionEditError) as caught:
+            prepare_bulk_question_updates(rows, {})
+        self.assertEqual(caught.exception.code, "no_bulk_changes")
+
+
+if __name__ == "__main__":
+    unittest.main()

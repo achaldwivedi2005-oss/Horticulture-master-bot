@@ -1,0 +1,559 @@
+"""Question import, validation and duplicate checks for Horticulture Master.
+
+This module is intentionally independent of Telegram and the database so its
+parsing and validation rules can be tested before the bot uses them.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import unicodedata
+from difflib import SequenceMatcher
+from typing import Any
+
+QUESTION_START = re.compile(
+    r"^\s*(?:Q(?:UESTION)?\s*\.?\s*)?(\d{1,4})(?:\s*[).:-]\s*|\s+|$)(.*)$",
+    re.I,
+)
+QUESTION_ID = re.compile(r"\b(?:question\s*id|qid)\s*[:#= -]+\s*([A-Za-z0-9_-]+)", re.I)
+ANSWER_MARKER = re.compile(
+    r"\b(?:correct\s*answer|answer\s*key|answer|ans|correct\s*option)\s*"
+    r"[:= -]+\s*(?:option\s*|choice\s*)?\(?([A-E1-5])\)?\b",
+    re.I,
+)
+EXPLANATION_MARKER = re.compile(r"^\s*(?:explanation|solution|rationale)\s*[:=-]\s*(.*)$", re.I)
+OPTION_MARKER = re.compile(r"^\s*[✓✔☑✅]?\s*(?:\(([1-5])\)|([1-5])[).:-]|\(([A-E])\)|([A-E])[).:-])\s*(.*)$", re.I)
+TICKS = "✓✔☑✅"
+
+
+def _clean_line(value: str) -> str:
+    value = unicodedata.normalize("NFKC", str(value or ""))
+    value = value.replace("\u00a0", " ").replace("\u200b", "")
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def split_question_blocks(raw_text: str) -> list[tuple[int | None, list[str]]]:
+    """Split question headers while keeping numbered statements inside a question."""
+    lines = [line.strip() for line in str(raw_text or "").replace("\r", "\n").split("\n")]
+    blocks: list[tuple[int | None, list[str]]] = []
+    current_number: int | None = None
+    current: list[str] = []
+    in_footer = False
+    for raw in lines:
+        line = _clean_line(raw)
+        if not line:
+            continue
+        lower_line = line.lower()
+        if "connect with horticulture master" in lower_line or "stay connected with horticulture master" in lower_line or "compiled & curated by" in lower_line:
+            in_footer = True
+            continue
+        if in_footer:
+            continue
+        if "icar pyq series - join horticulture master" in lower_line or "© horticulture master prime" in lower_line or lower_line.startswith("available on:"):
+            continue
+        q_header = re.match(r"^\s*Q(?:UESTION)?\s*\.?\s*(\d{1,4})(?:\s*[).:-]\s*|\s+|$)(.*)$", line, re.I)
+        bare_header = re.match(r"^\s*(\d{1,4})\s*[).:-]\s*(.*)$", line)
+        # Parenthesized numeric options such as (1) are never question headers.
+        if q_header:
+            if current:
+                blocks.append((current_number, current))
+            current_number = int(q_header.group(1))
+            first = _clean_line(q_header.group(2))
+            current = [first] if first else []
+            continue
+        if bare_header:
+            # A bare 1. starts a question only at the beginning or after a
+            # completed A-D option set. Inside a statement question it remains content.
+            completed_options = sum(
+                1 for item in current
+                if re.match(r"^\s*(?:\([1-5]\)|[A-E][).:-])", item, re.I)
+            )
+            if not current or completed_options >= 2:
+                if current:
+                    blocks.append((current_number, current))
+                current_number = int(bare_header.group(1))
+                first = _clean_line(bare_header.group(2))
+                current = [first] if first else []
+                continue
+        if current or current_number is not None:
+            current.append(line)
+        elif line.lower() not in {"section: horticulture", "horticulture", "question bank"}:
+            current = [line]
+            current_number = None
+    if current:
+        blocks.append((current_number, current))
+    return blocks
+
+
+def _is_matching_answer_choice(value: str) -> bool:
+    """Recognize answer choices such as A) A-1, B-3, C-2, D-4."""
+    pairs = re.findall(r"\b[A-D]\s*[-–:=]\s*[1-4]\b", value, re.I)
+    return len(pairs) >= 2
+
+
+def _is_statement_answer_choice(line: str, option_text: str) -> bool:
+    """Distinguish A-D answer choices from lettered List-I entries."""
+    # Prime DOCX uses A) for choices and A. for List-I labels.
+    if re.match(r"^\s*[A-D]\)\s*", line, re.I):
+        return True
+    return bool(re.match(r"^\s*(?:both statements|only\s+[1-4]|all\s+(?:the\s+)?(?:four|above)|statement\s+[1-4])\b", option_text, re.I))
+
+
+def parse_question_block(lines: list[str], question_number: int | None = None) -> dict[str, Any] | None:
+    question_lines: list[str] = []
+    options: list[str] = []
+    explanation_lines: list[str] = []
+    answer: int | None = None
+    source_id: str | None = None
+    in_explanation = False
+    section_mode: str | None = None
+    section_mode_done = False
+
+    # In both ICAR PDF layouts, lettered List-I / statement rows can precede
+    # a separate "Choose the correct answer" line. Treat those rows as stem
+    # content until that instruction, rather than as the first MCQ options.
+    instruction_pattern = re.compile(
+        r"choose|select the correct|which of the statements|which of the following statements|in light of the above statements",
+        re.I,
+    )
+    instruction_index = next(
+        (index for index, value in enumerate(lines) if instruction_pattern.search(_clean_line(value))),
+        None,
+    )
+    if instruction_index is not None:
+        has_lettered_stem = any(
+            (match := OPTION_MARKER.match(_clean_line(value))) is not None
+            and bool(match.group(3) or match.group(4))
+            for value in lines[:instruction_index]
+        )
+        has_answer_choices_after_instruction = sum(
+            OPTION_MARKER.match(_clean_line(value)) is not None
+            for value in lines[instruction_index + 1:]
+        ) >= 2
+        if has_lettered_stem and has_answer_choices_after_instruction:
+            section_mode = "list"
+
+    for raw in lines:
+        line = _clean_line(raw)
+        if not line:
+            continue
+        id_match = QUESTION_ID.search(line)
+        if id_match:
+            source_id = id_match.group(1)
+            line = QUESTION_ID.sub("", line).strip()
+            if not line:
+                continue
+
+        answer_match = ANSWER_MARKER.search(line)
+        if answer_match:
+            token = answer_match.group(1).upper()
+            answer = int(token) - 1 if token.isdigit() else ord(token) - 65
+            line = ANSWER_MARKER.sub("", line).strip()
+            if not line:
+                continue
+
+        exp_match = EXPLANATION_MARKER.match(line)
+        if exp_match:
+            in_explanation = True
+            if exp_match.group(1):
+                explanation_lines.append(exp_match.group(1))
+            continue
+
+        if in_explanation:
+            explanation_lines.append(line)
+            continue
+
+        option_match = OPTION_MARKER.match(line)
+        if not options and section_mode is None and not section_mode_done:
+            head = " ".join(question_lines).lower()
+            if re.search(r"\bmatch\b", head):
+                section_mode = "match"
+            elif re.search(r"\bstatements?\b|consider the following", head):
+                section_mode = "statements"
+        if section_mode and instruction_pattern.search(line):
+            question_lines.append(line)
+            section_mode = None
+            section_mode_done = True
+            continue
+        if section_mode == "match" and option_match and _is_matching_answer_choice(option_match.group(5)):
+            # Some DOCX sources omit the instruction line before the four matching choices.
+            section_mode = None
+            section_mode_done = True
+        elif section_mode == "statements" and option_match and _is_statement_answer_choice(line, option_match.group(5)):
+            # A) answer choices must not be swallowed into the statement stem.
+            section_mode = None
+            section_mode_done = True
+        if section_mode and option_match:
+            # List-I/List-II labels and numbered statements belong to the stem.
+            question_lines.append(line)
+            continue
+        if option_match:
+            marker = option_match.group(1) or option_match.group(2) or option_match.group(3) or option_match.group(4)
+            text = option_match.group(5).strip()
+            marked_answer = any(tick in line for tick in TICKS)
+            text = re.sub(r"[✓✔☑✅]", "", text).strip()
+            text = re.sub(r"\s+", " ", text)
+            if not text:
+                continue
+            if marked_answer:
+                answer = len(options)
+            options.append(text)
+            continue
+
+        # Tick can be printed immediately before an option marker or after the option text.
+        if options and any(tick in line for tick in TICKS):
+            cleaned = re.sub(r"[✓✔☑✅]", "", line).strip()
+            if cleaned:
+                options[-1] += " " + cleaned
+            answer = len(options) - 1
+        elif options:
+            options[-1] += " " + line
+        else:
+            question_lines.append(line)
+
+    question = _clean_line(" ".join(question_lines))
+    question = re.sub(r"^(?:Q(?:uestion)?\s*\.?\s*)?\d{1,4}\s*[).:-]\s*", "", question, flags=re.I)
+    options = [_clean_line(re.sub(r"[✓✔☑✅]", "", item)) for item in options]
+    options = [item for item in options if item]
+
+    if not question or len(options) < 2:
+        return None
+
+    item: dict[str, Any] = {
+        "question": question,
+        "options": options,
+        "explanation": _clean_line(" ".join(explanation_lines)),
+    }
+    if question_number is not None:
+        item["source_number"] = question_number
+    if source_id:
+        item["source_question_id"] = source_id
+    if answer is not None and 0 <= answer < len(options):
+        item["correct"] = answer
+    else:
+        # Missing answer is explicit; never default it to option A.
+        item["answer_missing"] = True
+    return item
+
+
+def _parse_answer_key(key_text: str) -> dict[int, int]:
+    """Read compact two-column or multi-column Q.No / Ans answer-key tables."""
+    header = re.search(r"(?i)q\s*\.?\s*no", key_text)
+    data = key_text[header.end():] if header else key_text
+    tokens = re.findall(r"(?<![A-Za-z])(?:\d{1,3}|[A-D])(?![A-Za-z])", data, re.I)
+    answer_map: dict[int, int] = {}
+    for index in range(0, len(tokens) - 1, 2):
+        number, letter = tokens[index], tokens[index + 1].upper()
+        if number.isdigit() and letter in "ABCD":
+            answer_map[int(number)] = ord(letter) - 65
+    return answer_map
+
+
+def parse_question_text(raw_text: str) -> dict[str, Any]:
+    raw_text = str(raw_text or "")
+    answer_key: dict[int, int] = {}
+    key_marker = re.search(r"(?im)^\s*ANSWER\s+KEY\s*$", raw_text)
+    question_text = raw_text
+    if key_marker:
+        question_text = raw_text[:key_marker.start()]
+        answer_key = _parse_answer_key(raw_text[key_marker.end():])
+    blocks = split_question_blocks(question_text)
+    parsed = []
+    for number, lines in blocks:
+        item = parse_question_block(lines, number)
+        if item:
+            if "correct" not in item and number in answer_key:
+                item["correct"] = answer_key[number]
+                item.pop("answer_missing", None)
+            parsed.append(item)
+    # Exact duplicate removal while preserving source order and original IDs.
+    seen: set[str] = set()
+    unique = []
+    for item in parsed:
+        key = question_fingerprint(item)
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+    return {"questions": unique, "detected_blocks": len(blocks), "parsed": len(unique),
+            "missing_answers": sum(bool(q.get("answer_missing")) for q in unique),
+            "answer_key_entries": len(answer_key)}
+
+
+def extract_pdf_text(data: bytes) -> str:
+    try:
+        import fitz
+        pdf = fitz.open(stream=data, filetype="pdf")
+        pages = []
+        for page in pdf:
+            page_lines = []
+            for block in page.get_text("dict").get("blocks", []):
+                if block.get("type") != 0:
+                    continue
+                for line in block.get("lines", []):
+                    spans = line.get("spans", [])
+                    value = "".join(s.get("text", "") for s in spans).strip()
+                    if not value:
+                        continue
+                    # Preserve a green-highlighted/check-mark answer from source PDFs.
+                    if any(_is_green(s.get("color")) for s in spans) and re.match(r"^\s*(?:\(?[A-E1-5][).:-])", value, re.I):
+                        value = "✓ " + value
+                    page_lines.append(value)
+            pages.append("\n".join(page_lines))
+        text = "\n".join(pages).strip()
+        if text:
+            return text
+    except Exception:
+        pass
+    try:
+        from PyPDF2 import PdfReader
+        from io import BytesIO
+        return "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(data)).pages)
+    except Exception as exc:
+        raise ValueError("Could not read this PDF. If it is scanned, use OCR before import.") from exc
+
+
+def _is_green(value: Any) -> bool:
+    try:
+        if isinstance(value, int):
+            r, g, b = (value >> 16) & 255, (value >> 8) & 255, value & 255
+        else:
+            value = str(value or "").lstrip("#")
+            if len(value) != 6:
+                return False
+            r, g, b = int(value[:2], 16), int(value[2:4], 16), int(value[4:], 16)
+        return g >= 70 and g > r * 1.15 and g > b * 1.15
+    except (TypeError, ValueError):
+        return False
+
+
+def extract_docx_text(data: bytes) -> str:
+    try:
+        from io import BytesIO
+        from docx import Document
+
+        def paragraph_text(paragraph: Any) -> str:
+            value = paragraph.text
+            is_green = False
+            for run in paragraph.runs:
+                color = getattr(getattr(run.font, "color", None), "rgb", None)
+                highlight = str(getattr(run.font, "highlight_color", "") or "").upper()
+                if _is_green(str(color or "")) or "GREEN" in highlight:
+                    is_green = True
+                    break
+            if is_green and re.match(r"^\s*(?:\(?[A-E1-5][).:-])", value, re.I):
+                value = "✓ " + value
+            return value
+
+        doc = Document(BytesIO(data))
+        lines = [paragraph_text(p) for p in doc.paragraphs if p.text.strip()]
+        for table in doc.tables:
+            for row in table.rows:
+                row_values = []
+                seen_cells = set()
+                for cell in row.cells:
+                    cell_key = id(cell._tc)
+                    if cell_key in seen_cells:
+                        continue
+                    seen_cells.add(cell_key)
+                    values = [paragraph_text(p) for p in cell.paragraphs if p.text.strip()]
+                    if values:
+                        row_values.append(" ".join(values))
+                if row_values:
+                    lines.append(" | ".join(row_values))
+        return "\n".join(lines)
+    except Exception as exc:
+        raise ValueError("Could not read this Word document.") from exc
+
+
+def question_fingerprint(question: dict[str, Any]) -> str:
+    text = " ".join([str(question.get("question", "")), *map(str, question.get("options", []))])
+    normalized = re.sub(r"[^a-z0-9]+", " ", unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower())
+    normalized = " ".join(normalized.split())
+    return hashlib.sha256(normalized.encode()).hexdigest()
+
+
+def is_duplicate(candidate: dict[str, Any], existing: list[dict[str, Any]], threshold: float = 0.91) -> tuple[bool, str | None, float]:
+    candidate_text = _similarity_text(candidate)
+    candidate_stem = _similarity_text({"question": candidate.get("question", ""), "options": []})
+    candidate_hash = question_fingerprint(candidate)
+    best_score, best_label = 0.0, None
+    for index, item in enumerate(existing):
+        if question_fingerprint(item) == candidate_hash:
+            return True, str(item.get("source_question_id") or item.get("id") or f"existing-{index+1}"), 1.0
+        other = _similarity_text(item)
+        other_stem = _similarity_text({"question": item.get("question", ""), "options": []})
+        if not candidate_text or not other:
+            continue
+        full_score = SequenceMatcher(None, candidate_text, other).ratio()
+        a, b = set(candidate_text.split()), set(other.split())
+        full_overlap = len(a & b) / max(1, len(a | b))
+        stem_score = SequenceMatcher(None, candidate_stem, other_stem).ratio() if candidate_stem and other_stem else 0.0
+        sa, sb = set(candidate_stem.split()), set(other_stem.split())
+        stem_overlap = len(sa & sb) / max(1, len(sa | sb))
+        score = max(full_score, full_overlap, stem_score, stem_overlap)
+        if score > best_score:
+            best_score = score
+            best_label = str(item.get("source_question_id") or item.get("id") or f"existing-{index+1}")
+    return best_score >= threshold, best_label, round(best_score, 4)
+
+
+def _similarity_text(question: dict[str, Any]) -> str:
+    value = " ".join([str(question.get("question", "")), *map(str, question.get("options", []))])
+    value = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode().lower()
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", value).split())
+
+
+def build_generation_prompt(topic: str, count: int, level: str, formats: list[str],
+                            source_text: str = "", custom_prompt: str = "", existing_questions: list[dict[str, Any]] | None = None) -> str:
+    format_map = {
+        "direct": "Direct conceptual/factual MCQs",
+        "matching": "Match List-I with List-II",
+        "assertion_reason": "Assertion and Reason with standard four choices",
+        "four_statement": "Exactly four numbered statements and correct-combination options",
+        "sequence": "Sequence/order/arrangement questions",
+        "multiple_correct": "Multiple statements with one correct combination option (single correct option index)",
+        "case_based": "Application or case-based MCQs",
+        "fill_blank": "Fill in the blank MCQs",
+    }
+    selected = "\n".join("- " + format_map.get(x, x) for x in formats or ["direct"])
+    source_rule = (
+        "Use ONLY the supplied source text. Do not add facts from outside the source. "
+        "If the source does not support an answer, omit that candidate rather than guessing.\n"
+        if source_text else
+        "Use reliable horticulture/agriculture subject knowledge; avoid unsupported claims.\n"
+    )
+    return (
+        f"Create exactly {int(count)} new, high-quality MCQs about: {topic}.\n"
+        f"Difficulty: {level}.\nQuestion formats:\n{selected}\n"
+        f"{source_rule}"
+        'Return ONLY valid JSON: {"questions":[{"question":"...",'
+        '"options":["...","...","...","..."],"correct":0,"explanation":"..."}]}. '
+        "The correct value is a zero-based option index. Exactly one correct answer per MCQ. "
+        "Never include answer key letters inside the question. Keep all statements, matching lists and options complete. "
+        "Do not repeat or paraphrase any existing question supplied below. "
+        f"Existing-question exclusion set (do not reproduce): {json.dumps([_similarity_text(q)[:220] for q in (existing_questions or [])[:500]], ensure_ascii=False)}\n"
+        f"Additional admin instructions: {custom_prompt[:4000]}\n"
+        f"Source material (exclusive basis when supplied): {source_text[:60000]}\n"
+        "No preamble, no markdown fences, no model/provider names, and no references unless explicitly supported by the source."
+    )
+
+
+def validate_generated_questions(value: Any, count: int) -> list[dict[str, Any]]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            match = re.search(r"\{[\s\S]*\}", value)
+            if not match:
+                raise ValueError("Generated output was not valid JSON.")
+            value = json.loads(match.group(0))
+    questions = value.get("questions", value) if isinstance(value, dict) else value
+    if not isinstance(questions, list):
+        raise ValueError("No question list was returned.")
+    clean = []
+    for item in questions:
+        if not isinstance(item, dict):
+            continue
+        q = str(item.get("question", "")).strip()
+        options = item.get("options")
+        correct = item.get("correct")
+        if not q or not isinstance(options, list) or len(options) < 2:
+            continue
+        if not isinstance(correct, int) or not 0 <= correct < len(options):
+            continue
+        clean.append({"question": q, "options": [str(x).strip() for x in options],
+                      "correct": correct, "explanation": str(item.get("explanation") or "").strip()})
+        if len(clean) >= count:
+            break
+    if not clean:
+        raise ValueError("No complete questions with verified answer indexes were returned.")
+    return clean
+
+class BulkQuestionEditError(ValueError):
+    """Validation error returned before any bulk question rows are written."""
+
+    def __init__(self, code: str, *, status: int = 400, details: dict[str, Any] | None = None):
+        super().__init__(code)
+        self.code = code
+        self.status = status
+        self.details = details or {}
+
+
+def prepare_bulk_question_updates(rows: list[Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """Validate and prepare a complete batch before the caller writes any row.
+
+    Each row must expose question_id and question_json fields (for example,
+    a sqlite3.Row). The returned updates are JSON strings ready for the
+    transaction. A validation failure rejects the whole batch before writes.
+    """
+    if not isinstance(payload, dict):
+        raise BulkQuestionEditError("invalid_bulk_payload")
+
+    requested_correct = payload.get("correct") if "correct" in payload else None
+    if requested_correct is not None and (
+        not isinstance(requested_correct, int)
+        or isinstance(requested_correct, bool)
+        or requested_correct < 0
+    ):
+        raise BulkQuestionEditError("invalid_correct_answer")
+
+    metadata_keys = ("book_tag", "book_author", "book_edition", "chapter_tag", "source_tag", "tag")
+    explanation = payload.get("explanation") if "explanation" in payload else None
+    golden = payload.get("is_golden") if "is_golden" in payload else None
+    if golden is not None and not isinstance(golden, bool):
+        raise BulkQuestionEditError("invalid_golden_flag")
+
+    changed_any = (
+        requested_correct is not None
+        or explanation is not None
+        or golden is not None
+        or any(key in payload for key in metadata_keys)
+    )
+    if not changed_any:
+        raise BulkQuestionEditError("no_bulk_changes")
+
+    updates: list[tuple[str, str]] = []
+    for row in rows:
+        question_id = str(row["question_id"])
+        try:
+            question = json.loads(row["question_json"] or "{}")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            question = {}
+        if not isinstance(question, dict):
+            question = {}
+
+        if requested_correct is not None:
+            options = question.get("options") or []
+            option_count = len(options) if isinstance(options, (list, tuple)) else 0
+            if requested_correct >= option_count:
+                raise BulkQuestionEditError(
+                    "correct_answer_out_of_range",
+                    details={
+                        "question_id": question_id,
+                        "option_count": option_count,
+                    },
+                )
+            question["correct"] = requested_correct
+            question.pop("answer_missing", None)
+
+        if explanation is not None:
+            question["explanation"] = str(explanation).strip()[:8000]
+
+        for key in metadata_keys:
+            if key in payload:
+                value = str(payload.get(key) or "").strip()[:300]
+                if value:
+                    question[key] = value
+                else:
+                    question.pop(key, None)
+
+        updates.append((json.dumps(question, ensure_ascii=False), question_id))
+
+    return {
+        "updates": updates,
+        "correct_updated": requested_correct is not None,
+        "explanation_updated": explanation is not None,
+        "golden_updated": golden is not None,
+        "is_golden": golden,
+    }

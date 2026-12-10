@@ -9,7 +9,7 @@ Major upgrades:
 - Admin contact: @Akash_dwivedii
 - Richer MS Word reports + detailed chat leaderboard (Top 10 / Top 20 / All)
 - Bot added to group/channel → instant admin notification
-- AI Quiz Creator (Gemini) – Admin only
+- Question Generator – Admin only
 - Privacy features (/privacy, /deletedata)
 - Coins system, referral leaderboard, welcome messages, many admin controls
 - Extra unique features (daily bonus, anti-spam, group privacy toggles, etc.)
@@ -40,6 +40,7 @@ import unicodedata
 import sqlite3
 import shutil
 import zipfile
+import uuid
 import urllib.request
 import urllib.error
 import urllib.parse
@@ -56,6 +57,12 @@ from telegram.ext import (
     ChatMemberHandler
 )
 from telegram.request import HTTPXRequest
+
+from question_studio import (
+    parse_question_text, extract_pdf_text, extract_docx_text,
+    build_generation_prompt, validate_generated_questions, is_duplicate,
+    BulkQuestionEditError, prepare_bulk_question_updates,
+)
 
 # =========================================================
 # 📦 EXTERNAL DEPENDENCIES
@@ -512,7 +519,7 @@ def _post_json(url, payload, headers):
     except urllib.error.URLError:
         raise RuntimeError("Could not connect to the selected AI provider.") from None
 
-def sync_call_ai_provider(provider, prompt):
+def sync_call_ai_provider(provider, prompt, max_chars=3900):
     cfg = ai_provider_config(provider)
     if not cfg:
         raise RuntimeError("Select an AI provider first.")
@@ -533,7 +540,7 @@ def sync_call_ai_provider(provider, prompt):
         )
         answer = (getattr(response, "text", None) or "").strip()
     elif cfg["type"] == "anthropic":
-        data = _post_json(f"{base_url}/v1/messages", {"model": model, "max_tokens": 900, "system": system_prompt, "messages": [{"role": "user", "content": prompt}]}, {"Content-Type": "application/json", "x-api-key": api_key, "anthropic-version": "2023-06-01"})
+        data = _post_json(f"{base_url}/v1/messages", {"model": model, "max_tokens": min(16000, max(900, int(max_chars / 3))), "system": system_prompt, "messages": [{"role": "user", "content": prompt}]}, {"Content-Type": "application/json", "x-api-key": api_key, "anthropic-version": "2023-06-01"})
         answer = "\n".join(str(block.get("text", "")) for block in data.get("content", []) if block.get("type") == "text")
     else:
         if not base_url.startswith("https://"):
@@ -543,7 +550,7 @@ def sync_call_ai_provider(provider, prompt):
     answer = answer.strip()
     if not answer:
         raise RuntimeError("Provider returned an empty answer.")
-    return answer[:3900]
+    return answer[:max(1, int(max_chars))]
 
 async def answer_with_ai(update, prompt):
     global needs_save
@@ -1141,7 +1148,7 @@ def track_msg(uid, msg_id):
 
 TIMER_REGEX = re.compile(r"(?im)^(?:timer|time|duration)\s*[:\-]\s*(\d+)")
 EXP_REGEX = re.compile(r"(?im)^(?:explanation|exp|solution)\s*[:\-]?\s*(.*)", re.DOTALL)
-ANS_REGEX = re.compile(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*[:\-]?\s*[\(]?([a-e1-5])[\)]?(?:\s|$)")
+ANS_REGEX = re.compile(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*[:\-]?\s*(?:option\s*|choice\s*)?[\(]?([a-e1-5])[\)]?(?:\s|$)")
 OPT_MARKER_REGEX = re.compile(r"(?im)^options\s*[:\-]?\s*")
 OPT_MATCH_REGEX = re.compile(r"(?im)^([^a-zA-Z0-9\(\)]*)[\(]?([a-e1-5])[\)\.\-:]+\s+")
 
@@ -1247,7 +1254,7 @@ ADMIN_MENU_CHOICES = [
     ("show_profile", "👤 Profile /stats"), ("student_report_card", "🎓 Report Card"),
     ("my_quiz_history", "📚 My Quiz History"), ("my_quiz_export", "📊 Export XLSX"),
     ("assistant", "🌿 Horticulture Master Assistant"),
-    ("admin_control", "🛠 Admin Control"), ("ai_quiz_start", "🤖 AI Quiz (Gemini)"),
+    ("admin_control", "🛠 Admin Control"), ("ai_quiz_start", "📚 Question Generator"),
     ("admin_pending_quizzes", "📥 Pending Quizzes"), ("admin_group_health", "📊 Group Health"),
     ("split_manager", "✂️ Quiz Split Manager"), ("achievement_manager", "🏅 Achievements & Levels"),
     ("public_menu_manage", "🎨 Public Menu Buttons"), ("document_customizer", "🎨 Customize Documents & Branding"),
@@ -1314,7 +1321,7 @@ def main_menu(uid=None, is_prem=False):
         if MINI_APP_URL.startswith("https://"):
             buttons.append([InlineKeyboardButton("📱 Preview Mini App", web_app=WebAppInfo(url=MINI_APP_URL))])
         buttons.append([InlineKeyboardButton("🛠 Admin Control", callback_data="admin_control")])
-        buttons.append([InlineKeyboardButton("🤖 AI Quiz (Gemini)", callback_data="ai_quiz_start"),
+        buttons.append([InlineKeyboardButton("📚 Question Generator", callback_data="ai_quiz_start"),
                         InlineKeyboardButton("📥 Pending Quizzes", callback_data="admin_pending_quizzes")])
         buttons.append([InlineKeyboardButton("📊 Group Health", callback_data="admin_group_health")])
         buttons.append([InlineKeyboardButton("✂️ Quiz Split Manager", callback_data="split_manager")])
@@ -1585,8 +1592,9 @@ def parse_question(block):
     image_tokens = re.findall(r"\[\[HMP_IMAGE_(\d+)\]\]", block)
     if image_tokens:
         block = re.sub(r"\[\[HMP_IMAGE_\d+\]\]", "", block)
-    tag_match = re.search(r"(?im)^\s*(?:tag|exam|year)\s*:\s*(.+?)\s*$", block)
-    question_tag = tag_match.group(1).strip() if tag_match else ""
+    tag_match = re.search(r"(?im)^\s*(tag|exam|year|book|chapter)\s*:\s*(.+?)\s*$", block)
+    question_tag_type = tag_match.group(1).strip().lower() if tag_match else ""
+    question_tag = tag_match.group(2).strip() if tag_match else ""
     if tag_match:
         block = block[:tag_match.start()] + block[tag_match.end():]
     custom_timer = None
@@ -1594,6 +1602,8 @@ def parse_question(block):
     if timer_match:
         custom_timer = int(timer_match.group(1))
         block = block[:timer_match.start()] + block[timer_match.end():]
+    source_id_match = re.search(r"(?i)question\s*id\s*[:#= -]+([A-Za-z0-9_-]+)", block)
+    source_question_id = source_id_match.group(1) if source_id_match else None
     answer_idx = -1
     explanation = "No explanation provided."
     exp_match = EXP_REGEX.search(block)
@@ -1683,7 +1693,11 @@ def parse_question(block):
         answer_idx = 0
     result = {"question": question, "options": options, "correct": answer_idx, "explanation": explanation}
     if question_tag:
-        result["tag"] = question_tag
+        if question_tag_type == "book": result["book_tag"] = question_tag
+        elif question_tag_type == "chapter": result["chapter_tag"] = question_tag
+        else: result["tag"] = question_tag
+    if source_question_id:
+        result["source_question_id"] = source_question_id
     if answer_missing:
         result["answer_missing"] = True
     if custom_timer:
@@ -1770,6 +1784,22 @@ def parse_many(text):
         seen.add(key)
         deduped.append(q)
 
+    # Prefer the source-aware parser when it finds at least as many questions and
+    # resolves more answers (including separate answer-key tables and colored DOCX options).
+    try:
+        structured = parse_question_text(text)
+        structured_questions = structured.get("questions", [])
+        structured_answered = sum(1 for q in structured_questions if "correct" in q and not q.get("answer_missing"))
+        legacy_answered = sum(1 for q in deduped if "correct" in q and not q.get("answer_missing"))
+        if structured_questions and len(structured_questions) >= len(deduped) and structured_answered >= legacy_answered:
+            for index, question in enumerate(structured_questions):
+                if index < len(deduped):
+                    for key in ("tag","book_tag","chapter_tag","timer","image_index","photo","photo_source","photo_title","photo_credit","photo_license","photo_source_url"):
+                        if key in deduped[index] and key not in question:
+                            question[key] = deduped[index][key]
+            deduped = structured_questions
+    except Exception:
+        logger.exception("Source-aware question parser fallback failed")
     return deduped
 
 def build_question_photo_caption(question, caption):
@@ -2553,7 +2583,7 @@ async def clear_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = await context.bot.send_message(
         chat_id,
         "🌱 *Horticulture Master Prime* v37.0\n\n"
-        "✅ Referral / Invite System\n✅ AI Quiz Creator (Admin)\n✅ MS Word Reports\n✅ Auto-Scheduler\n✅ Privacy Controls\n\n"
+        "✅ Referral / Invite System\n✅ Question Generator (Admin)\n✅ MS Word Reports\n✅ Auto-Scheduler\n✅ Privacy Controls\n\n"
         "👇 Select an option:",
         parse_mode="Markdown", reply_markup=main_menu(uid)
     )
@@ -4167,6 +4197,10 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 except Exception:
                     prog = None
                 qs = parse_many(file_text)
+                missing_answer_count=sum(1 for q in qs if q.get("answer_missing"))
+                qs=[q for q in qs if not q.get("answer_missing") and isinstance(q.get("correct"),int)]
+                if missing_answer_count:
+                    await message.reply_text(f"⚠️ {missing_answer_count} question(s) were not imported because the source did not provide a clear correct answer. No default option was assigned.")
                 if embedded_images:
                     for question in qs:
                         image_index = question.pop("image_index", None)
@@ -4463,8 +4497,34 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             track_msg(uid, m.message_id)
             return
         qs = parse_many(text)
+        missing_answer_count=sum(1 for q in qs if q.get("answer_missing"))
+        qs=[q for q in qs if not q.get("answer_missing") and isinstance(q.get("correct"),int)]
+        if missing_answer_count:
+            await message.reply_text(f"⚠️ {missing_answer_count} question(s) were skipped because the correct answer was missing or unclear. No default option was assigned.")
+        duplicate_count=0
+        if st["mode"] in ("questions","append_q"):
+            existing_questions=[]
+            for existing_quiz in quizzes.values(): existing_questions.extend(existing_quiz.get("questions",[]))
+            try:
+                with connect_database() as db:
+                    for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
+                        try: existing_questions.append(json.loads(row[0] or "{}"))
+                        except Exception: pass
+                    for row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC").fetchall():
+                        try: existing_questions.extend(json.loads(row[0] or "{}").get("questions",[]))
+                        except Exception: pass
+            except Exception:
+                logger.exception("Question upload duplicate check failed")
+            unique=[]
+            for candidate in qs:
+                duplicate,_,_=is_duplicate(candidate,existing_questions,threshold=0.90)
+                if duplicate:
+                    duplicate_count+=1
+                else:
+                    unique.append(candidate); existing_questions.append(candidate)
+            qs=unique
         if not qs:
-            m = await message.reply_text("❌ *Invalid format.* Add a question and at least two labeled options. Answer, Explanation, Tag, and image are optional.", parse_mode="Markdown")
+            m = await message.reply_text("❌ *No new usable questions.* Add clear answers or remove repeated questions and try again.", parse_mode="Markdown")
             track_msg(uid, m.message_id)
             return
         if message.photo:
@@ -4479,6 +4539,10 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         elif st["mode"] == "wait_eq_text":
             idx = st["edit_idx"]
             quiz = quizzes.get(st.get("qid"))
+            previous_question = quiz["questions"][idx]
+            for metadata_key in ("source_question_id","book_tag","book_author","book_edition","chapter_tag","source_tag","tag","photo","photo_source","photo_title","photo_credit","photo_license","photo_source_url","timer"):
+                if metadata_key not in qs[0] and metadata_key in previous_question:
+                    qs[0][metadata_key] = previous_question[metadata_key]
             quiz["questions"][idx] = qs[0]
             needs_save = True
             qid = st["qid"]
@@ -5741,6 +5805,10 @@ def sync_generate_word_doc(quiz, downloaded_photos):
             p_q = doc.add_paragraph()
             r_q = p_q.add_run(f"Q{idx + 1}. {q['question']}")
             r_q.font.bold = True
+            if q.get("source_question_id"):
+                doc.add_paragraph("Question ID: " + str(q["source_question_id"]))
+            for meta_key, meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
+                if q.get(meta_key): doc.add_paragraph(meta_label + ": " + str(q[meta_key]))
             if q.get('photo') and q['photo'] in downloaded_photos:
                 try:
                     img_bytes = downloaded_photos[q['photo']]
@@ -5832,6 +5900,9 @@ def sync_generate_pdf_question_bank(quiz):
             if question.get("tag"):
                 story.append(Paragraph(f"<b>✨ 🏷 ❰ {escape(str(question['tag']))} ❱ ✨</b>", body_style))
             story.append(Paragraph(f"<b>Q{index}. {escape(str(question.get('question', ''))).replace(chr(10), '<br/>')}</b>", body_style))
+            if question.get("source_question_id"): story.append(Paragraph("Question ID: " + escape(str(question["source_question_id"])), body_style))
+            for meta_key, meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
+                if question.get(meta_key): story.append(Paragraph(escape(meta_label + ": " + str(question[meta_key])), body_style))
             for option_idx, option in enumerate(question.get("options", [])):
                 option_text = f"&nbsp;&nbsp;{chr(65+option_idx)}) {escape(str(option))}"
                 if cfg.get("include_answers", True) and option_idx == question.get("correct"):
@@ -5948,7 +6019,7 @@ async def finish_ai_quiz_wizard(uid, st, context, chat_id):
         "custom_prompt": st.get("ai_custom_prompt", "")
     }
     st["mode"] = "done"
-    await context.bot.send_message(chat_id, f"🤖 Starting AI quiz generation: {count} questions · {config['level']}...")
+    await context.bot.send_message(chat_id, f"📚 Preparing questions: {count} questions · {config['level']}...")
     await generate_ai_quiz(uid, topic, count, context, chat_id, config)
 
 
@@ -5996,7 +6067,7 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
         return
 
     # Light animation frames
-    anim = await context.bot.send_message(chat_id, "🤖 *Connecting to Gemini AI...*", parse_mode="Markdown")
+    anim = await context.bot.send_message(chat_id, "📚 *Preparing your question set...*", parse_mode="Markdown")
     await asyncio.sleep(0.5)
     try:
         await context.bot.edit_message_text(
@@ -6041,7 +6112,7 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
         try:
             await context.bot.edit_message_text(
                 chat_id=chat_id, message_id=anim.message_id,
-                text="⚡ *Generating questions with AI...*\nPlease wait a few seconds.",
+                text="⚡ *Creating your question set...*\nPlease wait a few seconds.",
                 parse_mode="Markdown"
             )
         except Exception:
@@ -6079,6 +6150,38 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
                 await context.bot.send_message(chat_id, "❌ AI returned unparseable text. Try again.")
             return
 
+        # Never retain questions whose correct answer was not actually identified.
+        qs=[q for q in qs if isinstance(q,dict) and not q.get("answer_missing") and isinstance(q.get("correct"),int) and 0<=q.get("correct",-1)<len(q.get("options",[]))]
+        existing_questions=[]
+        for existing_quiz in quizzes.values():
+            existing_questions.extend(existing_quiz.get("questions",[]))
+        try:
+            with connect_database() as db:
+                for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
+                    try: existing_questions.append(json.loads(row[0] or "{}"))
+                    except Exception: pass
+                for row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC").fetchall():
+                    try: existing_questions.extend(json.loads(row[0] or "{}").get("questions",[]))
+                    except Exception: pass
+        except Exception:
+            logger.exception("Could not load duplicate-check corpus")
+        unique_questions=[]; duplicate_count=0
+        for candidate in qs:
+            duplicate,_,_=is_duplicate(candidate,existing_questions,threshold=0.90)
+            if duplicate:
+                duplicate_count+=1
+                continue
+            unique_questions.append(candidate)
+            existing_questions.append(candidate)
+        qs=unique_questions
+        if not qs:
+            await context.bot.edit_message_text(
+                chat_id=chat_id,message_id=anim.message_id,
+                text="❌ No new questions remained after answer validation and duplicate checking.",
+                parse_mode="Markdown"
+            )
+            return
+
         # Attach relevant images sourced from Wikimedia Commons only when requested.
         image_count = 0
         if config.get("attach_photos"):
@@ -6111,9 +6214,9 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
         quiz_id = f"ai_{uid}_{int(time.time() * 1000)}"
         quizzes[quiz_id] = {
             "quiz_id": quiz_id,
-            "subject": f"AI Generated – {topic[:40]}",
+            "subject": topic[:40],
             "topic": topic[:60],
-            "title": f"AI – {topic[:40]}",
+            "title": topic[:40],
             "questions": qs[:count],
             "timer": 30,
             "mark_correct": 4,
@@ -6126,7 +6229,6 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
             "owner": uid,
             "created": time.time(),
             "leaderboard": [],
-            "ai_generated": True
         }
         needs_save = True
 
@@ -6134,7 +6236,7 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
             await context.bot.edit_message_text(
                 chat_id=chat_id, message_id=anim.message_id,
                 text=(
-                    f"✅ *AI Quiz Created Successfully!*\n\n"
+                    f"✅ *Quiz Created Successfully!*\n\n"
                     f"📚 Topic: *{escape_markdown(topic)}*\n"
                     f"❓ Questions: *{len(qs[:count])}*\n"
                     f"🎚 Level: *{escape_markdown(level)}*\n"
@@ -6152,7 +6254,7 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
         except Exception:
             await context.bot.send_message(
                 chat_id,
-                f"✅ *AI Quiz Created!*\n\n📚 Topic: {topic}\n❓ Questions: {len(qs[:count])}",
+                f"✅ *Quiz Created!*\n\n📚 Topic: {topic}\n❓ Questions: {len(qs[:count])}",
                 parse_mode="Markdown",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("⚙️ Edit This Quiz", callback_data=f"editquiz|{quiz_id}")],
@@ -7802,7 +7904,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ("feat_share_groups", "Share quiz → Groups"),
             ("feat_share_channel", "Forward → Channel"),
             ("feat_create_quiz", "Create quiz"),
-            ("feat_ai_quiz", "AI Quiz (Gemini)"),
+            ("feat_ai_quiz", "Question Generator"),
             ("feat_ai_tutor", "Private Prime AI tutor"),
             ("feat_question_of_day", "Question of the Day"),
             ("feat_daily_challenge", "Daily challenge"),
@@ -8034,7 +8136,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # AI Quiz Creator wizard callbacks
+    # Question Generator wizard callbacks
     if data.startswith("ai_level|"):
         if uid != ADMIN_ID: return
         st = creation.setdefault(uid, {})
@@ -8134,11 +8236,11 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if uid != ADMIN_ID:
             return
         if not system_data.get("feat_ai_quiz", True):
-            await query.answer("AI Quiz feature is disabled.", show_alert=True)
+            await query.answer("Question Generator is disabled.", show_alert=True)
             return
         creation[uid] = {"mode": "wait_ai_topic"}
         await query.edit_message_text(
-            "🤖 *AI Quiz Creator (Gemini)*\n\nSend the topic (e.g. Vegetable Breeding, Fruit Science, Plant Pathology):",
+            "🤖 *Question Generator*\n\nSend the topic (e.g. Vegetable Breeding, Fruit Science, Plant Pathology):",
             parse_mode="Markdown",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]])
         )
@@ -8696,8 +8798,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"🗑️ Auto-Delete: {del_str}\n"
             f"🔐 Status: *{appr_txt}*\n"
         )
-        if quiz.get("ai_generated"):
-            text += "\n🤖 *AI Generated Quiz*"
         await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
         return
 
@@ -8769,12 +8869,16 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         buttons = [
             [InlineKeyboardButton("➕ Add Qs", callback_data=f"q_add|{quiz_id}"), InlineKeyboardButton("🎲 Random Qs", callback_data=f"eq_auto_rand|{quiz_id}")],
             [InlineKeyboardButton("🗑️ Delete Qs (Bulk)", callback_data=f"q_bulk|{quiz_id}"), InlineKeyboardButton("✏️ Specific Q", callback_data=f"eq_spec_q|{quiz_id}")],
+            [InlineKeyboardButton("📖 View All Q/A", callback_data=f"eq_view_qs|{quiz_id}|0")],
             [InlineKeyboardButton("🏷 Question Tags", callback_data=f"eq_tags|{quiz_id}")],
             [InlineKeyboardButton("✏️ Category", callback_data=f"eq_menu_sub|{quiz_id}"), InlineKeyboardButton("✏️ Topic", callback_data=f"eq_menu_top|{quiz_id}")],
             [InlineKeyboardButton("⏱️ Timer", callback_data=f"eq_menu_timer|{quiz_id}"), InlineKeyboardButton("📊 Marking", callback_data=f"eq_menu_mark|{quiz_id}")],
             [InlineKeyboardButton("🔀 Shuffle", callback_data=f"eq_menu_shuf|{quiz_id}"), InlineKeyboardButton("🔄 Mode", callback_data=f"eq_menu_mode|{quiz_id}")],
             [InlineKeyboardButton("🕤 Schedule", callback_data=f"eq_menu_sch|{quiz_id}"), InlineKeyboardButton("🗑️ Auto-Delete", callback_data=f"eq_menu_autodel|{quiz_id}")],
             [InlineKeyboardButton("📱 Mini App Test Series", callback_data=f"miniappquiz|{quiz_id}")],
+            *([[InlineKeyboardButton("📚 Mini App Management", web_app=WebAppInfo(url=MINI_APP_URL))],
+               [InlineKeyboardButton("🤖 AI Question Studio", web_app=WebAppInfo(url=MINI_APP_URL))]]
+              if uid == ADMIN_ID and MINI_APP_URL.startswith("https://") else []),
             [InlineKeyboardButton("🏁 End Message", callback_data=f"eq_menu_end|{quiz_id}")],
             [InlineKeyboardButton("📄 MS Word QBank", callback_data=f"eq_dl_word|{quiz_id}")],
             [InlineKeyboardButton("📕 PDF Question Bank", callback_data=f"eq_dl_pdf|{quiz_id}")],
@@ -8799,6 +8903,76 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if data.startswith("eq_move_q|"):
+        try:
+            _,quiz_id,index,delta=data.split("|",3)
+            idx=int(index); step=int(delta)
+        except Exception:
+            await query.answer("Invalid question position.",show_alert=True); return
+        quiz=quizzes.get(quiz_id)
+        if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)): return
+        questions=quiz.get("questions",[])
+        target=idx+step
+        if idx<0 or idx>=len(questions) or target<0 or target>=len(questions): return
+        moved=questions.pop(idx); questions.insert(target,moved)
+        quiz["questions"]=questions
+        needs_save=True
+        await query.edit_message_text(
+            "✅ Question order saved. Open the refreshed list to confirm the new numbering.",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("📖 Refresh Question List",callback_data=f"eq_view_qs|{quiz_id}|{target//5}")],
+                [InlineKeyboardButton("🔙 Edit Quiz",callback_data=f"editquiz|{quiz_id}")]
+            ])
+        )
+        return
+
+    if data.startswith("eq_view_qs|"):
+        parts=data.split("|"); quiz_id=parts[1]; page=max(0,int(parts[2] or 0)) if len(parts)>2 else 0
+        quiz=quizzes.get(quiz_id)
+        if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)): return
+        questions=quiz.get("questions",[]); per_page=5; pages=max(1,(len(questions)+per_page-1)//per_page); page=min(page,pages-1)
+        lines=[f"📖 *Question Bank · {page+1}/{pages}*",""]
+        buttons=[]
+        for idx,q in enumerate(questions[page*per_page:(page+1)*per_page],page*per_page):
+            options=q.get("options",[]); correct=q.get("correct",q.get("answer"))
+            if isinstance(correct,int): answer=chr(65+correct) if 0<=correct<len(options) else "Not set"
+            elif isinstance(correct,list): answer=", ".join(chr(65+x) for x in correct if isinstance(x,int) and 0<=x<len(options)) or "Not set"
+            else: answer=str(correct or "Not set")
+            lines.append(f"*Q{idx+1}.* {escape_markdown(str(q.get('question',''))[:700])}")
+            for oi,opt in enumerate(options):
+                lines.append(f"{chr(65+oi)}. {escape_markdown(str(opt)[:250])}")
+            lines.append(f"✅ *Answer:* {escape_markdown(answer)}")
+            if q.get("explanation"): lines.append(f"💡 *Explanation:* {escape_markdown(str(q.get('explanation'))[:700])}")
+            if q.get("source_question_id"): lines.append(f"🆔 *Question ID:* {escape_markdown(str(q.get('source_question_id')))}")
+            if q.get("book_tag"): lines.append(f"📚 *Book:* {escape_markdown(str(q.get('book_tag')))}")
+            if q.get("book_author"): lines.append(f"✍️ *Author:* {escape_markdown(str(q.get('book_author')))}")
+            if q.get("book_edition"): lines.append(f"📕 *Edition:* {escape_markdown(str(q.get('book_edition')))}")
+            if q.get("chapter_tag"): lines.append(f"📖 *Chapter:* {escape_markdown(str(q.get('chapter_tag')))}")
+            if q.get("source_tag"): lines.append(f"🏷️ *Source:* {escape_markdown(str(q.get('source_tag')))}")
+            lines.append("")
+            buttons.append([InlineKeyboardButton("⬆️",callback_data=f"eq_move_q|{quiz_id}|{idx}|-1"),InlineKeyboardButton("⬇️",callback_data=f"eq_move_q|{quiz_id}|{idx}|1"),InlineKeyboardButton(f"✏️ Edit Q{idx+1}",callback_data=f"eq_edit_q|{quiz_id}|{idx}")])
+        nav=[]
+        if page>0: nav.append(InlineKeyboardButton("⬅️ Previous",callback_data=f"eq_view_qs|{quiz_id}|{page-1}"))
+        if page<pages-1: nav.append(InlineKeyboardButton("Next ➡️",callback_data=f"eq_view_qs|{quiz_id}|{page+1}"))
+        if nav: buttons.append(nav)
+        buttons.append([InlineKeyboardButton("🔙 Edit Quiz",callback_data=f"editquiz|{quiz_id}")])
+        await query.edit_message_text("\\n".join(lines)[:3900],parse_mode="Markdown",reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("eq_edit_q|"):
+        _,quiz_id,index=data.split("|",2); quiz=quizzes.get(quiz_id)
+        if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)): return
+        idx=int(index)
+        if idx<0 or idx>=len(quiz.get("questions",[])): return
+        creation[uid]={"mode":"wait_eq_text","qid":quiz_id,"edit_idx":idx}
+        q=quiz["questions"][idx]
+        await query.edit_message_text(
+            f"✏️ *Edit Q{idx+1}*\\n\\nCurrent question: {escape_markdown(str(q.get('question',''))[:500])}\\n\\nSend the complete corrected question, options, answer and explanation.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel",callback_data=f"editquiz|{quiz_id}")]])
+        )
+        return
+
     # remaining edit helpers (eq_*, q_*, delquiz, share) – kept functional
     if data.startswith("eq_auto_rand|"):
         quiz_id = data.split("|", 1)[1]
@@ -8817,18 +8991,34 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                       reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]]))
         return
 
-    if data.startswith("eq_dl_word|"):
-        quiz_id = data.split("|", 1)[1]
-        quiz = quizzes.get(quiz_id)
-        if quiz:
-            asyncio.create_task(generate_word_doc(quiz, context, query.message.chat_id))
+    if data.startswith("eq_dl_word|") or data.startswith("eq_dl_pdf|"):
+        fmt="word" if data.startswith("eq_dl_word|") else "pdf"
+        quiz_id=data.split("|",1)[1]; quiz=quizzes.get(quiz_id)
+        if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)): return
+        buttons=[[InlineKeyboardButton("📩 Private Chat",callback_data=f"eq_export_target|{quiz_id}|{fmt}|private")]]
+        if uid==ADMIN_ID and CHANNEL_USERNAME:
+            buttons.append([InlineKeyboardButton("📢 Horticulture Master Channel",callback_data=f"eq_export_target|{quiz_id}|{fmt}|channel")])
+        for gid,info in saved_groups.items():
+            if uid==ADMIN_ID or info.get("registered_by")==uid:
+                buttons.append([InlineKeyboardButton("👥 "+str(info.get("title",gid))[:28],callback_data=f"eq_export_target|{quiz_id}|{fmt}|{gid}")])
+        buttons.append([InlineKeyboardButton("🔙 Back",callback_data=f"editquiz|{quiz_id}")])
+        await query.edit_message_text("Choose where to send the "+("MS Word" if fmt=="word" else "PDF")+" question bank:",reply_markup=InlineKeyboardMarkup(buttons))
         return
 
-    if data.startswith("eq_dl_pdf|"):
-        quiz_id = data.split("|", 1)[1]
-        quiz = quizzes.get(quiz_id)
-        if quiz and (uid == ADMIN_ID or str(quiz.get("owner")) == str(uid)):
-            asyncio.create_task(generate_pdf_question_bank(quiz, context, query.message.chat_id))
+    if data.startswith("eq_export_target|"):
+        _,quiz_id,fmt,target=data.split("|",3); quiz=quizzes.get(quiz_id)
+        if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)): return
+        if target=="private": destination=query.message.chat_id
+        elif target=="channel":
+            if uid!=ADMIN_ID or not CHANNEL_USERNAME: await query.answer("Channel export is not available.",show_alert=True); return
+            destination=CHANNEL_USERNAME
+        else:
+            if target not in saved_groups or (uid!=ADMIN_ID and saved_groups[target].get("registered_by")!=uid):
+                await query.answer("Group not available.",show_alert=True); return
+            destination=int(target)
+        if fmt=="word": asyncio.create_task(generate_word_doc(quiz,context,destination))
+        else: asyncio.create_task(generate_pdf_question_bank(quiz,context,destination))
+        await query.answer("Export queued.")
         return
 
     if data.startswith("eq_menu_timer|"):
@@ -9293,81 +9483,8 @@ def validate_init_data(raw, bot_token, max_age=86400):
 
 
 def _parse_practice_question_text(raw_text):
-    """Parse numbered PYQ/MCQ text exported from PDFs and Word documents."""
-    parsed = []
-    chunks = []
-    current = []
-    for raw_line in (raw_text or "").replace("\r", "\n").split("\n"):
-        line = raw_line.strip()
-        if not line:
-            continue
-        qstart = re.match(r"^(?:Q(?:uestion)?\s*)?(\d{1,4})\s*[).:-]\s*(.*)$", line, re.I)
-        if qstart:
-            if current:
-                chunks.append(current)
-            current = [qstart.group(2).strip()] if qstart.group(2).strip() else []
-        elif current:
-            current.append(line)
-    if current:
-        chunks.append(current)
-
-    promo = re.compile(
-        r"join horticulture master|whatsapp community|official platforms|google website|"
-        r"telegram channel|telegram group|scan the qr code|connect with horticulture master|"
-        r"exam preparation resources|stay connected with horticulture master|"
-        r"use the links below|study resources",
-        re.I,
-    )
-    for lines in chunks:
-        question_lines, options, explanation_lines = [], [], []
-        answer = None
-        source_id = None
-        in_explanation = False
-        for line in lines:
-            id_match = re.search(r"(?:question\s*id|qid)\s*[:#=-]\s*([A-Za-z0-9_-]+)", line, re.I)
-            answer_match = re.search(
-                r"(?:correct\s+answer|answer|ans)\s*[:=-]\s*(?:option\s*|choice\s*)?([1-4]|[A-D])\b",
-                line,
-                re.I,
-            )
-            if id_match:
-                source_id = id_match.group(1)
-            if answer_match:
-                token = answer_match.group(1).upper()
-                answer = int(token) - 1 if token.isdigit() else ord(token) - 65
-            if id_match or answer_match:
-                continue
-
-            exp_match = re.match(r"^(?:explanation|solution)\s*[:=-]\s*(.*)$", line, re.I)
-            if exp_match:
-                in_explanation = True
-                if exp_match.group(1).strip():
-                    explanation_lines.append(exp_match.group(1).strip())
-                continue
-            if promo.search(line):
-                continue
-
-            opt_match = re.match(r"^\(?([1-4])\)?\s*[).:-]?\s+(.+)$", line)
-            if opt_match:
-                option_text = re.sub(r"\s*[✓✔☑]\s*$", "", opt_match.group(2)).strip()
-                options.append(option_text)
-            elif in_explanation:
-                explanation_lines.append(line)
-            else:
-                question_lines.append(line)
-
-        question = " ".join(question_lines).strip()
-        if question and len(options) == 4 and answer is not None and 0 <= answer < 4:
-            item = {
-                "question": question,
-                "options": options,
-                "correct": answer,
-                "explanation": " ".join(explanation_lines).strip(),
-            }
-            if source_id:
-                item["source_question_id"] = source_id
-            parsed.append(item)
-    return parsed
+    """Shared robust parser for numbered PDF, Word and manual question layouts."""
+    return parse_question_text(raw_text).get("questions", [])
 
 
 
@@ -9380,11 +9497,35 @@ class MiniAppHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
 
+    def _cors_headers(self):
+        origin = self.headers.get("Origin", "").rstrip("/")
+        allowed = os.getenv("MINIAPP_ALLOWED_ORIGIN", "").strip().rstrip("/")
+        if origin and allowed and origin == allowed:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Telegram-Init-Data, Cache-Control")
+            self.send_header("Access-Control-Max-Age", "600")
+
+    def do_OPTIONS(self):
+        origin = self.headers.get("Origin", "").rstrip("/")
+        allowed = os.getenv("MINIAPP_ALLOWED_ORIGIN", "").strip().rstrip("/")
+        if not origin or not allowed or origin != allowed:
+            self.send_response(403)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(204)
+        self._cors_headers()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def _json(self, status, value):
         data = json.dumps(value, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
+        self._cors_headers()
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -9491,7 +9632,7 @@ function verifyPhone(){
 }
 async function refreshPhoneStatus(){try{const d=await api("/api/dashboard");phoneVerified=!!d.phone_verified;phoneMasked=d.phone_masked||"";const statusEl=document.getElementById("phoneStatus"),buttonEl=document.getElementById("phoneVerifyBtn");if(statusEl)statusEl.textContent=phoneVerified?"Verified · "+phoneMasked:"Not verified · Optional";if(buttonEl){buttonEl.textContent=phoneVerified?"Verified ✓":"Verify phone";buttonEl.className="btn "+(phoneVerified?"secondary":"")}}catch(e){}}
 function loadHomeCounts(){Promise.all([api("/api/mock/tests?kind=full_mock"),api("/api/test-series"),api("/api/practice/topics")]).then(([m,t,p])=>{const put=(id,n)=>{let e=document.getElementById(id);if(e)e.textContent=String(n)};put("countMocks",(m.tests||[]).length);put("countSeries",(t.tests||[]).length);put("countMini",(p.topics||[]).length)}).catch(()=>{})}
-function home(){navActive(0);const q=[['“The important thing is to never stop questioning.”','Albert Einstein'],['“Nothing in life is to be feared, it is only to be understood.”','Marie Curie'],['“Science is organized knowledge.”','Herbert Spencer'],['“The greatest enemy of knowledge is not ignorance, it is the illusion of knowledge.”','Stephen Hawking']][new Date().getDate()%4];setPage('<section class="hero"><div class="eyebrow">Your learning journey starts here</div><h1>Welcome back, '+esc(userName)+' 👋</h1><p>Build your exam confidence with focused practice, full-length tests and brain games.</p><div class="hero-actions"><button class="btn" onclick="showTests()">Start learning →</button><button class="btn secondary" onclick="showGames()">Play games</button></div><div class="stats" id="homeCounts"><div class="stat"><b id="countMocks">—</b><span>Total Mock Tests</span></div><div class="stat"><b id="countMini">—</b><span>Mini Quiz Sets</span></div><div class="stat"><b id="countSeries">—</b><span>Test Series</span></div><div class="stat"><b>'+streak+'</b><span>Day streak 🔥</span></div></div></section><section class="section"><div class="panel"><div class="testrow"><div><b>📱 Phone verification</b><p class="muted" id="phoneStatus">'+(phoneVerified?'Verified · '+esc(phoneMasked):'Not verified · Optional')+'</p></div><button id="phoneVerifyBtn" class="btn '+(phoneVerified?'secondary':'')+'" onclick="verifyPhone()">'+(phoneVerified?'Verified ✓':'Verify phone')+'</button></div></div></section><section class="section"><div class="sectionhead"><h2>Explore learning</h2><span class="sub">Choose your path</span></div><div class="grid"><div class="tile" onclick="showTests()"><div class="ico">📝</div><b>Test Series & Full Mock Tests</b><small>ICAR • CUET PG • SRF • NET</small></div><div class="tile" onclick="showFlashcards()"><div class="ico">🃏</div><b>Flash Cards</b><small>Create and share flashcards with the community</small></div><div class="tile" onclick="showGames()"><div class="ico">🧩</div><b>Mind Games</b><small>Train your focus and logic</small></div><div class="tile prime-row" onclick="showPrimePlans()"><div class="ico">⭐</div><b>Prime Membership</b><small>'+ (miniappPrime?'⭐ PRIME ACTIVE · All premium learning benefits':'Plans from ₹149 · Save up to ₹100') +'</small></div><div class="tile" onclick="showProfile()"><div class="ico">📊</div><b>My Profile</b><small>Track your learning journey</small></div><div class="tile" onclick="showPractice()"><div class="ico">📚</div><b>Question Bank</b><small>Topic-wise practice and revision</small></div><div class="tile" onclick="showLeaderboard()"><div class="ico">🏆</div><b>Leaderboard & Participants</b><small>Live participants and rankings</small></div><div class="tile" onclick="showStreak()"><div class="ico">🔥</div><b>Study Streak</b><small>Daily consistency and XP points</small></div></div></section>'+(isAdmin?'<section class="section"><div class="panel"><b>Admin Center</b><p class="muted">Manage question banks, test series and mock tests.</p><button class="btn" style="width:100%;margin:5px 0" onclick="practiceAdminPanel()">＋ Add Questions</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminPanel()">⚙ Test Admin</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminMockAttempts()">📊 Mock Test Attempts</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="myQuizAdminPanel()">📚 My Quiz · Mini App Management</button><input id="miniPrimeUid" class="field" placeholder="Telegram user ID to add / remove Prime member"><button class="btn secondary" style="width:100%;margin:5px 0" onclick="grantMiniPrime()">⭐ Add Prime Member · 3 months</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="revokeMiniPrime()">Remove Prime Member by ID</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminPrimeMembers()">⭐ View Prime Members</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminAnnouncements()">📢 Homepage Announcements</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminEffects()">❄️ Snow & Star Effects</button></div></section>':'')+'<div class="plain-quote">'+q[0]+'<small>— '+q[1]+'</small></div>');loadHomeCounts()}
+function home(){navActive(0);const q=[['“The important thing is to never stop questioning.”','Albert Einstein'],['“Nothing in life is to be feared, it is only to be understood.”','Marie Curie'],['“Science is organized knowledge.”','Herbert Spencer'],['“The greatest enemy of knowledge is not ignorance, it is the illusion of knowledge.”','Stephen Hawking']][new Date().getDate()%4];setPage('<section class="hero"><div class="eyebrow">Your learning journey starts here</div><h1>Welcome back, '+esc(userName)+' 👋</h1><p>Build your exam confidence with focused practice, full-length tests and brain games.</p><div class="hero-actions"><button class="btn" onclick="showTests()">Start learning →</button><button class="btn secondary" onclick="showGames()">Play games</button></div><div class="stats" id="homeCounts"><div class="stat"><b id="countMocks">—</b><span>Total Mock Tests</span></div><div class="stat"><b id="countMini">—</b><span>Mini Quiz Sets</span></div><div class="stat"><b id="countSeries">—</b><span>Test Series</span></div><div class="stat"><b>'+streak+'</b><span>Day streak 🔥</span></div></div></section><section class="section"><div class="panel"><div class="testrow"><div><b>📱 Phone verification</b><p class="muted" id="phoneStatus">'+(phoneVerified?'Verified · '+esc(phoneMasked):'Not verified · Optional')+'</p></div><button id="phoneVerifyBtn" class="btn '+(phoneVerified?'secondary':'')+'" onclick="verifyPhone()">'+(phoneVerified?'Verified ✓':'Verify phone')+'</button></div></div></section><section class="section"><div class="sectionhead"><h2>Explore learning</h2><span class="sub">Choose your path</span></div><div class="grid"><div class="tile" onclick="showTests()"><div class="ico">📝</div><b>Test Series & Full Mock Tests</b><small>ICAR • CUET PG • SRF • NET</small></div><div class="tile" onclick="showFlashcards()"><div class="ico">🃏</div><b>Flash Cards</b><small>Create and share flashcards with the community</small></div><div class="tile" onclick="showGames()"><div class="ico">🧩</div><b>Mind Games</b><small>Train your focus and logic</small></div><div class="tile prime-row" onclick="showPrimePlans()"><div class="ico">⭐</div><b>Prime Membership</b><small>'+ (miniappPrime?'⭐ PRIME ACTIVE · All premium learning benefits':'Plans from ₹149 · Save up to ₹100') +'</small></div><div class="tile" onclick="showProfile()"><div class="ico">📊</div><b>My Profile</b><small>Track your learning journey</small></div><div class="tile" onclick="showPractice()"><div class="ico">📚</div><b>Question Bank</b><small>Topic-wise practice and revision</small></div><div class="tile" onclick="showLeaderboard()"><div class="ico">🏆</div><b>Leaderboard & Participants</b><small>Live participants and rankings</small></div><div class="tile" onclick="showStreak()"><div class="ico">🔥</div><b>Study Streak</b><small>Daily consistency and XP points</small></div></div></section>'+(isAdmin?'<section class="section"><div class="panel"><b>Admin Center</b><p class="muted">Manage question banks, test series and mock tests.</p><button class="btn" style="width:100%;margin:5px 0" onclick="practiceAdminPanel()">＋ Add Questions</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminPanel()">⚙ Test Admin</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminMockAttempts()">📊 Mock Test Attempts</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="myQuizAdminPanel()">📚 My Quiz · Mini App Management</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="aiProviderStudio()">🤖 AI Providers & Model Studio</button><input id="miniPrimeUid" class="field" placeholder="Telegram user ID to add / remove Prime member"><button class="btn secondary" style="width:100%;margin:5px 0" onclick="grantMiniPrime()">⭐ Add Prime Member · 3 months</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="revokeMiniPrime()">Remove Prime Member by ID</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminPrimeMembers()">⭐ View Prime Members</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminAnnouncements()">📢 Homepage Announcements</button><button class="btn secondary" style="width:100%;margin:5px 0" onclick="adminEffects()">❄️ Snow & Star Effects</button></div></section>':'')+'<div class="plain-quote">'+q[0]+'<small>— '+q[1]+'</small></div>');loadHomeCounts()}
 async function loadHome(){try{let d=await api("/api/dashboard");userName=d.name||"Student";isAdmin=!!d.admin;miniappPrime=!!d.miniapp_prime;window.hmEffects=d.effects||{snow:true,stars:true};createEffects();loadAnnouncements();phoneVerified=!!d.phone_verified;phoneMasked=d.phone_masked||"";streak=Number(d.streak||0);userXP=Number(d.xp||0);userPlayed=Number(d.played||0);userPhoto=(tg.initDataUnsafe&&tg.initDataUnsafe.user&&tg.initDataUnsafe.user.photo_url)||"";let av=document.getElementById("avatar");av.classList.toggle("prime",miniappPrime);if(userPhoto)av.innerHTML='<img src="'+esc(userPhoto)+'" alt="'+esc(userName)+'" style="width:100%;height:100%;border-radius:50%;object-fit:cover">';else av.textContent=(userName[0]||"H").toUpperCase();let t=await api("/api/mock/tests?kind=full_mock");tests=t.tests||[];pingPresence();setInterval(pingPresence,30000)}catch(e){userName="Guest";tests=[]}home();hideSplash()}
 function showPractice(){navActive(1);setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>📚 Horticulture Practice Hub</h2><span class="pill">10-question drills</span></div>'+(isAdmin?'<button class="btn secondary" style="width:100%;margin:8px 0" onclick="practiceAdminPanel()">＋ Upload / Manage Question Bank & PYQs</button>':'')+'<div class="grid"><div class="tile" onclick="showPYQ()"><div class="ico">📜</div><b>Previous Year Questions</b><small>ICAR JRF • SRF • ASRB NET</small></div><div class="tile" onclick="showFlashcards()"><div class="ico">🃏</div><b>Flashcards</b><small>Scientific names, families, varieties</small></div></div><div class="sectionhead" style="margin-top:20px"><h2>Topic-wise Mini Quizzes</h2><span class="sub">10 questions each</span></div><div id="topics" class="panel">Loading subjects…</div>');api("/api/practice/topics").then(d=>{let el=document.getElementById("topics");if(!el)return;let a=d.topics||[];if(!a.length){el.innerHTML="<b>Practice questions are being added.</b><p class=muted>Pomology, Olericulture, Floriculture and Post-Harvest Technology will appear here.</p>";return}el.innerHTML=a.map(x=>'<div class="testrow" style="padding:10px 0;border-bottom:1px solid #ffffff15"><div><b>'+esc(x.topic)+'</b><p class="muted">'+x.count+' questions available</p></div>'+(x.is_locked?'<span class="pill">⭐ Prime · Locked</span>':(x.count?'<button class="btn" data-topic="'+esc(x.topic)+'" onclick="startPractice(this.dataset.topic)">Start →</button>':'<span class="pill">Coming Soon</span>'))+'</div>').join("")}).catch(e=>{let el=document.getElementById("topics");if(el)el.textContent=e.message})}
 function startPractice(topic,query=""){practiceTopic=topic||(query.includes("type=truefalse")?"Horti Rapid Fire":query.includes("type=origin")?"Crop Origin Match":"Previous Year Questions");practiceScore=0;practiceIndex=0;practiceAnswered=false;api("/api/practice/questions?topic="+encodeURIComponent(topic)+query+"&limit=10").then(d=>{practiceQs=d.questions||[];if(!practiceQs.length){alert("No questions available for this selection yet.");return}renderPractice()}).catch(e=>alert(e.message))}
@@ -9508,7 +9649,7 @@ function showSharedFlashcards(){api("/api/practice/questions?type=flashcard&limi
 async function grantMiniPrime(){let uid=document.getElementById("miniPrimeUid")?.value.trim();if(!uid){alert("Enter the Telegram user ID.");return}try{await api("/api/admin/miniapp-prime/activate",{uid:uid,active:true,duration_days:90});alert("⭐ Prime Members activated for 3 months.");document.getElementById("miniPrimeUid").value="";adminPrimeMembers()}catch(e){alert(e.message)}}async function revokeMiniPrime(){let uid=document.getElementById("miniPrimeUid")?.value.trim();if(!uid){alert("Enter the Telegram user ID to remove.");return}if(!confirm("Remove Prime Members access for ID "+uid+"?"))return;try{await api("/api/admin/miniapp-prime/activate",{uid:uid,active:false});alert("Prime Members access removed.");document.getElementById("miniPrimeUid").value=""}catch(e){alert(e.message)}}function showPrimePlans(){navActive(0);setPage('<button class="back" onclick="home()">← Home</button><div class="hero"><div class="eyebrow">Horticulture Master Prime</div><h1>Unlock your full learning potential ⭐</h1><p>Get premium access to exclusive question banks, mock tests and test series.</p></div><div class="section"><div class="sectionhead"><h2>Choose Your Membership</h2><span class="sub">Limited-time launch offer</span></div><div class="panel" style="border:1px solid #d9ad4e;background:linear-gradient(145deg,#302918,#14251b)"><div class="eyebrow">3-MONTH PLAN</div><h2 style="margin:8px 0;font-size:28px;color:#ffe49a">₹149 <del style="font-size:15px;color:#9bb5a5;font-weight:500">₹199</del></h2><p class="muted">Save ₹50 · Full Prime access for 3 months</p><button class="btn" style="width:100%;margin-top:10px" onclick="primeInterest(\'3_month\')">Get 3-Month Plan · ₹149</button></div><div class="panel" style="border:1px solid #d9ad4e;background:linear-gradient(145deg,#302918,#14251b)"><div class="testrow"><div class="eyebrow">8-MONTH PLAN</div><span class="prime-tag">BEST VALUE</span></div><h2 style="margin:8px 0;font-size:28px;color:#ffe49a">₹299 <del style="font-size:15px;color:#9bb5a5;font-weight:500">₹399</del></h2><p class="muted">Save ₹100 · Full Prime access for 8 months</p><button class="btn" style="width:100%;margin-top:10px" onclick="primeInterest(\'8_month\')">Get 8-Month Plan · ₹299</button></div><div class="panel"><b>Prime Membership Benefits</b><p class="muted">• Unlimited premium mock test attempts<br>• Exclusive premium test series and question banks<br>• Access to premium practice content<br>• Learn anytime during your membership</p></div></div>');}async function primeInterest(plan){const plans={"3_month":{label:"3 Months",price:149,original:199},"8_month":{label:"8 Months",price:299,original:399}};const p=plans[plan];if(!p)return;try{await api("/api/prime/interest",{plan:plan})}catch(e){}const msg="Hi, I am interested in the Horticulture Master Prime "+p.label+" Plan (₹"+p.price+"; regular price ₹"+p.original+"). Please share the QR code.";const url="https://t.me/Akash_dwivedii?text="+encodeURIComponent(msg);if(tg&&typeof tg.openTelegramLink==="function")tg.openTelegramLink(url);else window.open(url,"_blank")}async function adminMockAttempts(){if(!isAdmin)return;setPage('<button class="back" onclick="home()">← Home</button><h2>📊 Mock Test Attempts</h2><div id="mockAttemptList" class="panel">Loading attempts…</div>');try{let d=await api("/api/admin/mock-attempts"),el=document.getElementById("mockAttemptList");if(!el)return;let a=d.attempts||[];el.innerHTML='<b>'+a.length+' recent attempts</b>'+(a.map(x=>'<div class="testrow" style="padding:10px 0;border-bottom:1px solid #ffffff18"><div><b>'+esc(x.name)+'</b><p>'+esc(x.title)+'</p><p class="muted">ID: '+esc(x.uid)+' · '+esc(x.status)+' · '+esc(x.when||"")+(x.score!==null?' · Score '+esc(x.score)+' / '+esc(x.maximum):"")+(x.percentage!==null?' · '+Number(x.percentage).toFixed(1)+'%':"")+'</p></div></div>').join('')||'<p>No attempts yet.</p>')}catch(e){let el=document.getElementById("mockAttemptList");if(el)el.textContent=e.message}}async function adminPrimeMembers(){if(!isAdmin)return;setPage('<button class="back" onclick="home()">← Home</button><h2>⭐ Prime Members</h2><div id="primeMembers" class="panel">Loading members…</div>');try{let d=await api("/api/admin/miniapp-prime/list"),el=document.getElementById("primeMembers");if(!el)return;el.innerHTML='<div class="stats"><div class="stat"><b>'+d.active_count+'</b><span>Active</span></div><div class="stat"><b>'+d.total_count+'</b><span>Total records</span></div></div>'+((d.members||[]).map(m=>'<div class="testrow" style="padding:12px 0;border-bottom:1px solid #ffffff18"><div><b>'+esc(m.name)+'</b><p>ID: '+esc(m.uid)+' · '+(m.username?'@'+esc(m.username):'No username')+'</p><p class="muted">'+(m.active?'⭐ ACTIVE':'Expired / Removed')+' · Expires '+(m.expires_at?new Date(m.expires_at*1000).toLocaleDateString():'—')+'</p></div><button class="btn secondary" data-id="'+esc(m.uid)+'" onclick="adminRemovePrime(this.dataset.id)">Remove</button></div>').join('')||'<p>No Prime Members yet.</p>')}catch(e){let el=document.getElementById("primeMembers");if(el)el.textContent=e.message}}async function adminRemovePrime(uid){if(!confirm("Remove Prime access for "+uid+"?"))return;try{await api("/api/admin/miniapp-prime/activate",{uid:uid,active:false});adminPrimeMembers()}catch(e){alert(e.message)}}
 async function adminAnnouncements(){if(!isAdmin)return;setPage('<button class="back" onclick="home()">← Home</button><h2>📢 Homepage Announcements</h2><p class="muted">Notices scroll horizontally on the homepage. Use this for quiz schedules, Prime offers, official website updates and important news.</p><input id="noticeId" type="hidden"><textarea id="noticeText" class="field" rows="3" placeholder="Write announcement (max 240 characters)"></textarea><button class="btn" style="width:100%" onclick="saveAnnouncement()">Publish / Update notice</button><div id="noticeList" class="panel">Loading announcements…</div>');loadAdminAnnouncements()}async function loadAdminAnnouncements(){try{let d=await api("/api/admin/announcements"),el=document.getElementById("noticeList");if(!el)return;el.innerHTML='<b>Saved notices</b>'+((d.announcements||[]).map(x=>'<div class="testrow" style="padding:10px 0;border-bottom:1px solid #ffffff18"><span>'+esc(x.message)+'</span><span><button class="btn secondary" data-id="'+esc(x.id)+'" data-message="'+esc(x.message)+'" onclick="editAnnouncement(this.dataset.id,this.dataset.message)">Edit</button> <button class="btn secondary" data-id="'+esc(x.id)+'" onclick="deleteAnnouncement(this.dataset.id)">Delete</button></span></div>').join('')||'<p>No announcements.</p>')}catch(e){let el=document.getElementById("noticeList");if(el)el.textContent=e.message}}function editAnnouncement(id,msg){document.getElementById("noticeId").value=id;document.getElementById("noticeText").value=msg}async function saveAnnouncement(){let message=document.getElementById("noticeText").value.trim(),id=document.getElementById("noticeId").value;if(!message){alert("Write an announcement first.");return}try{await api("/api/admin/announcements/save",{id:id||undefined,message:message,active:true});document.getElementById("noticeId").value="";document.getElementById("noticeText").value="";loadAdminAnnouncements();loadAnnouncements()}catch(e){alert(e.message)}}async function deleteAnnouncement(id){if(!confirm("Delete this announcement?"))return;try{await api("/api/admin/announcements/delete",{id:id});loadAdminAnnouncements();loadAnnouncements()}catch(e){alert(e.message)}}
 function adminEffects(){if(!isAdmin)return;let fx=window.hmEffects||{snow:true,stars:true};setPage('<button class="back" onclick="home()">← Home</button><h2>✨ Mini App Visual Effects</h2><div class="panel"><label style="display:flex;align-items:center;gap:12px;padding:12px 0"><input id="snowToggle" type="checkbox" '+(fx.snow?'checked':'')+'> ❄️ Snowfall animation</label><label style="display:flex;align-items:center;gap:12px;padding:12px 0"><input id="starToggle" type="checkbox" '+(fx.stars?'checked':'')+'> ⭐ Starfall animation</label><button class="btn" style="width:100%" onclick="saveEffects()">Save effects settings</button></div>')}async function saveEffects(){let snow=document.getElementById("snowToggle").checked,stars=document.getElementById("starToggle").checked;try{await api("/api/admin/effects",{snow:snow,stars:stars});window.hmEffects={snow:snow,stars:stars};createEffects();alert("Visual effects settings saved.")}catch(e){alert(e.message)}}
-async function myQuizAdminPanel(){if(!isAdmin){alert("Admin access required");return}setPage('<button class="back" onclick="home()">← Home</button><h2>📚 My Quiz · Mini App Management</h2><p class="muted">Manage your Bot quizzes as Prime Members ⭐ Test Series. Prime members get access to all enabled quizzes, full mock tests and upcoming test series.</p><div id="myquizadmin" class="panel">Loading your quizzes…</div>');try{let d=await api("/api/admin/my-quizzes"),el=document.getElementById("myquizadmin");if(!el)return;let a=d.quizzes||[];if(!a.length){el.textContent="No Bot quizzes found.";return}el.innerHTML=a.map(q=>'<div class="panel" style="margin:10px 0"><b>'+esc(q.title)+'</b><p class="muted">'+esc(q.subject)+' · '+q.questions+' questions</p><p class="muted">Mini App: '+(q.enabled?'Added':'Not added')+' · '+(q.locked?'Locked':'Unlocked')+' · '+(q.prime_only===false?'Open access':'Prime only')+'</p><div class="hero-actions"><button class="btn" data-id="'+esc(q.id)+'" data-action="'+(q.enabled?'remove':'add')+'" onclick="manageMiniQuiz(this.dataset.id,this.dataset.action)">'+(q.enabled?'Remove Series':'Add Test Series')+'</button>'+(q.enabled?'<button class="btn secondary" data-id="'+esc(q.id)+'" data-action="'+(q.locked?'unlock':'lock')+'" onclick="manageMiniQuiz(this.dataset.id,this.dataset.action)">'+(q.locked?'Unlock Quiz':'Lock Quiz')+'</button><button class="btn secondary" data-id="'+esc(q.id)+'" data-action="'+(q.prime_only===false?'prime_on':'prime_off')+'" onclick="manageMiniQuiz(this.dataset.id,this.dataset.action)">Prime '+(q.prime_only===false?'OFF':'ON')+'</button>':'')+'</div></div>').join("")}catch(e){let el=document.getElementById("myquizadmin");if(el)el.textContent=e.message}}async function manageMiniQuiz(id,action){try{await api("/api/admin/my-quiz/manage",{quiz_id:id,action:action});myQuizAdminPanel()}catch(e){alert(e.message)}}function showTests(kind="full_mock"){navActive(1);setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>Tests & Test Series</h2><span class="pill">Exam practice</span></div><div class="hero-actions"><button class="btn '+(kind==='test_series'?'secondary':'')+'" onclick="showTests(\'full_mock\')">Full Mock Tests</button><button class="btn '+(kind==='full_mock'?'secondary':'')+'" onclick="showTests(\'test_series\')">Test Series</button></div><p class="muted">'+(kind==='test_series'?'Subject-wise practice grouped by horticulture science.':'Timed full-length exams with instant reports.')+'</p><div id="testlist"><div class="panel">Loading tests…</div></div>'+(isAdmin?'<div class="panel"><b>Admin tools</b><p class="muted">Upload, edit and lock Test Series categories.</p><button class="btn" style="width:100%;margin:6px 0" onclick="adminPanel()">＋ Manage test uploads</button><button class="btn secondary" style="width:100%;margin:6px 0" onclick="manageSeriesLocks()">🔒 Test Series locks</button></div>':''));let endpoint=kind==='test_series'?"/api/test-series":"/api/mock/tests?kind=full_mock";api(endpoint).then(d=>{let el=document.getElementById("testlist");if(!el)return;let a=d.tests||[];if(!a.length){el.innerHTML='<div class="panel"><b>'+ (kind==='test_series'?'No unlocked Test Series yet':'No Full Mock Tests yet')+'</b><p class="muted">New material will appear when uploaded by the admin.</p></div>';return}if(kind==='test_series'){let cats=['Fruit Science','Vegetable Science','General Horticulture'];el.innerHTML=cats.map(c=>{let group=a.filter(t=>t.series_category===c);return group.length?'<h3>'+esc(categoryLabel(c))+'</h3>'+group.map(renderTestCard).join(''):''}).join('')}else el.innerHTML=a.map(renderTestCard).join('')}).catch(e=>{let el=document.getElementById("testlist");if(el)el.textContent=e.message})}function categoryLabel(c){return c==="Fruit Science"?"Fruit Science (Pomology)":c==="Vegetable Science"?"Vegetable Science (Olericulture)":c}function renderTestCard(t){let upcoming=t.status==="upcoming",premium=t.access_tier==="premium",locked=premium&&!miniappPrime;let label=upcoming?"Upcoming":premium?"⭐ Premium": "🌐 Public";return '<div class="panel '+(premium?"prime-row":"")+'"><div class="testrow"><div><h3>'+esc(t.title)+'</h3><p>'+(t.questions_count||120)+' Questions · '+(t.duration_minutes||120)+' Minutes</p></div><span class="pill">'+label+'</span></div>'+(upcoming?'<button class="btn secondary" style="width:100%;margin-top:14px" disabled>Coming soon</button>':locked?'<button class="btn secondary" style="width:100%;margin-top:14px" onclick="primeInterest()">⭐ Unlock with Prime</button>':'<button class="btn" style="width:100%;margin-top:14px" onclick="startTest(this.dataset.id)" data-id="'+esc(t.id)+'">Start →</button>')+'</div>'}
+async function aiProviderStudio(){if(!isAdmin)return;setPage('<button class="back" onclick="home()">← Home</button><h2>🤖 AI Provider & Model Studio</h2><p class="muted">Gemini, ChatGPT/OpenAI, Claude, Grok, Groq, OpenRouter, Mistral and custom HTTPS-compatible APIs. API keys are encrypted on the server and never displayed again.</p><div class="panel"><label class="sub">AI Provider</label><select id="aiProvider" class="field" onchange="loadAIProviderFields()"></select><label class="sub">Model ID / alias</label><input id="aiModel" class="field" placeholder="Provider model ID or supported alias (Auto only if supported)"><label class="sub">API Base URL (HTTPS)</label><input id="aiBase" class="field" placeholder="Provider default endpoint"><label class="sub">API Key (leave blank to keep saved key)</label><input id="aiKey" class="field" type="password" autocomplete="new-password" placeholder="Paste API key here"><label><input id="aiPublic" type="checkbox"> Allow non-admin users to use Telegram AI assistant</label><div id="aiKeyStatus" class="muted"></div><button class="btn" style="width:100%;margin-top:12px" onclick="saveAIProvider()">Save & Activate Provider</button></div><div id="aiProviderList" class="panel">Loading…</div>');try{let d=await api("/api/admin/ai-settings");window.hmAIProviders=d.providers||[];let sel=document.getElementById("aiProvider");sel.innerHTML=window.hmAIProviders.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.label)+'</option>').join("");sel.value=d.active_provider||"gemini";document.getElementById("aiPublic").checked=!!d.public_enabled;loadAIProviderFields();document.getElementById("aiProviderList").innerHTML="<b>Provider key status</b>"+window.hmAIProviders.map(p=>'<p>'+esc(p.label)+' · '+(p.configured?'Key saved ✓':'Key not configured')+' · '+esc(p.model||'No model selected')+'</p>').join("")}catch(e){let el=document.getElementById("aiProviderList");if(el)el.textContent=e.message}}function loadAIProviderFields(){let p=(window.hmAIProviders||[]).find(x=>x.id===document.getElementById("aiProvider")?.value);if(!p)return;document.getElementById("aiModel").value=p.model||"";document.getElementById("aiBase").value=p.base_url||"";document.getElementById("aiKey").value="";document.getElementById("aiKeyStatus").textContent=p.configured?"API key already saved. Leave blank to keep it.":"No API key saved."}async function saveAIProvider(){let provider=document.getElementById("aiProvider").value,model=document.getElementById("aiModel").value.trim(),base_url=document.getElementById("aiBase").value.trim(),api_key=document.getElementById("aiKey").value,public_enabled=document.getElementById("aiPublic").checked;if(!model){alert("Enter a model ID or provider-supported alias.");return}let saved=(window.hmAIProviders||[]).find(p=>p.id===provider)?.configured;if(!api_key&&!saved){alert("Enter this provider's API key.");return}try{await api("/api/admin/ai-settings",{provider:provider,model:model,base_url:base_url,api_key:api_key,public_enabled:public_enabled});document.getElementById("aiKey").value="";alert("Provider saved and activated. API key is encrypted and hidden.");aiProviderStudio()}catch(e){alert(e.message)}}async function myQuizAdminPanel(){if(!isAdmin){alert("Admin access required");return}setPage('<button class="back" onclick="home()">← Home</button><h2>✏️ Edit Quiz · Section Placement</h2><p class="muted">Choose where each saved Bot quiz appears. Add or remove Test Series, Mini Quiz, PYQ and Mock Test independently; removing one destination will not remove the others.</p><div id="myquizadmin" class="panel">Loading your quizzes…</div>');try{let d=await api("/api/admin/my-quizzes"),el=document.getElementById("myquizadmin");if(!el)return;let a=d.quizzes||[];if(!a.length){el.textContent="No Bot quizzes found.";return}el.innerHTML=a.map(q=>'<div class="panel" style="margin:10px 0"><b>'+esc(q.title)+'</b><p class="muted">'+esc(q.subject)+' · '+q.questions+' questions</p><p class="muted">Current sections: '+((q.assigned_sections||[]).join(", ")||"None")+'</p>'+[['test_series','Test Series'],['mini_quiz','Mini Quiz'],['pyq','PYQ'],['mock_test','Mock Test']].map(([v,l])=>'<label style="display:block;padding:5px 0"><input type="checkbox" class="quizAssign" data-section="'+v+'" data-id="'+esc(q.id)+'" '+((q.assigned_sections||[]).includes(v)?'checked':'')+'> '+l+'</label>').join('')+'<button class="btn" style="width:100%;margin-top:10px" data-id="'+esc(q.id)+'" onclick="saveQuizAssignments(this.dataset.id)">Save section assignments</button></div>').join("")}catch(e){let el=document.getElementById("myquizadmin");if(el)el.textContent=e.message}}async function saveQuizAssignments(id){let nodes=Array.from(document.querySelectorAll(".quizAssign")).filter(x=>x.dataset.id===id),sections=nodes.filter(x=>x.checked).map(x=>x.dataset.section);if(!confirm("Apply these independent quiz sections: "+(sections.join(", ")||"None")+"?"))return;try{await api("/api/admin/my-quiz/manage",{quiz_id:id,action:"assign_sections",sections:sections});alert("Quiz sections updated.");myQuizAdminPanel()}catch(e){alert(e.message)}}async function manageMiniQuiz(id,action){try{await api("/api/admin/my-quiz/manage",{quiz_id:id,action:action});myQuizAdminPanel()}catch(e){alert(e.message)}}function showTests(kind="full_mock"){navActive(1);setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>Tests & Test Series</h2><span class="pill">Exam practice</span></div><div class="hero-actions"><button class="btn '+(kind==='test_series'?'secondary':'')+'" onclick="showTests(\'full_mock\')">Full Mock Tests</button><button class="btn '+(kind==='full_mock'?'secondary':'')+'" onclick="showTests(\'test_series\')">Test Series</button></div><p class="muted">'+(kind==='test_series'?'Subject-wise practice grouped by horticulture science.':'Timed full-length exams with instant reports.')+'</p><div id="testlist"><div class="panel">Loading tests…</div></div>'+(isAdmin?'<div class="panel"><b>Admin tools</b><p class="muted">Upload, edit and lock Test Series categories.</p><button class="btn" style="width:100%;margin:6px 0" onclick="adminPanel()">＋ Manage test uploads</button><button class="btn secondary" style="width:100%;margin:6px 0" onclick="manageSeriesLocks()">🔒 Test Series locks</button></div>':''));let endpoint=kind==='test_series'?"/api/test-series":"/api/mock/tests?kind=full_mock";api(endpoint).then(d=>{let el=document.getElementById("testlist");if(!el)return;let a=d.tests||[];if(!a.length){el.innerHTML='<div class="panel"><b>'+ (kind==='test_series'?'No unlocked Test Series yet':'No Full Mock Tests yet')+'</b><p class="muted">New material will appear when uploaded by the admin.</p></div>';return}if(kind==='test_series'){let cats=['Fruit Science','Vegetable Science','General Horticulture'];el.innerHTML=cats.map(c=>{let group=a.filter(t=>t.series_category===c);return group.length?'<h3>'+esc(categoryLabel(c))+'</h3>'+group.map(renderTestCard).join(''):''}).join('')}else el.innerHTML=a.map(renderTestCard).join('')}).catch(e=>{let el=document.getElementById("testlist");if(el)el.textContent=e.message})}function categoryLabel(c){return c==="Fruit Science"?"Fruit Science (Pomology)":c==="Vegetable Science"?"Vegetable Science (Olericulture)":c}function renderTestCard(t){let upcoming=t.status==="upcoming",premium=t.access_tier==="premium",locked=premium&&!miniappPrime;let label=upcoming?"Upcoming":premium?"⭐ Premium": "🌐 Public";return '<div class="panel '+(premium?"prime-row":"")+'"><div class="testrow"><div><h3>'+esc(t.title)+'</h3><p>'+(t.questions_count||120)+' Questions · '+(t.duration_minutes||120)+' Minutes</p></div><span class="pill">'+label+'</span></div>'+(upcoming?'<button class="btn secondary" style="width:100%;margin-top:14px" disabled>Coming soon</button>':locked?'<button class="btn secondary" style="width:100%;margin-top:14px" onclick="primeInterest()">⭐ Unlock with Prime</button>':'<button class="btn" style="width:100%;margin-top:14px" onclick="startTest(this.dataset.id)" data-id="'+esc(t.id)+'">Start →</button>')+'</div>'}
 
 async function startTest(id){try{let d=await api("/api/mock/start",{test_id:id});attemptId=d.attempt_id;questions=d.questions||[];answers={};current=0;deadline=d.deadline;renderQuestion();clearInterval(timer);timer=setInterval(updateTimer,1000);updateTimer()}catch(e){alert(e.message==="public_mock_attempt_used"?"You have already used your one attempt for this public mock test. Join Prime for unlimited premium mock tests.":e.message)}}
 function updateTimer(){let sec=Math.max(0,deadline-Math.floor(Date.now()/1000));let el=document.getElementById("clock");if(el)el.textContent=String(Math.floor(sec/60)).padStart(2,"0")+":"+String(sec%60).padStart(2,"0");if(sec<=0){clearInterval(timer);submitTest(false)}}
@@ -9516,14 +9657,83 @@ function renderQuestion(){let q=questions[current];if(!q)return;let key=String(q
 async function chooseAnswer(i,a){let q=questions[i],key=String(q.id??i);answers[key]=a;try{await api("/api/mock/answer",{attempt_id:attemptId,question_id:key,answer:a})}catch(e){alert(e.message)}renderQuestion()}
 function moveQuestion(n){current=Math.max(0,Math.min(questions.length-1,current+n));renderQuestion()}
 async function submitTest(confirmIt){if(confirmIt&&!confirm("Are you sure you want to submit this test?"))return;clearInterval(timer);try{let d=await api("/api/mock/submit",{attempt_id:attemptId}),r=d.result;setPage('<button class="back" onclick="home()">← Home</button><div class="hero"><div class="eyebrow">Test completed</div><h1>Your result is ready 🎉</h1><div style="font-size:38px;color:var(--gold);font-weight:900;margin:15px 0">'+Number(r.percentage).toFixed(1)+'%</div><p>Score '+r.score+' / '+r.maximum+'</p></div><div class="stats"><div class="stat"><b>'+r.correct+'</b><span>Correct</span></div><div class="stat"><b>'+r.incorrect+'</b><span>Incorrect</span></div><div class="stat"><b>'+r.unattempted+'</b><span>Skipped</span></div></div><button class="btn" style="width:100%;margin-top:20px" onclick="showTests()">Back to tests</button>')}catch(e){alert(e.message)}}
-function adminPanel(){if(!isAdmin){alert("Admin access required");return}setPage('<button class="back" onclick="showTests()">← Tests</button><div class="hero-actions"><button class="btn secondary" onclick="practiceAdminPanel()">＋ Add Practice Questions</button></div><h2>Upload / Edit Test</h2><p class="muted">Upload Q/A text, TXT, CSV, PDF, MS Word or JSON; choose Full Mock Test or Test Series.</p><div id="testadminlist" class="panel">Loading saved tests…</div><input id="editid" type="hidden"><input id="duration_original" type="hidden"><input id="testtitle" class="field" placeholder="Test name"><select id="testkind" class="field" onchange="document.getElementById(\'seriescategory\').classList.toggle(\'hidden\',this.value!==\'test_series\')"><option value="full_mock">Mock Test</option><option value="test_series">Test Series</option></select><select id="testtier" class="field"><option value="public">Public – Everyone · One mock attempt</option><option value="premium">Premium – Prime Members · Unlimited attempts</option></select><select id="seriescategory" class="field hidden"><option value=\"Fruit Science\">Fruit Science (Pomology)</option><option value=\"Vegetable Science\">Vegetable Science (Olericulture)</option><option value=\"General Horticulture\">General Horticulture</option></select><input id="duration" class="field" type="number" value="120" min="1" max="600" placeholder="Duration in minutes"><select id="teststatus" class="field"><option value="published">Publish immediately</option><option value="upcoming">Show as Upcoming</option></select><input id="qfile" class="field" type="file" accept=".json,.txt,.csv,.pdf,.docx,application/json,text/plain"><p class="sub">Text format: Q1 / Question 1, options A–D, and Answer: A. Scanned image-only PDFs need OCR.</p><button class="btn" style="width:100%" onclick="uploadTest()">Save test</button><div id="uploadstatus" class="muted" style="margin-top:12px"></div>');api("/api/admin/mock-tests").then(d=>{let el=document.getElementById("testadminlist");if(!el)return;let a=d.tests||[];el.innerHTML='<b>Existing tests</b>'+(!a.length?'<p class="muted">No tests yet.</p>':a.map(t=>'<div class="testrow" style="margin-top:10px"><span>'+esc(t.title)+' · '+esc(t.test_type||"full_mock")+' · '+esc(categoryLabel(t.series_category||""))+' · '+(t.access_tier==="premium"?"⭐ Premium":"🌐 Public")+'</span><button class="btn secondary" data-test="'+esc(t.id)+'" onclick="editTest(this.dataset.test)">Edit Quiz</button></div>').join(''))}).catch(e=>{let el=document.getElementById("testadminlist");if(el)el.textContent=e.message})}async function editTest(id){let d=await api("/api/admin/mock-tests"),t=(d.tests||[]).find(x=>x.id===id);if(!t)return;document.getElementById("editid").value=id;document.getElementById("testtitle").value=t.title||"";document.getElementById("testkind").value=t.test_type||"full_mock";document.getElementById("testtier").value=t.access_tier||"public";document.getElementById("seriescategory").value=t.series_category||"Fruit Science";document.getElementById("seriescategory").classList.toggle("hidden",t.test_type!=="test_series");document.getElementById("duration").value=t.duration_minutes||120;document.getElementById("duration_original").value=t.duration_minutes||120;document.getElementById("teststatus").value=t.status==="upcoming"?"upcoming":"published";document.getElementById("uploadstatus").textContent="Editing "+t.title+". Leave file empty to preserve questions."}async function manageSeriesLocks(){try{let d=await api("/api/test-series/categories"),rows=d.categories||[];setPage('<button class="back" onclick="showTests(\'test_series\')">← Test Series</button><h2>🔒 Test Series access</h2><p class="muted">Locked categories are hidden from learners.</p>'+rows.map(c=>'<div class="panel testrow"><b>'+esc(categoryLabel(c.category))+'</b><button class="btn '+(c.locked?'':'secondary')+'" onclick="toggleSeriesLock(\''+esc(c.category)+'\','+(!c.locked)+')">'+(c.locked?'Locked · Unlock':'Unlocked · Lock')+'</button></div>').join(''))}catch(e){alert(e.message)}}async function toggleSeriesLock(category,locked){try{await api("/api/admin/test-series/category-lock",{category:category,locked:locked});manageSeriesLocks()}catch(e){alert(e.message)}}
-function practiceAdminPanel(){if(!isAdmin){alert("Admin access required");return}setPage('<button class="back" onclick="adminPanel()">← Admin</button><h2>📚 Question Bank Manager</h2><p class="muted">Add Previous Year Questions manually or extract MCQs from Microsoft Word (.docx), PDF, TXT, CSV or JSON files. Explanation is optional; questions can be saved without it. New content defaults to Premium; choose Public when needed.</p><div class="panel"><h3>＋ Add Questions</h3><input id="ptopic" class="field" placeholder="Topic / Set name (e.g. Pomology · Mango)"><select id="ptype" class="field"><option value="mcq">MCQs / PYQs</option><option value="flashcard">Flashcards</option><option value="truefalse">Rapid Fire True / False</option><option value="origin">Crop Origin Match</option></select><input id="pexam" class="field" placeholder="Exam (optional): ICAR JRF / ICAR SRF / ASRB NET"><input id="pyear" class="field" type="number" placeholder="Year (optional)"><select id="ptier" class="field"><option value="premium">⭐ Premium · Prime Members</option><option value="public">🌐 Public · Everyone</option></select><label class="sub" style="display:flex;gap:9px;align-items:center;margin:12px 0"><input id="pgolden" type="checkbox"> ✨ Mark all uploaded questions as Golden</label><label class="sub">Manual Question Entry (Explanation is optional)</label><textarea id="pmanual" class="field" rows="8" placeholder="1. Which is the king of fruits?\nA) Apple\nB) Mango\nC) Guava\nD) Banana\nAnswer: B\nExplanation: Optional — you may leave this out."></textarea><p class="sub">Required: question, at least two options and correct answer. Optional: explanation. Separate questions with numbering (1., Q1., etc.).</p><label class="sub">Or Upload a Question File (Word / PDF / TXT / CSV / JSON)</label><input id="pfile" class="field" type="file" accept=".json,.txt,.csv,.pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"><button class="btn" style="width:100%" onclick="uploadPracticeBank()">Upload / Save Questions</button><div id="pstatus" class="muted"></div></div><div class="sectionhead"><h3>Manage Existing Question Sets</h3><span class="sub">Public / Premium · Golden tags</span></div><div id="practiceSetAdmin" class="panel">Loading existing sets…</div>');loadPracticeSetAdmin()}
-async function loadPracticeSetAdmin(){try{let d=await api("/api/admin/practice-sets"),el=document.getElementById("practiceSetAdmin");if(!el)return;let sets=d.sets||[];el.innerHTML=sets.map(x=>'<div class="panel" style="margin:10px 0"><b>'+esc(x.topic)+'</b><p class="muted">'+x.count+' questions · '+(x.golden_count||0)+' Golden</p><div style="display:flex;gap:8px;flex-wrap:wrap"><select class="field" style="flex:1;min-width:140px" id="tier_'+esc(x.topic).replace(/[^a-z0-9]/gi,'_')+'"><option value="public" '+(x.access_tier==="public"?'selected':'')+'>🌐 Public</option><option value="premium" '+(x.access_tier==="premium"?'selected':'')+'>⭐ Premium</option></select><button class="btn secondary" data-topic="'+esc(x.topic)+'" onclick="savePracticeSetTier(this.dataset.topic,document.getElementById(\'tier_'+esc(x.topic).replace(/[^a-z0-9]/gi,'_')+'\').value)">Save</button><button class="btn secondary" data-topic="'+esc(x.topic)+'" onclick="togglePracticeSetQuestions(this.dataset.topic)">Questions / Golden tags</button></div><div id="questions_'+esc(x.topic).replace(/[^a-z0-9]/gi,'_')+'"></div></div>').join("")||'<p>No question sets uploaded yet.</p>'}catch(e){let el=document.getElementById("practiceSetAdmin");if(el)el.textContent=e.message}}
+function adminPanel(){if(!isAdmin){alert("Admin access required");return}setPage('<button class="back" onclick="showTests()">← Tests</button><div class="hero-actions"><button class="btn secondary" onclick="practiceAdminPanel()">＋ Add Practice Questions</button></div><h2>Upload / Edit Test</h2><select id="test_export_target" class="field" multiple size="5"><option value="private">Send to Private Chat</option><option value="channel">Horticulture Master Channel</option></select><p class="muted">Upload Q/A text, TXT, CSV, PDF, MS Word or JSON; choose Full Mock Test or Test Series.</p><div id="testadminlist" class="panel">Loading saved tests…</div><input id="editid" type="hidden"><input id="duration_original" type="hidden"><input id="testtitle" class="field" placeholder="Test name"><select id="testkind" class="field" onchange="document.getElementById(\'seriescategory\').classList.toggle(\'hidden\',this.value!==\'test_series\')"><option value="full_mock">Mock Test</option><option value="test_series">Test Series</option></select><select id="testtier" class="field"><option value="public">Public – Everyone · One mock attempt</option><option value="premium">Premium – Prime Members · Unlimited attempts</option></select><select id="seriescategory" class="field hidden"><option value=\"Fruit Science\">Fruit Science (Pomology)</option><option value=\"Vegetable Science\">Vegetable Science (Olericulture)</option><option value=\"General Horticulture\">General Horticulture</option></select><input id="duration" class="field" type="number" value="120" min="1" max="600" placeholder="Duration in minutes"><select id="teststatus" class="field"><option value="published">Publish immediately</option><option value="upcoming">Show as Upcoming</option></select><input id="testbook" class="field" placeholder="Book / source title (optional)"><input id="testauthor" class="field" placeholder="Book author (optional)"><input id="testedition" class="field" placeholder="Book edition (optional)"><input id="testchapter" class="field" placeholder="Chapter / page range (optional)"><input id="testsource" class="field" placeholder="Source tag / publisher / exam (optional)"><select id="testimportmode" class="field"><option value="normal">Normal PDF / Word extraction</option><option value="extract">Source-only smart extraction</option><option value="generate">Generate new questions</option><option value="book_generate">Generate only from uploaded book</option></select><input id="testcount" class="field" type="number" min="1" max="100" value="20" placeholder="Number of questions"><select id="testlevel" class="field"><option>Easy</option><option selected>Moderate</option><option>Hard</option><option>Very Hard</option><option>ASRB NET</option></select><label class="sub">Question formats (select multiple)</label><select id="testformats" class="field" multiple size="5"><option value="direct" selected>Direct MCQ</option><option value="matching">Matching</option><option value="assertion_reason">Assertion–Reason</option><option value="four_statement">Four Statements / Correct Combination</option><option value="sequence">Sequence / Arrangement</option><option value="multiple_correct">Multiple Correct</option><option value="case_based">Case-based</option><option value="fill_blank">Fill in the Blank</option></select><textarea id="testprompt" class="field" rows="3" placeholder="Optional instructions / prompt"></textarea><input id="qfile" class="field" type="file" accept=".json,.txt,.csv,.pdf,.docx,application/json,text/plain"><p class="sub">Text format: Q1 / Question 1, options A–D, and Answer: A. Scanned image-only PDFs need OCR.</p><button class="btn" style="width:100%" onclick="uploadTest()">Save test</button><div id="uploadstatus" class="muted" style="margin-top:12px"></div>');fillExportTargets("test_export_target");api("/api/admin/mock-tests").then(d=>{let el=document.getElementById("testadminlist");if(!el)return;let a=d.tests||[];el.innerHTML='<b>Existing tests</b>'+(!a.length?'<p class="muted">No tests yet.</p>':a.map(t=>'<div class="testrow" style="margin-top:10px"><span>'+esc(t.title)+' · '+esc(t.test_type||"full_mock")+' · '+esc(categoryLabel(t.series_category||""))+' · '+(t.access_tier==="premium"?"⭐ Premium":"🌐 Public")+'</span><button class="btn secondary" data-test="'+esc(t.id)+'" onclick="editTest(this.dataset.test)">Edit Quiz</button><button class="btn secondary" data-test="'+esc(t.id)+'" onclick="editTestQuestions(this.dataset.test)">Questions / Answers</button><button class="btn secondary" data-test="'+esc(t.id)+'" onclick="exportTestSet(this.dataset.test,\'word\')">MS Word</button><button class="btn secondary" data-test="'+esc(t.id)+'" onclick="exportTestSet(this.dataset.test,\'pdf\')">PDF</button></div>').join(''))}).catch(e=>{let el=document.getElementById("testadminlist");if(el)el.textContent=e.message})}async function editTest(id){let d=await api("/api/admin/mock-tests"),t=(d.tests||[]).find(x=>x.id===id);if(!t)return;document.getElementById("editid").value=id;document.getElementById("testtitle").value=t.title||"";document.getElementById("testkind").value=t.test_type||"full_mock";document.getElementById("testtier").value=t.access_tier||"public";document.getElementById("seriescategory").value=t.series_category||"Fruit Science";document.getElementById("seriescategory").classList.toggle("hidden",t.test_type!=="test_series");document.getElementById("duration").value=t.duration_minutes||120;document.getElementById("duration_original").value=t.duration_minutes||120;document.getElementById("teststatus").value=t.status==="upcoming"?"upcoming":"published";document.getElementById("uploadstatus").textContent="Editing "+t.title+". Leave file empty to preserve questions."}async function editTestQuestions(id){try{let d=await api("/api/admin/mock-tests"),t=(d.tests||[]).find(x=>x.id===id);if(!t)return;let qs=t.questions||[];window.hmEditingTest={id:id,test:t,questions:qs};editTestQuestionsRender()}catch(e){alert(e.message)}}
+function editTestQuestionsRender(){let s=window.hmEditingTest;if(!s)return;let qs=s.questions;setPage('<button class="back" onclick="adminPanel()">← Tests</button><h2>'+esc(s.test.title)+' · Questions</h2><p class="muted">'+qs.length+' questions · Full question, options, answer and explanation.</p>'+qs.map((q,i)=>'<div class="panel" style="margin:8px 0"><b>Q'+(i+1)+(q.source_question_id?' · ID '+esc(q.source_question_id):'')+'</b><p>'+esc(q.question||'')+'</p><p class="muted">'+(q.options||[]).map((o,j)=>String.fromCharCode(65+j)+') '+esc(o)).join('<br>')+'</p><p class="muted">Correct: '+(Number.isInteger(q.correct)?String.fromCharCode(65+q.correct):'Not set')+' · '+esc(q.explanation||'No explanation')+'</p>'+(q.book_tag?'<p class="muted">Book: '+esc(q.book_tag)+'</p>':'')+(q.book_author?'<p class="muted">Author: '+esc(q.book_author)+'</p>':'')+(q.book_edition?'<p class="muted">Edition: '+esc(q.book_edition)+'</p>':'')+(q.chapter_tag?'<p class="muted">Chapter: '+esc(q.chapter_tag)+'</p>':'')+(q.source_tag?'<p class="muted">Source: '+esc(q.source_tag)+'</p>':'')+'<button class="btn secondary" data-index="'+i+'" onclick="moveTestQuestion(this.dataset.index,-1)" '+(i===0?'disabled':'')+'>↑</button> <button class="btn secondary" data-index="'+i+'" onclick="moveTestQuestion(this.dataset.index,1)" '+(i===qs.length-1?'disabled':'')+'>↓</button> <button class="btn secondary" data-index="'+i+'" onclick="editTestQuestion(this.dataset.index)">Edit</button> <button class="btn secondary" data-index="'+i+'" onclick="deleteTestQuestion(this.dataset.index)">Delete</button></div>').join('')+'<button class="btn" style="width:100%" onclick="saveTestQuestionChanges()">Save all question changes</button>')}
+function editTestQuestion(index){let s=window.hmEditingTest;if(!s)return;let q=s.questions[Number(index)],question=prompt("Question text",q.question||"");if(question===null)return;let options=prompt("Options (one per line)",(q.options||[]).join("\n"));if(options===null)return;let answer=prompt("Correct option letter (A, B, C...)",Number.isInteger(q.correct)?String.fromCharCode(65+q.correct):"");if(answer===null)return;let explanation=prompt("Explanation",q.explanation||"");if(explanation===null)return;let sourceQuestionId=prompt("Source Question ID",q.source_question_id||"");if(sourceQuestionId===null)return;let book=prompt("Book / source title",q.book_tag||"");if(book===null)return;let author=prompt("Book author",q.book_author||"");if(author===null)return;let edition=prompt("Book edition",q.book_edition||"");if(edition===null)return;let chapter=prompt("Chapter",q.chapter_tag||"");if(chapter===null)return;let sourceTag=prompt("Source tag",q.source_tag||"");if(sourceTag===null)return;let opts=options.split("\n").map(x=>x.trim()).filter(Boolean),correct=answer.trim().toUpperCase().charCodeAt(0)-65;if(opts.length<2||!Number.isInteger(correct)||correct<0||correct>=opts.length){alert("Select a valid correct answer and check options.");return}q.question=question;q.options=opts;q.correct=correct;q.explanation=explanation;for(const [k,v] of Object.entries({source_question_id:sourceQuestionId,book_tag:book,book_author:author,book_edition:edition,chapter_tag:chapter,source_tag:sourceTag})){if(v.trim())q[k]=v.trim();else delete q[k]}editTestQuestionsRender()}
+function deleteTestQuestion(index){let s=window.hmEditingTest;if(!s||!confirm("Delete this question?"))return;s.questions.splice(Number(index),1);editTestQuestionsRender()}function moveTestQuestion(index,delta){let s=window.hmEditingTest;if(!s)return;let from=Number(index),to=from+Number(delta);if(to<0||to>=s.questions.length)return;let item=s.questions.splice(from,1)[0];s.questions.splice(to,0,item);editTestQuestionsRender()}
+async function saveTestQuestionChanges(){let s=window.hmEditingTest;if(!s)return;try{let t=s.test;await api("/api/admin/mock-tests/update",{test_id:s.id,title:t.title,duration_minutes:t.duration_minutes||120,test_type:t.test_type||"full_mock",series_category:t.series_category||"",access_tier:t.access_tier||"public",marking:t.marking||{correct:4,incorrect:1},questions:s.questions});alert("Question changes saved.");adminPanel()}catch(e){alert(e.message)}}
+async function manageSeriesLocks(){try{let d=await api("/api/test-series/categories"),rows=d.categories||[];setPage('<button class="back" onclick="showTests(\'test_series\')">← Test Series</button><h2>🔒 Test Series access</h2><p class="muted">Locked categories are hidden from learners.</p>'+rows.map(c=>'<div class="panel testrow"><b>'+esc(categoryLabel(c.category))+'</b><button class="btn '+(c.locked?'':'secondary')+'" onclick="toggleSeriesLock(\''+esc(c.category)+'\','+(!c.locked)+')">'+(c.locked?'Locked · Unlock':'Unlocked · Lock')+'</button></div>').join(''))}catch(e){alert(e.message)}}async function toggleSeriesLock(category,locked){try{await api("/api/admin/test-series/category-lock",{category:category,locked:locked});manageSeriesLocks()}catch(e){alert(e.message)}}
+function practiceAdminPanel(){if(!isAdmin){alert("Admin access required");return}setPage('<button class="back" onclick="adminPanel()">← Admin</button><h2>📚 Question Bank Manager</h2><select id="p_export_target" class="field" multiple size="5"><option value="private">Send to Private Chat</option><option value="channel">Horticulture Master Channel</option></select><p class="muted">Add Previous Year Questions manually or extract MCQs from Microsoft Word (.docx), PDF, TXT, CSV or JSON files. Explanation is optional; questions can be saved without it. New content defaults to Premium; choose Public when needed.</p><div class="panel"><h3>＋ Add Questions</h3><input id="ptopic" class="field" placeholder="Topic / Set name (e.g. Pomology · Mango)"><select id="ptype" class="field"><option value="mcq">MCQs / PYQs</option><option value="flashcard">Flashcards</option><option value="truefalse">Rapid Fire True / False</option><option value="origin">Crop Origin Match</option></select><input id="pexam" class="field" placeholder="Exam (optional): ICAR JRF / ICAR SRF / ASRB NET"><input id="pyear" class="field" type="number" placeholder="Year (optional)"><input id="pbook" class="field" placeholder="Book / source title (optional)"><input id="pauthor" class="field" placeholder="Book author (optional)"><input id="pedition" class="field" placeholder="Book edition (optional)"><input id="pchapter" class="field" placeholder="Chapter / page range (optional)"><input id="psourcetag" class="field" placeholder="Source tag / publisher / exam (optional)"><select id="pimportmode" class="field"><option value="normal">Normal PDF / Word extraction</option><option value="extract">Source-only smart extraction</option><option value="generate">Generate new questions</option><option value="book_generate">Generate only from uploaded book</option></select><input id="pcount" class="field" type="number" min="1" max="100" value="20" placeholder="Number of questions"><select id="plevel" class="field"><option>Easy</option><option selected>Moderate</option><option>Hard</option><option>Very Hard</option><option>ASRB NET</option></select><label class="sub">Question formats (select multiple)</label><select id="pformats" class="field" multiple size="5"><option value="direct" selected>Direct MCQ</option><option value="matching">Matching</option><option value="assertion_reason">Assertion–Reason</option><option value="four_statement">Four Statements / Correct Combination</option><option value="sequence">Sequence / Arrangement</option><option value="multiple_correct">Multiple Correct</option><option value="case_based">Case-based</option><option value="fill_blank">Fill in the Blank</option></select><textarea id="pprompt" class="field" rows="3" placeholder="Optional instructions / prompt"></textarea><select id="ptier" class="field"><option value="premium">⭐ Premium · Prime Members</option><option value="public">🌐 Public · Everyone</option></select><label class="sub" style="display:flex;gap:9px;align-items:center;margin:12px 0"><input id="pgolden" type="checkbox"> ✨ Mark all uploaded questions as Golden</label><label class="sub">Manual Question Entry (Explanation is optional)</label><textarea id="pmanual" class="field" rows="8" placeholder="1. Which is the king of fruits?\nA) Apple\nB) Mango\nC) Guava\nD) Banana\nAnswer: B\nExplanation: Optional — you may leave this out."></textarea><p class="sub">Required: question, at least two options and correct answer. Optional: explanation. Separate questions with numbering (1., Q1., etc.).</p><label class="sub">Or Upload a Question File (Word / PDF / TXT / CSV / JSON)</label><input id="pfile" class="field" type="file" accept=".json,.txt,.csv,.pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"><button class="btn" style="width:100%" onclick="uploadPracticeBank()">Upload / Save Questions</button><div id="pstatus" class="muted"></div></div><div class="sectionhead"><h3>Manage Existing Question Sets</h3><span class="sub">Public / Premium · Golden tags</span></div><div id="practiceSetAdmin" class="panel">Loading existing sets…</div>');loadPracticeSetAdmin();fillExportTargets("p_export_target")}
+async function loadPracticeSetAdmin(){try{let d=await api("/api/admin/practice-sets"),el=document.getElementById("practiceSetAdmin");if(!el)return;let sets=d.sets||[];window.hmPracticeSets=sets;el.innerHTML=sets.map(x=>'<div class="panel" style="margin:10px 0"><b>'+esc(x.topic)+'</b><p class="muted">'+x.count+' questions · '+(x.golden_count||0)+' Golden</p><label class="sub">Filter by book</label><select class="field" id="bookfilter_'+esc(x.topic).replace(/[^a-z0-9]/gi,'_')+'" data-topic="'+esc(x.topic)+'" onchange="togglePracticeSetQuestions(this.dataset.topic)"><option value="">All books</option>'+Array.from(new Set((x.questions||[]).map(q=>(q.question||{}).book_tag).filter(Boolean))).map(book=>'<option value="'+esc(book)+'">'+esc(book)+'</option>').join('')+'</select><div style="display:flex;gap:8px;flex-wrap:wrap"><select class="field" style="flex:1;min-width:140px" id="tier_'+esc(x.topic).replace(/[^a-z0-9]/gi,'_')+'"><option value="public" '+(x.access_tier==="public"?'selected':'')+'>🌐 Public</option><option value="premium" '+(x.access_tier==="premium"?'selected':'')+'>⭐ Premium</option></select><button class="btn secondary" data-topic="'+esc(x.topic)+'" onclick="savePracticeSetTier(this.dataset.topic,document.getElementById(\'tier_'+esc(x.topic).replace(/[^a-z0-9]/gi,'_')+'\').value)">Save</button><button class="btn secondary" data-topic="'+esc(x.topic)+'" onclick="togglePracticeSetQuestions(this.dataset.topic)">Questions / Golden tags</button><button class="btn secondary" data-topic="'+esc(x.topic)+'" onclick="exportPracticeSet(this.dataset.topic,\'word\')">MS Word</button><button class="btn secondary" data-topic="'+esc(x.topic)+'" onclick="exportPracticeSet(this.dataset.topic,\'pdf\')">PDF</button></div><div id="questions_'+esc(x.topic).replace(/[^a-z0-9]/gi,'_')+'"></div></div>').join("")||'<p>No question sets uploaded yet.</p>'}catch(e){let el=document.getElementById("practiceSetAdmin");if(el)el.textContent=e.message}}
+async function exportPracticeSet(topic,format){try{let targets=Array.from(document.getElementById("p_export_target")?.selectedOptions||[]).map(x=>x.value);if(!targets.length)targets=["private"];let d=await api("/api/admin/question-export",{topic:topic,format:format,targets:targets});alert("Sent "+d.questions+" questions as "+format.toUpperCase()+" to "+targets.join(", ")+".")}catch(e){alert(e.message)}}
+async function exportTestSet(id,format){try{let targets=Array.from(document.getElementById("test_export_target")?.selectedOptions||[]).map(x=>x.value);if(!targets.length)targets=["private"];let d=await api("/api/admin/question-export",{test_id:id,format:format,targets:targets});alert("Sent "+d.questions+" questions as "+format.toUpperCase()+" to "+targets.join(", ")+".")}catch(e){alert(e.message)}}
+async function fillExportTargets(id){try{let d=await api("/api/admin/export-targets"),el=document.getElementById(id);if(!el)return;el.innerHTML='<option value="private" selected>Send to Private Chat</option>'+(d.channel?'<option value="channel">Horticulture Master Channel</option>':'')+(d.groups||[]).map(g=>'<option value="'+esc(g.id)+'">Group · '+esc(g.title)+'</option>').join('')}catch(e){}}
 async function savePracticeSetTier(topic,tier){try{let d=await api("/api/admin/practice-questions/manage",{action:"set",topic:topic,access_tier:tier});alert("Updated "+d.updated+" questions in "+topic+" to "+tier.toUpperCase()+".");loadPracticeSetAdmin()}catch(e){alert(e.message)}}
-async function togglePracticeSetQuestions(topic){try{let d=await api("/api/admin/practice-sets"),set=(d.sets||[]).find(x=>x.topic===topic),el=document.getElementById("questions_"+topic.replace(/[^a-z0-9]/gi,'_'));if(!el||!set)return;el.innerHTML=(set.questions||[]).map(q=>'<div class="testrow" style="padding:8px 0;border-top:1px solid #ffffff18"><span style="flex:1;font-size:12px">'+esc(q.text||"Question")+'</span><button class="btn '+(q.is_golden?'':'secondary')+'" data-id="'+esc(q.id)+'" data-golden="'+(!q.is_golden)+'" onclick="setGoldenQuestion(this.dataset.id,this.dataset.golden===\'true\')">'+(q.is_golden?'✨ Golden ON':'☆ Mark Golden')+'</button></div>').join("")||'<p class="muted">No questions found.</p>'}catch(e){alert(e.message)}}
+async function togglePracticeSetQuestions(topic){
+ try{
+  let d=await api("/api/admin/practice-sets"),
+      set=(d.sets||[]).find(x=>x.topic===topic),
+      el=document.getElementById("questions_"+topic.replace(/[^a-z0-9]/gi,'_'));
+  if(!el||!set)return;
+  let filter=document.getElementById("bookfilter_"+topic.replace(/[^a-z0-9]/gi,'_'))?.value||"",
+      all=set.questions||[],
+      visible=all.filter(q=>!filter||(q.question||{}).book_tag===filter);
+  el.innerHTML='<button class="btn" data-topic="'+esc(topic)+'" onclick="bulkEditPracticeQuestions(this.dataset.topic)">Bulk Edit / Correct Selected</button>'+visible.map(q=>{
+   let v=q.question||{},
+       opts=(v.options||[]).map((o,j)=>String.fromCharCode(65+j)+") "+esc(o)).join("<br>"),
+       correct=Number.isInteger(v.correct)?String.fromCharCode(65+v.correct):"Not set",
+       position=all.findIndex(item=>item.id===q.id);
+   return '<div class="panel" style="margin:8px 0;padding:10px"><label class="sub"><input type="checkbox" class="practice-bulk" data-id="'+esc(q.id)+'"> Select for bulk edit</label><b>'+esc(q.id)+'</b> · '+(q.is_golden?'✨ Golden':'Standard')+'<p style="font-size:12px">'+esc(v.question||q.text||"Question")+'</p><p class="muted" style="font-size:11px">'+opts+'</p><p class="muted" style="font-size:11px">Correct: '+esc(correct)+' · '+esc(v.explanation||"No explanation")+'</p>'+(v.source_question_id?'<p class="muted">Question ID: '+esc(v.source_question_id)+'</p>':'')+(v.book_tag?'<p class="muted">Book: '+esc(v.book_tag)+'</p>':'')+(v.book_author?'<p class="muted">Author: '+esc(v.book_author)+'</p>':'')+(v.book_edition?'<p class="muted">Edition: '+esc(v.book_edition)+'</p>':'')+(v.chapter_tag?'<p class="muted">Chapter: '+esc(v.chapter_tag)+'</p>':'')+(v.source_tag?'<p class="muted">Source: '+esc(v.source_tag)+'</p>':'')+'<div class="hero-actions"><button class="btn secondary" data-topic="'+esc(topic)+'" data-qid="'+esc(q.id)+'" onclick="movePracticeSetQuestion(this.dataset.topic,this.dataset.qid,-1)" '+(position===0?'disabled':'')+'>↑</button><button class="btn secondary" data-topic="'+esc(topic)+'" data-qid="'+esc(q.id)+'" onclick="movePracticeSetQuestion(this.dataset.topic,this.dataset.qid,1)" '+(position===all.length-1?'disabled':'')+'>↓</button><button class="btn secondary" data-id="'+esc(q.id)+'" onclick="editPracticeQuestion(this.dataset.id)">Edit Q/A/Explanation</button><button class="btn secondary" data-id="'+esc(q.id)+'" onclick="deletePracticeQuestion(this.dataset.id)">Delete</button><button class="btn '+(q.is_golden?'':'secondary')+'" data-id="'+esc(q.id)+'" data-golden="'+(!q.is_golden)+'" onclick="setGoldenQuestion(this.dataset.id,this.dataset.golden===\'true\')">'+(q.is_golden?'✨ Golden ON':'☆ Mark Golden')+'</button></div></div>';
+  }).join("")||'<p class="muted">No questions match this book filter.</p>';
+ }catch(e){alert(e.message)}
+}
+async function bulkEditPracticeQuestions(topic){
+ let container=document.getElementById("questions_"+topic.replace(/[^a-z0-9]/gi,'_'));
+ if(!container)return;
+ let ids=Array.from(container.querySelectorAll(".practice-bulk:checked")).map(x=>x.dataset.id).filter(Boolean);
+ if(!ids.length){alert("Select at least one question first.");return}
+ let answer=prompt("Set the correct option for ALL selected questions (A-D). Leave blank to keep existing answers.","");
+ if(answer===null)return;
+ let explanation=prompt("New explanation for all selected questions (blank keeps existing explanations).","");
+ if(explanation===null)return;
+ let book=prompt("Book/source title (blank keeps existing values).","");
+ if(book===null)return;
+ let author=prompt("Book author (blank keeps existing values).","");
+ if(author===null)return;
+ let edition=prompt("Book edition (blank keeps existing values).","");
+ if(edition===null)return;
+ let chapter=prompt("Chapter (blank keeps existing values).","");
+ if(chapter===null)return;
+ let source=prompt("Source tag (blank keeps existing values).","");
+ if(source===null)return;
+ let body={action:"bulk_edit",topic:topic,question_ids:ids};
+ if(answer.trim()){
+  let correct=answer.trim().toUpperCase().charCodeAt(0)-65;
+  if(!Number.isInteger(correct)||correct<0||correct>3){alert("Enter a valid option letter A-D.");return}
+  body.correct=correct;
+ }
+ if(explanation.trim())body.explanation=explanation.trim();
+ if(book.trim())body.book_tag=book.trim();
+ if(author.trim())body.book_author=author.trim();
+ if(edition.trim())body.book_edition=edition.trim();
+ if(chapter.trim())body.chapter_tag=chapter.trim();
+ if(source.trim())body.source_tag=source.trim();
+ if(Object.keys(body).length===3&&!Object.prototype.hasOwnProperty.call(body,"correct")&&!Object.prototype.hasOwnProperty.call(body,"explanation")){
+  alert("Enter at least one bulk change.");return
+ }
+ try{
+  let result=await api("/api/admin/practice-questions/manage",body);
+  alert("Updated "+result.updated+" selected questions.");
+  await loadPracticeSetAdmin();
+  await togglePracticeSetQuestions(topic);
+ }catch(e){alert(e.message)}
+}
+async function movePracticeSetQuestion(topic,qid,delta){let set=(window.hmPracticeSets||[]).find(x=>x.topic===topic);if(!set)return;let items=(set.questions||[]).slice(),from=items.findIndex(x=>x.id===qid),to=from+Number(delta);if(from<0||to<0||to>=items.length)return;let item=items.splice(from,1)[0];items.splice(to,0,item);let filter=document.getElementById("bookfilter_"+topic.replace(/[^a-z0-9]/gi,'_'))?.value||"";try{await api("/api/admin/practice-questions/manage",{action:"reorder",topic:topic,question_ids:items.map(x=>x.id)});await loadPracticeSetAdmin();let selector=document.getElementById("bookfilter_"+topic.replace(/[^a-z0-9]/gi,'_'));if(selector)selector.value=filter;await togglePracticeSetQuestions(topic)}catch(e){alert(e.message)}}
+async function editPracticeQuestion(id){try{let d=await api("/api/admin/practice-sets"),q=null;for(let s of d.sets||[]){q=(s.questions||[]).find(x=>x.id===id);if(q)break}if(!q)return;let v=q.question||{},question=prompt("Question text",v.question||"");if(question===null)return;let options=prompt("Options (one per line)",(v.options||[]).join("\n"));if(options===null)return;let answer=prompt("Correct option letter (A, B, C...)",Number.isInteger(v.correct)?String.fromCharCode(65+v.correct):"");if(answer===null)return;let explanation=prompt("Explanation",v.explanation||"");if(explanation===null)return;let sourceQuestionId=prompt("Source Question ID",v.source_question_id||"");if(sourceQuestionId===null)return;let book=prompt("Book / source title",v.book_tag||"");if(book===null)return;let author=prompt("Book author",v.book_author||"");if(author===null)return;let edition=prompt("Book edition",v.book_edition||"");if(edition===null)return;let chapter=prompt("Chapter",v.chapter_tag||"");if(chapter===null)return;let sourceTag=prompt("Source tag",v.source_tag||"");if(sourceTag===null)return;let opts=options.split("\n").map(x=>x.trim()).filter(Boolean),correct=answer.trim().toUpperCase().charCodeAt(0)-65;if(!Number.isInteger(correct)||correct<0||correct>=opts.length||opts.length<2)throw new Error("Select a valid correct answer and check the options.");await api("/api/admin/practice-questions/manage",{action:"edit",question_id:id,question:question,options:opts,correct:correct,explanation:explanation,source_question_id:sourceQuestionId,book_tag:book,book_author:author,book_edition:edition,chapter_tag:chapter,source_tag:sourceTag});loadPracticeSetAdmin()}catch(e){alert(e.message)}}
+async function deletePracticeQuestion(id){if(!confirm("Delete this question permanently?"))return;try{await api("/api/admin/practice-questions/manage",{action:"delete",question_id:id});loadPracticeSetAdmin()}catch(e){alert(e.message)}}
 async function setGoldenQuestion(id,golden){try{await api("/api/admin/practice-questions/manage",{action:"question",question_id:id,is_golden:golden});loadPracticeSetAdmin()}catch(e){alert(e.message)}}
-async function uploadPracticeBank(){let topic=document.getElementById("ptopic").value.trim(),type=document.getElementById("ptype").value,exam=document.getElementById("pexam").value.trim(),yv=document.getElementById("pyear").value,file=document.getElementById("pfile").files[0],manual=document.getElementById("pmanual").value.trim();if(!topic||(!file&&!manual)){alert("Enter a topic and type questions or choose a file.");return}try{let body={topic:topic,question_type:type,exam:exam,year:yv?Number(yv):null,access_tier:document.getElementById("ptier").value,is_golden:document.getElementById("pgolden").checked,manual_text:manual};if(file){let bytes=new Uint8Array(await file.arrayBuffer()),binary="";for(let i=0;i<bytes.length;i++)binary+=String.fromCharCode(bytes[i]);body.file_base64=btoa(binary);body.file_name=file.name;if(file.name.toLowerCase().endsWith(".json")){let parsed=JSON.parse(await file.text());body.questions=Array.isArray(parsed)?parsed:(parsed.questions||[])}}let d=await api("/api/admin/practice-questions",body);document.getElementById("pstatus").textContent="Saved "+d.saved+" questions · "+d.topic+" · "+d.access_tier.toUpperCase()+(d.is_golden?" · Golden tag ON":"");document.getElementById("pmanual").value="";document.getElementById("pfile").value="";loadPracticeSetAdmin()}catch(e){alert(e.message)}}
-async function uploadTest(){let title=document.getElementById("testtitle").value.trim(),duration=Number(document.getElementById("duration").value),kind=document.getElementById("testkind").value,category=document.getElementById("seriescategory").value,file=document.getElementById("qfile").files[0],testId=document.getElementById("editid").value;if(!title){alert("Enter a test name");return}try{let originalDuration=Number(document.getElementById("duration_original").value||120);let body={title:title,test_type:kind,series_category:kind==="test_series"?category:"",access_tier:document.getElementById("testtier").value,test_id:testId||undefined};if(!testId||duration!==originalDuration)body.duration_minutes=duration;if(file){let bytes=new Uint8Array(await file.arrayBuffer()),binary="";for(let i=0;i<bytes.length;i++)binary+=String.fromCharCode(bytes[i]);body.file_base64=btoa(binary);body.file_name=file.name;if(file.name.toLowerCase().endsWith(".json")){let parsed=JSON.parse(await file.text());body.questions=Array.isArray(parsed)?parsed:(parsed.questions||[])}}let d=await api(testId?"/api/admin/mock-tests/update":"/api/admin/mock-tests",body);document.getElementById("uploadstatus").textContent="Saved "+d.questions+" questions · "+(kind==="test_series"?category:"Full Mock Test");if(confirm("Save this test with status: "+(document.getElementById("teststatus").value==="upcoming"?"Upcoming":"Published")+"?")){await api("/api/admin/mock-tests/publish",{test_id:d.test_id,status:document.getElementById("teststatus").value});document.getElementById("uploadstatus").textContent="Test saved as "+document.getElementById("teststatus").value+"."}document.getElementById("editid").value="";adminPanel()}catch(e){alert(e.message)}}
+async function uploadPracticeBank(){let topic=document.getElementById("ptopic").value.trim(),type=document.getElementById("ptype").value,exam=document.getElementById("pexam").value.trim(),yv=document.getElementById("pyear").value,file=document.getElementById("pfile").files[0],manual=document.getElementById("pmanual").value.trim(),mode=document.getElementById("pimportmode").value;if(!topic||((mode==="normal"||mode==="extract"||mode==="book_generate")&&!file&&!manual)){alert("Enter a topic and provide the source file or manual text.");return}if((mode==="extract"||mode==="book_generate")&&!file){alert("Upload a PDF or Word source for this mode.");return}try{let body={topic:topic,question_type:type,exam:exam,year:yv?Number(yv):null,access_tier:document.getElementById("ptier").value,is_golden:document.getElementById("pgolden").checked,manual_text:manual,book_tag:document.getElementById("pbook").value.trim(),book_author:document.getElementById("pauthor").value.trim(),book_edition:document.getElementById("pedition").value.trim(),chapter_tag:document.getElementById("pchapter").value.trim(),source_tag:document.getElementById("psourcetag").value.trim(),ai_mode:mode==="normal"?"":mode,question_count:Number(document.getElementById("pcount").value||20),difficulty:document.getElementById("plevel").value,formats:Array.from(document.getElementById("pformats").selectedOptions).map(x=>x.value),custom_prompt:document.getElementById("pprompt").value.trim()};if(file){let bytes=new Uint8Array(await file.arrayBuffer()),binary="";for(let i=0;i<bytes.length;i++)binary+=String.fromCharCode(bytes[i]);body.file_base64=btoa(binary);body.file_name=file.name;if(file.name.toLowerCase().endsWith(".json")){let parsed=JSON.parse(await file.text());body.questions=Array.isArray(parsed)?parsed:(parsed.questions||[])}}let d=await api("/api/admin/practice-questions",body);document.getElementById("pstatus").textContent="Saved "+d.saved+" questions · Duplicates skipped: "+(d.duplicate_skipped||0)+" · Missing answers skipped: "+(d.missing_answers_skipped||0)+" · "+d.topic+" · "+d.access_tier.toUpperCase()+(d.book_tag?" · Book: "+d.book_tag:"")+(d.is_golden?" · Golden tag ON":"");document.getElementById("pmanual").value="";document.getElementById("pfile").value="";loadPracticeSetAdmin()}catch(e){alert(e.message)}}
+async function uploadTest(){let title=document.getElementById("testtitle").value.trim(),duration=Number(document.getElementById("duration").value),kind=document.getElementById("testkind").value,category=document.getElementById("seriescategory").value,file=document.getElementById("qfile").files[0],testId=document.getElementById("editid").value,mode=document.getElementById("testimportmode").value;if(!title){alert("Enter a test name");return}if((mode==="extract"||mode==="book_generate")&&!file){alert("Upload a PDF or Word source first.");return}if(!testId&&mode==="normal"&&!file){alert("Upload a PDF, Word or question file.");return}try{let originalDuration=Number(document.getElementById("duration_original").value||120);let body={title:title,test_type:kind,series_category:kind==="test_series"?category:"",access_tier:document.getElementById("testtier").value,test_id:testId||undefined,book_tag:document.getElementById("testbook").value.trim(),book_author:document.getElementById("testauthor").value.trim(),book_edition:document.getElementById("testedition").value.trim(),chapter_tag:document.getElementById("testchapter").value.trim(),source_tag:document.getElementById("testsource").value.trim(),ai_mode:mode==="normal"?"":mode,question_count:Number(document.getElementById("testcount").value||20),difficulty:document.getElementById("testlevel").value,formats:Array.from(document.getElementById("testformats").selectedOptions).map(x=>x.value),custom_prompt:document.getElementById("testprompt").value.trim()};if(!testId||duration!==originalDuration)body.duration_minutes=duration;if(file){let bytes=new Uint8Array(await file.arrayBuffer()),binary="";for(let i=0;i<bytes.length;i++)binary+=String.fromCharCode(bytes[i]);body.file_base64=btoa(binary);body.file_name=file.name;if(file.name.toLowerCase().endsWith(".json")){let parsed=JSON.parse(await file.text());body.questions=Array.isArray(parsed)?parsed:(parsed.questions||[])}}let d=await api(testId?"/api/admin/mock-tests/update":"/api/admin/mock-tests",body);document.getElementById("uploadstatus").textContent="Saved "+d.questions+" questions · "+(kind==="test_series"?category:"Full Mock Test");if(confirm("Save this test with status: "+(document.getElementById("teststatus").value==="upcoming"?"Upcoming":"Published")+"?")){await api("/api/admin/mock-tests/publish",{test_id:d.test_id,status:document.getElementById("teststatus").value});document.getElementById("uploadstatus").textContent="Test saved as "+document.getElementById("teststatus").value+"."}document.getElementById("editid").value="";adminPanel()}catch(e){alert(e.message)}}
 
 function showGames(){navActive(2);setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>Mind Games Arena</h2><span class="pill">Play & learn</span></div><div class="grid"><div class="tile" onclick="rapidFire()"><div class="ico">⚡</div><b>Horti Rapid Fire</b><small>True / False challenge</small></div><div class="tile" onclick="originMatch()"><div class="ico">🌍</div><b>Crop Origin Match</b><small>Match crops with their origin</small></div><div class="tile" onclick="hortiWordle()"><div class="ico">🔤</div><b>Horti Wordle</b><small>Alternating 4, 5 and 6 letter words</small></div><div class="tile" onclick="ticTacToe()"><div class="ico">⭕</div><b>Tic-Tac-Toe</b><small>Challenge the computer</small></div><div class="tile" onclick="puzzle()"><div class="ico">🧠</div><b>Brain Puzzle</b><small>Quick logic challenge</small></div><div class="tile" onclick="chessInfo()"><div class="ico">♟️</div><b>Chess Arena</b><small>Full rules · Computer / 2 players</small></div><div class="tile" onclick="showQuote()"><div class="ico">💡</div><b>Scientist Quotes</b><small>Get inspired</small></div></div>')}
 
@@ -9599,6 +9809,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 self._json(404, {"error": "not_found"}); return
             self.send_response(200)
             content_type = "image/png" if asset_name.endswith(".png") else "application/javascript; charset=utf-8"
+            self._cors_headers()
             self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", "public, max-age=86400")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -9610,6 +9821,13 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
         if not user:
             self._json(401, {"error": "invalid_or_expired_init_data"}); return
         uid = str(user["id"])
+        if path == "/api/admin/ai-settings":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            settings=ai_assistant_settings(); providers=[]
+            for key,preset in AI_PROVIDER_PRESETS.items():
+                cfg=ai_provider_config(key) or {}
+                providers.append({"id":key,"label":preset["label"],"model":str(cfg.get("model") or ""),"base_url":str(cfg.get("base_url") or ""),"configured":bool(cfg.get("encrypted_key"))})
+            self._json(200,{"active_provider":settings.get("active_provider") or "","public_enabled":bool(settings.get("public_enabled")),"providers":providers}); return
         if path == "/api/dashboard":
             with self._db() as db:
                 profile_row=db.execute("SELECT data FROM users WHERE uid=?",(uid,)).fetchone()
@@ -9683,7 +9901,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             if not allowed or not file_path or not os.path.isfile(file_path): self._json(404,{"error":"not_found"}); return
             with open(file_path,"rb") as image_file: data=image_file.read(5*1024*1024+1)
             if len(data)>5*1024*1024: self._json(413,{"error":"image_too_large"}); return
-            self.send_response(200); self.send_header("Content-Type","image/jpeg"); self.send_header("Cache-Control","private, no-store"); self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
+            self.send_response(200); self._cors_headers(); self.send_header("Content-Type","image/jpeg"); self.send_header("Cache-Control","private, no-store"); self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
         if path == "/api/leaderboard":
             cutoff=int(time.time())-90
             with self._db() as db:
@@ -9795,6 +10013,10 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 ranked.append(p)
             ranked.sort(key=lambda x:(x["points"],x["correct"],x["attempts"],x["accuracy"]),reverse=True)
             self._json(200,{"participants":ranked,"total":len(ranked),"online_count":len(online_ids),"week_start":week_start.isoformat(),"week_end":(week_end-datetime.timedelta(seconds=1)).isoformat(),"week_start_ts":week_start_ts,"week_end_ts":week_end_ts,"mock_series_counting_from":baseline_ts,"timezone":"Asia/Kolkata","ranking":"weekly_total_points"}); return
+        if path == "/api/admin/export-targets":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            groups=[{"id":str(gid),"title":str(info.get("title") or gid)} for gid,info in saved_groups.items()]
+            self._json(200,{"channel":CHANNEL_USERNAME,"groups":groups}); return
         if path == "/api/admin/practice-sets":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             with self._db() as db:
@@ -9808,10 +10030,12 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             for x in qs:
                 item=sets.get(x["topic"])
                 if item is not None and "questions" not in item: item["questions"]=[]
-                if item is not None and len(item["questions"])<250:
+                if item is not None:
                     try: q=json.loads(x["question_json"] or "{}")
                     except Exception: q={}
-                    item["questions"].append({"id":x["question_id"],"text":str(q.get("question") or q.get("text") or q.get("front") or "")[:180],"is_golden":bool(x["is_golden"])})
+                    item["questions"].append({"id":x["question_id"],"text":str(q.get("question") or q.get("text") or q.get("front") or "")[:180],"is_golden":bool(x["is_golden"]),"question":q})
+            for item in sets.values():
+                item["questions"].sort(key=lambda entry: entry.get("question",{}).get("order_index",1000000000))
             self._json(200,{"sets":list(sets.values())}); return
         if path == "/api/practice/topics":
             with self._db() as db:
@@ -9907,7 +10131,8 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             for qid,q in quizzes.items():
                 if str(q.get("owner"))!=uid and not self._is_admin(user): continue
                 state=linked.get(str(qid),{})
-                items.append({"id":str(qid),"title":str(q.get("topic") or q.get("subject") or "My Quiz"),"subject":str(q.get("subject") or "General Horticulture"),"questions":len(q.get("questions",[])),**state})
+                assigned=q.get("miniapp_assignments") if isinstance(q.get("miniapp_assignments"),list) else (["test_series"] if state.get("enabled") else [])
+                items.append({"id":str(qid),"title":str(q.get("topic") or q.get("subject") or "My Quiz"),"subject":str(q.get("subject") or "General Horticulture"),"questions":len(q.get("questions",[])),"assigned_sections":assigned,**state})
             self._json(200,{"quizzes":items}); return
         if path in ("/api/mock/tests","/api/admin/mock-tests"):
             admin_path=path.startswith("/api/admin/")
@@ -9923,7 +10148,9 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 item=json.loads(row["data"]); kind=item.get("test_type","full_mock"); category=item.get("series_category","")
                 if not admin_path and (kind!=wanted or (kind=="test_series" and locks.get(category,False))): continue
                 if not admin_path and item.get("source_quiz_id") and item.get("is_locked",False): continue
-                item["id"]=row["test_id"]; item["status"]=row["status"]; item["test_type"]=kind; item["access_tier"]=item.get("access_tier","premium" if item.get("source_quiz_id") and item.get("prime_only",True) else "public"); item["questions_count"]=len(item.get("questions",[])); item.pop("questions",None); items.append(item)
+                item["id"]=row["test_id"]; item["status"]=row["status"]; item["test_type"]=kind; item["access_tier"]=item.get("access_tier","premium" if item.get("source_quiz_id") and item.get("prime_only",True) else "public"); item["questions_count"]=len(item.get("questions",[]));
+                if not admin_path: item.pop("questions",None)
+                items.append(item)
             self._json(200,{"tests":items}); return
         if path == "/api/test-series/categories":
             with self._db() as db: rows=db.execute("SELECT category,locked FROM test_series_category_locks").fetchall()
@@ -9969,6 +10196,30 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
         uid=str(user["id"]); path=urlparse(self.path).path
         try: body=self._body()
         except Exception: self._json(400,{"error":"invalid_json"}); return
+        if path == "/api/admin/ai-settings":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            provider=str(body.get("provider") or "").strip().lower()
+            if provider not in AI_PROVIDER_PRESETS: self._json(400,{"error":"invalid_provider"}); return
+            settings=ai_assistant_settings(); cfg=settings["providers"][provider]
+            model=str(body.get("model") or "").strip()[:160]
+            base_url=str(body.get("base_url") if body.get("base_url") is not None else cfg.get("base_url") or "").strip().rstrip("/")
+            api_key=str(body.get("api_key") or "").strip()
+            if not model: self._json(400,{"error":"model_required","message":"Enter a model ID or provider-supported alias."}); return
+            if base_url and (not base_url.startswith("https://") or len(base_url)>300): self._json(400,{"error":"invalid_base_url","message":"Only HTTPS API endpoints up to 300 characters are accepted."}); return
+            if provider=="custom" and not base_url: self._json(400,{"error":"base_url_required"}); return
+            if api_key and (not 12<=len(api_key)<=1000 or any(ch.isspace() for ch in api_key)): self._json(400,{"error":"invalid_api_key"}); return
+            if api_key:
+                try: cfg["encrypted_key"]=encrypt_ai_key(api_key)
+                except Exception as exc:
+                    logger.warning("AI settings key encryption failed (%s)",exc.__class__.__name__)
+                    self._json(500,{"error":"key_storage_unavailable","message":"Secure key storage is unavailable. Check server encryption configuration."}); return
+            cfg["model"]=model; cfg["base_url"]=base_url
+            settings["active_provider"]=provider
+            settings["public_enabled"]=bool(body.get("public_enabled",settings.get("public_enabled",False)))
+            if not cfg.get("encrypted_key"): self._json(400,{"error":"api_key_required","message":"Enter an API key before selecting this provider."}); return
+            global needs_save
+            needs_save=True
+            self._json(200,{"saved":True,"provider":provider,"model":model,"configured":True,"active_provider":provider,"public_enabled":settings["public_enabled"]}); return
         if path == "/api/community/flashcards":
             front=str(body.get("front","")).strip()[:240]; back=str(body.get("back","")).strip()[:500]
             if not front or not back: self._json(400,{"error":"Both the question and answer are required."}); return
@@ -10078,18 +10329,60 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             if kind not in ("full_mock","test_series") or access_tier not in ("public","premium") or (kind=="test_series" and category not in ("Fruit Science","Vegetable Science","General Horticulture")):
                 self._json(400,{"error":"invalid_test_type_or_category"}); return
             if not title or (duration is not None and (not isinstance(duration,int) or not 1<=duration<=600)): self._json(400,{"error":"invalid_test"}); return
+            source_text=""
             if body.get("file_base64"):
                 try:
                     raw=base64.b64decode(body["file_base64"],validate=True); name=str(body.get("file_name","upload.txt")).lower()
                     if len(raw)>5*1024*1024: raise ValueError("file_too_large")
-                    if name.endswith(".pdf"): txt=sync_parse_pdf(raw)
-                    elif name.endswith(".docx"): txt=sync_parse_docx(raw)
+                    if name.endswith(".pdf"):
+                        txt=extract_pdf_text(raw)
+                        if not txt.strip() and HAS_FITZ and HAS_OCR:
+                            pdf=fitz.open(stream=raw,filetype="pdf"); pages=[]
+                            for page in pdf:
+                                pix=page.get_pixmap(matrix=fitz.Matrix(2,2)); img=Image.frombytes("RGB",[pix.width,pix.height],pix.samples)
+                                pages.append(pytesseract.image_to_string(img))
+                            txt="\n".join(pages)
+                    elif name.endswith(".docx"): txt=extract_docx_text(raw)
                     else: txt=raw.decode("utf-8-sig")
+                    source_text=txt
                     if name.endswith(".json"):
                         parsed=json.loads(txt); questions=parsed if isinstance(parsed,list) else parsed.get("questions",[])
-                    else: questions=parse_many(txt)
+                    else: questions=parse_question_text(txt).get("questions",[])
                 except Exception as exc: self._json(400,{"error":"file_parse_failed","detail":str(exc)[:160]}); return
-            if path.endswith("/update") and questions is None:
+            ai_mode=str(body.get("ai_mode","")).strip().lower()
+            if ai_mode in ("extract","generate","book_generate"):
+                if ai_mode in ("extract","book_generate") and not source_text.strip():
+                    self._json(400,{"error":"source_file_required","message":"Upload a PDF or Word source first."}); return
+                active_ai_provider=ai_assistant_settings().get("active_provider")
+                if not active_ai_provider or not ai_provider_key(active_ai_provider):
+                    self._json(400,{"error":"generation_unavailable","message":"Choose an AI provider and save its API key in the Admin AI Provider Studio."}); return
+                existing_for_prompt=[]
+                with self._db() as db:
+                    for erow in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 5000").fetchall():
+                        try: existing_for_prompt.append(json.loads(erow["question_json"] or "{}"))
+                        except Exception: pass
+                    for erow in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC LIMIT 2000").fetchall():
+                        try: existing_for_prompt.extend(json.loads(erow["data"] or "{}").get("questions",[]))
+                        except Exception: pass
+                for eq in quizzes.values(): existing_for_prompt.extend(eq.get("questions",[]))
+                try:
+                    if ai_mode=="extract":
+                        prompt=("Extract every MCQ that is actually present in the supplied PDF/Word text. Preserve exact wording, "
+                            "all statements, options, Question IDs and explanations. Do not create or infer missing answers. "
+                            "Return plain text blocks with Q1, A)/B)/C)/D), Answer only if present, Question ID only if present, "
+                            "and Explanation only if present. No preface or model/provider names.\\nSOURCE:\\n"+source_text[:60000])
+                    else:
+                        count=max(1,min(100,int(body.get("question_count",20) or 20)))
+                        prompt=build_generation_prompt(body.get("topic") or title,count,str(body.get("difficulty","Moderate"))[:30],
+                            body.get("formats") if isinstance(body.get("formats"),list) else ["direct"],
+                            source_text if ai_mode=="book_generate" else "",str(body.get("custom_prompt","")),existing_for_prompt)
+                    ai_text=sync_call_ai_provider(active_ai_provider,prompt,max_chars=60000)
+                    if ai_mode=="extract": questions=parse_question_text(ai_text).get("questions",[])
+                    else: questions=validate_generated_questions(ai_text,count)
+                except Exception as exc:
+                    logger.exception("Test question processing failed")
+                    self._json(400,{"error":"question_processing_failed","message":str(exc)[:220]}); return
+            if path.endswith("/update") and questions is None and not body.get("ai_mode"):
                 tid=str(body.get("test_id",""));
                 with self._db() as db:
                     row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(tid,)).fetchone()
@@ -10098,16 +10391,49 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),str(int(time.time())),tid))
                 self._json(200,{"test_id":tid,"status":row["status"],"questions":len(data.get("questions",[]))}); return
             if not isinstance(questions,list) or not 1<=len(questions)<=500: self._json(400,{"error":"invalid_test_questions"}); return
+            missing_answers=sum(1 for q in questions if isinstance(q,dict) and (q.get("answer_missing") or "correct" not in q))
+            if missing_answers:
+                self._json(400,{"error":"missing_correct_answers","missing_answers":missing_answers,"message":"Some imported questions have no answer key. Correct them in the source and upload again; no default answer was assigned."}); return
+            book_tag=str(body.get("book_tag","")).strip()[:160]; book_author=str(body.get("book_author","")).strip()[:120]; book_edition=str(body.get("book_edition","")).strip()[:80]; chapter_tag=str(body.get("chapter_tag","")).strip()[:120]; source_tag=str(body.get("source_tag","")).strip()[:160]
             for q in questions:
-                if not isinstance(q,dict) or not q.get("options") or not isinstance(q.get("correct"),(int,list)): self._json(400,{"error":"invalid_question"}); return
-            now=str(int(time.time())); tid=str(body.get("test_id") or "")
-            if path.endswith("/update") and duration is None:
+                if not isinstance(q,dict): self._json(400,{"error":"invalid_question"}); return
+                if book_tag: q["book_tag"]=book_tag
+                if book_author: q["book_author"]=book_author
+                if book_edition: q["book_edition"]=book_edition
+                if chapter_tag: q["chapter_tag"]=chapter_tag
+                if source_tag: q["source_tag"]=source_tag
+            existing_questions=[]
+            with self._db() as db:
+                for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
+                    try: existing_questions.append(json.loads(row["question_json"] or "{}"))
+                    except Exception: pass
+                for row in db.execute("SELECT test_id,data FROM mock_tests WHERE test_id<>? ORDER BY updated_at DESC",(str(body.get("test_id","")),)).fetchall():
+                    try: existing_questions.extend(json.loads(row["data"] or "{}").get("questions",[]))
+                    except Exception: pass
+            for qz in quizzes.values(): existing_questions.extend(qz.get("questions",[]))
+            duplicate_skipped=0; unique_questions=[]
+            for q in questions:
+                duplicate,_,_=is_duplicate(q,existing_questions,threshold=0.90)
+                if duplicate: duplicate_skipped+=1
+                else:
+                    unique_questions.append(q); existing_questions.append(q)
+            questions=unique_questions
+            if not questions: self._json(400,{"error":"all_questions_duplicate","duplicate_skipped":duplicate_skipped}); return
+            for q in questions:
+                if not isinstance(q,dict) or not isinstance(q.get("options"),list) or len(q.get("options",[]))<2 or not isinstance(q.get("correct"),(int,list)): self._json(400,{"error":"invalid_question"}); return
+                if isinstance(q.get("correct"),int) and not 0<=q["correct"]<len(q["options"]): self._json(400,{"error":"invalid_answer_index"}); return
+                if isinstance(q.get("correct"),list) and any(not isinstance(x,int) or x<0 or x>=len(q["options"]) for x in q["correct"]): self._json(400,{"error":"invalid_answer_index"}); return
+            now=str(int(time.time())); tid=str(body.get("test_id") or ""); existing_data={}
+            if path.endswith("/update"):
                 with self._db() as db:
-                    existing=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(str(body.get("test_id","")),)).fetchone()
-                if not existing: self._json(404,{"error":"test_not_found"}); return
-                duration=int(json.loads(existing["data"] or "{}").get("duration_minutes",120) or 120)
+                    existing_row=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(tid,)).fetchone()
+                if not existing_row: self._json(404,{"error":"test_not_found"}); return
+                existing_data=json.loads(existing_row["data"] or "{}")
+                if duration is None: duration=int(existing_data.get("duration_minutes",120) or 120)
             if duration is None: duration=120
-            data={"title":title,"questions":questions,"duration_minutes":duration,"test_type":kind,"series_category":category,"access_tier":access_tier,"marking":{"correct":float(marking.get("correct",4)),"incorrect":max(0,float(marking.get("incorrect",1)))}}
+            data=existing_data
+            data.update({"title":title,"questions":questions,"duration_minutes":duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
+            data["marking"]={"correct":float(marking.get("correct",data.get("marking",{}).get("correct",4))),"incorrect":max(0,float(marking.get("incorrect",data.get("marking",{}).get("incorrect",1))))}
             with self._db() as db:
                 if path.endswith("/update"):
                     db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),now,tid))
@@ -10115,7 +10441,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 else:
                     tid=uuid.uuid4().hex; status="draft"
                     db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,'draft',?,?,?)",(tid,json.dumps(data,ensure_ascii=False),now,now))
-            self._json(200 if path.endswith("/update") else 201,{"test_id":tid,"status":status,"questions":len(questions)}); return
+            self._json(200 if path.endswith("/update") else 201,{"test_id":tid,"status":status,"questions":len(questions),"duplicate_skipped":duplicate_skipped,"book_tag":book_tag}); return
         if path == "/api/admin/miniapp-prime/activate":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             target=str(body.get("uid","")).strip()
@@ -10134,6 +10460,56 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             quiz=quizzes.get(qid)
             if not quiz or (str(quiz.get("owner"))!=uid and not self._is_admin(user)):
                 self._json(404,{"error":"quiz_not_found"}); return
+            if action=="assign_sections":
+                allowed={"test_series","mini_quiz","pyq","mock_test"}
+                sections=body.get("sections",[])
+                if not isinstance(sections,list) or any(x not in allowed for x in sections):
+                    self._json(400,{"error":"invalid_sections"}); return
+                sections=sorted(set(sections)); raw_questions=quiz.get("questions",[])
+                if sections and not raw_questions: self._json(400,{"error":"quiz_has_no_questions"}); return
+                now=str(int(time.time())); prefix="quizstudio_"+re.sub(r"[^A-Za-z0-9_-]","_",qid)+"_"
+                with self._db() as db:
+                    for section in allowed:
+                        section_prefix=prefix+section+"_"
+                        if section not in sections:
+                            db.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?",(len(section_prefix),section_prefix))
+                            db.execute("UPDATE mock_tests SET status='archived',updated_at=? WHERE substr(test_id,1,?)=?",(now,len(section_prefix),section_prefix))
+                            continue
+                        if section in ("mini_quiz","pyq"):
+                            topic=(str(quiz.get("topic") or quiz.get("subject") or "Horticulture")[:80] if section=="mini_quiz" else ("PYQ · "+str(quiz.get("subject") or "Horticulture"))[:80])
+                            exam=str(quiz.get("exam") or "Previous Year Questions")[:40] if section=="pyq" else None
+                            year=quiz.get("year")
+                            year=int(year) if str(year or "").isdigit() and 1900<=int(year)<=2100 else None
+                            for i,q in enumerate(raw_questions):
+                                if not isinstance(q,dict): continue
+                                opts=q.get("options") if isinstance(q.get("options"),list) else []
+                                correct=q.get("correct",q.get("answer",q.get("answer_key")))
+                                if isinstance(correct,str) and len(correct)==1 and correct.upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ": correct=ord(correct.upper())-65
+                                if not isinstance(correct,(int,list)) or not opts: continue
+                                item={"question":str(q.get("question") or q.get("text") or ""),"options":opts,"correct":correct,"explanation":str(q.get("explanation") or ""),"source_question_id":q.get("source_question_id") or q.get("question_id")}
+                                db.execute("INSERT OR REPLACE INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",(section_prefix+str(i+1),topic,exam,year,"mcq",json.dumps(item,ensure_ascii=False),now,"premium",1 if q.get("is_golden") else 0))
+                        else:
+                            chunks=[raw_questions[i:i+50] for i in range(0,len(raw_questions),50)]
+                            for n,chunk in enumerate(chunks,1):
+                                tid=section_prefix+"s"+str(n); mapped=[]
+                                for i,q in enumerate(chunk):
+                                    if not isinstance(q,dict): continue
+                                    opts=q.get("options") if isinstance(q.get("options"),list) else []
+                                    correct=q.get("correct",q.get("answer",q.get("answer_key",0)))
+                                    if isinstance(correct,str) and len(correct)==1 and correct.upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ": correct=ord(correct.upper())-65
+                                    if not isinstance(correct,(int,list)): continue
+                                    mapped.append({"id":str(q.get("id",i)),"question":str(q.get("question") or q.get("text") or ""),"options":opts,"correct":correct,"explanation":str(q.get("explanation") or "")})
+                                if not mapped: continue
+                                category=str(quiz.get("subject") or "General Horticulture")
+                                if category not in ("Fruit Science","Vegetable Science","General Horticulture"): category="General Horticulture"
+                                test_type="test_series" if section=="test_series" else "full_mock"
+                                label="Test Series" if section=="test_series" else "Mock Test"
+                                data={"title":str(quiz.get("topic") or quiz.get("subject") or "Horticulture")+" · "+label+" · Set "+str(n),"questions":mapped,"duration_minutes":120,"test_type":test_type,"series_category":category,"marking":{"correct":4,"incorrect":1},"source_quiz_id":qid,"source_section":section,"is_locked":False,"prime_only":True,"access_tier":"premium","batch_number":n}
+                                db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(test_id) DO UPDATE SET status='published',data=excluded.data,updated_at=excluded.updated_at",(tid,"published",json.dumps(data,ensure_ascii=False),now,now))
+                    quiz["miniapp_assignments"]=sections
+                    db.execute("UPDATE quizzes SET data=? WHERE quiz_id=?",(json.dumps(quiz,ensure_ascii=False),qid))
+                needs_save=True
+                self._json(200,{"saved":True,"sections":sections}); return
             if action not in ("add","remove","lock","unlock","prime_on","prime_off"):
                 self._json(400,{"error":"invalid_action"}); return
             now=str(int(time.time()))
@@ -10193,12 +10569,152 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 cur=db.execute("UPDATE mock_tests SET status=?,updated_at=? WHERE test_id=? AND status IN ('draft','published','upcoming','active')",(status,now,test_id))
                 if cur.rowcount!=1: self._json(404,{"error":"test_not_found"}); return
             self._json(200,{"test_id":test_id,"status":status}); return
+        if path == "/api/admin/question-export":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            fmt=str(body.get("format","pdf")).lower(); target=str(body.get("target","private")); targets=body.get("targets"); topic=str(body.get("topic","")).strip()[:80]; test_id=str(body.get("test_id","")).strip(); quiz_id=str(body.get("quiz_id","")).strip()
+            if fmt not in ("pdf","word") or not BOT_TOKEN: self._json(400,{"error":"export_unavailable"}); return
+            title="Question Bank"; questions=[]
+            if test_id:
+                with self._db() as db:
+                    row=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
+                if not row: self._json(404,{"error":"test_not_found"}); return
+                data=json.loads(row["data"] or "{}"); title=str(data.get("title") or "Test Series"); questions=data.get("questions",[])
+            elif topic:
+                with self._db() as db:
+                    rows=db.execute("SELECT question_json FROM practice_questions WHERE topic=? AND question_type='mcq' ORDER BY created_at ASC",(topic,)).fetchall()
+                title=topic
+                for row in rows:
+                    try: questions.append(json.loads(row["question_json"] or "{}"))
+                    except Exception: pass
+            elif quiz_id:
+                quiz=quizzes.get(quiz_id)
+                if not quiz: self._json(404,{"error":"quiz_not_found"}); return
+                title=str(quiz.get("topic") or "Quiz"); questions=quiz.get("questions",[])
+            else:
+                self._json(400,{"error":"select_question_set"}); return
+            if not questions: self._json(400,{"error":"no_questions"}); return
+            questions.sort(key=lambda q:q.get("order_index",1000000000))
+            requested_targets=targets if isinstance(targets,list) and targets else [target]
+            destinations=[]
+            for selected_target in requested_targets:
+                selected_target=str(selected_target)
+                if selected_target=="private": destination=str(uid)
+                elif selected_target=="channel":
+                    if not CHANNEL_USERNAME: self._json(400,{"error":"channel_not_configured"}); return
+                    destination=CHANNEL_USERNAME
+                else:
+                    if selected_target not in saved_groups: self._json(404,{"error":"group_not_found","target":selected_target}); return
+                    destination=str(selected_target)
+                if destination not in destinations: destinations.append(destination)
+            try:
+                output=BytesIO()
+                safe_title=re.sub(r"[^A-Za-z0-9_-]+","_",title)[:50] or "Questions"
+                if fmt=="word":
+                    if not HAS_DOCX: raise ValueError("MS Word export is unavailable")
+                    document=docx.Document()
+                    document.add_heading("Horticulture Master",0)
+                    document.add_heading(title,1)
+                    document.add_paragraph("Question Bank · Total Questions: "+str(len(questions)))
+                    for index,q in enumerate(questions,1):
+                        document.add_heading("Q"+str(index)+". "+str(q.get("question") or q.get("text") or ""),2)
+                        if q.get("source_question_id"): document.add_paragraph("Question ID: "+str(q["source_question_id"]))
+                        for meta_key,meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
+                            if q.get(meta_key): document.add_paragraph(meta_label+": "+str(q[meta_key]))
+                        for oi,opt in enumerate(q.get("options",[])):
+                            document.add_paragraph(chr(65+oi)+". "+str(opt))
+                        correct=q.get("correct",q.get("answer"))
+                        if isinstance(correct,int): answer=chr(65+correct) if 0<=correct<len(q.get("options",[])) else "Not set"
+                        elif isinstance(correct,list): answer=", ".join(chr(65+x) for x in correct if isinstance(x,int) and 0<=x<len(q.get("options",[]))) or "Not set"
+                        else: answer=str(correct or "Not set")
+                        p=document.add_paragraph(); p.add_run("Correct Answer: ").bold=True; p.add_run(answer)
+                        if q.get("explanation"):
+                            p=document.add_paragraph(); p.add_run("Explanation: ").bold=True; p.add_run(str(q["explanation"]))
+                        for meta_key,meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
+                            if q.get(meta_key): document.add_paragraph(meta_label+": "+str(q[meta_key]))
+                    document.save(output); filename=safe_title+"_Question_Bank.docx"; mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                else:
+                    if not HAS_REPORTLAB: raise ValueError("PDF export is unavailable")
+                    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, KeepTogether
+                    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+                    from reportlab.lib.pagesizes import A4
+                    from reportlab.lib import colors
+                    from xml.sax.saxutils import escape
+                    styles=getSampleStyleSheet(); styles.add(ParagraphStyle(name="HMQuestion",parent=styles["Heading3"],spaceBefore=10,spaceAfter=5))
+                    styles.add(ParagraphStyle(name="HMAnswer",parent=styles["BodyText"],textColor=colors.darkgreen,spaceAfter=4))
+                    story=[Paragraph("HORTICULTURE MASTER",styles["Title"]),Paragraph(escape(title),styles["Heading1"]),Paragraph("Question Bank · Total Questions: "+str(len(questions)),styles["BodyText"]),Spacer(1,12)]
+                    for index,q in enumerate(questions,1):
+                        block=[Paragraph("Q"+str(index)+". "+escape(str(q.get("question") or q.get("text") or "")),styles["HMQuestion"])]
+                        if q.get("source_question_id"): block.append(Paragraph("Question ID: "+escape(str(q["source_question_id"])),styles["Italic"]))
+                        for oi,opt in enumerate(q.get("options",[])): block.append(Paragraph(chr(65+oi)+". "+escape(str(opt)),styles["BodyText"]))
+                        correct=q.get("correct",q.get("answer"))
+                        if isinstance(correct,int): answer=chr(65+correct) if 0<=correct<len(q.get("options",[])) else "Not set"
+                        elif isinstance(correct,list): answer=", ".join(chr(65+x) for x in correct if isinstance(x,int) and 0<=x<len(q.get("options",[]))) or "Not set"
+                        else: answer=str(correct or "Not set")
+                        block.append(Paragraph("<b>Correct Answer:</b> "+escape(answer),styles["HMAnswer"]))
+                        if q.get("explanation"): block.append(Paragraph("<b>Explanation:</b> "+escape(str(q["explanation"])),styles["BodyText"]))
+                        for meta_key,meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
+                            if q.get(meta_key): block.append(Paragraph("<i>"+meta_label+":</i> "+escape(str(q[meta_key])),styles["Italic"]))
+                        story.append(KeepTogether(block))
+                    SimpleDocTemplate(output,pagesize=A4,title=title).build(story); filename=safe_title+"_Question_Bank.pdf"; mime="application/pdf"
+                delivered=[]
+                for destination in destinations:
+                    boundary="----HorticultureMaster"+uuid.uuid4().hex
+                    parts=[]
+                    def field(name,value):
+                        parts.append(b"--"+boundary.encode()+b"\r\nContent-Disposition: form-data; name=\""+name.encode()+b"\"\r\n\r\n"+str(value).encode()+b"\r\n")
+                    field("chat_id",destination)
+                    field("caption","Horticulture Master · "+title+" · "+str(len(questions))+" Questions")
+                    parts.append(b"--"+boundary.encode()+b"\r\nContent-Disposition: form-data; name=\"document\"; filename=\""+filename.encode()+b"\"\r\nContent-Type: "+mime.encode()+b"\r\n\r\n"+output.getvalue()+b"\r\n")
+                    parts.append(b"--"+boundary.encode()+b"--\r\n")
+                    request=urllib.request.Request("https://api.telegram.org/bot"+BOT_TOKEN+"/sendDocument",data=b"".join(parts),headers={"Content-Type":"multipart/form-data; boundary="+boundary})
+                    with urllib.request.urlopen(request,timeout=35) as response: telegram_result=json.loads(response.read().decode("utf-8"))
+                    if not telegram_result.get("ok"): raise ValueError(str(telegram_result.get("description") or "Telegram delivery failed"))
+                    delivered.append(destination)
+                self._json(200,{"sent":True,"format":fmt,"targets":delivered,"questions":len(questions),"filename":filename}); return
+            except Exception as exc:
+                logger.exception("Question bank export failed")
+                self._json(400,{"error":"export_failed","message":str(exc)[:180]}); return
         if path == "/api/admin/practice-questions/manage":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             action=str(body.get("action",""))
             tier=str(body.get("access_tier","premium")).lower()
             if tier not in ("public","premium"): self._json(400,{"error":"invalid_access_tier"}); return
             with self._db() as db:
+                if action=="bulk_edit":
+                    topic=str(body.get("topic","")).strip()[:80]
+                    question_ids=body.get("question_ids")
+                    if not topic or not isinstance(question_ids,list) or not 1<=len(question_ids)<=200 or any(not isinstance(x,str) or not x.strip() for x in question_ids):
+                        self._json(400,{"error":"invalid_bulk_question_selection"}); return
+                    question_ids=list(dict.fromkeys(x.strip()[:80] for x in question_ids))
+                    placeholders=",".join("?" for _ in question_ids)
+                    rows=db.execute("SELECT question_id,question_json FROM practice_questions WHERE topic=? AND question_type='mcq' AND question_id IN ("+placeholders+")",(topic,*question_ids)).fetchall()
+                    if len(rows)!=len(question_ids):
+                        self._json(404,{"error":"bulk_questions_not_found","selected":len(question_ids),"found":len(rows)}); return
+                    try:
+                        plan=prepare_bulk_question_updates(rows,body)
+                    except BulkQuestionEditError as exc:
+                        self._json(exc.status,{"error":exc.code,**exc.details}); return
+                    updates=plan["updates"]
+                    for encoded,qid in updates:
+                        if not plan["golden_updated"]:
+                            db.execute("UPDATE practice_questions SET question_json=? WHERE question_id=?",(encoded,qid))
+                        else:
+                            db.execute("UPDATE practice_questions SET question_json=?,is_golden=? WHERE question_id=?",(encoded,1 if plan["is_golden"] else 0,qid))
+                    self._json(200,{"updated":len(updates),"topic":topic,"correct_updated":plan["correct_updated"],"explanation_updated":plan["explanation_updated"],"golden_updated":plan["golden_updated"]}); return
+                if action=="reorder":
+                    topic=str(body.get("topic","")).strip()[:80]
+                    ordered_ids=body.get("question_ids")
+                    if not topic or not isinstance(ordered_ids,list) or not ordered_ids or any(not isinstance(x,str) for x in ordered_ids): self._json(400,{"error":"invalid_question_order"}); return
+                    rows=db.execute("SELECT question_id,question_json FROM practice_questions WHERE topic=? AND question_type='mcq'",(topic,)).fetchall()
+                    current_ids=[str(row["question_id"]) for row in rows]
+                    if len(ordered_ids)!=len(current_ids) or set(ordered_ids)!=set(current_ids): self._json(400,{"error":"question_order_mismatch","expected":len(current_ids)}); return
+                    by_id={str(row["question_id"]):row["question_json"] for row in rows}
+                    for position,qid in enumerate(ordered_ids):
+                        try: q=json.loads(by_id[qid] or "{}")
+                        except Exception: q={}
+                        q["order_index"]=position
+                        db.execute("UPDATE practice_questions SET question_json=? WHERE question_id=?",(json.dumps(q,ensure_ascii=False),qid))
+                    self._json(200,{"updated":len(ordered_ids),"topic":topic}); return
                 if action=="set":
                     topic=str(body.get("topic","")).strip()[:80]
                     if not topic: self._json(400,{"error":"topic_required"}); return
@@ -10210,6 +10726,31 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     golden=1 if body.get("is_golden") else 0
                     cur=db.execute("UPDATE practice_questions SET is_golden=? WHERE question_id=?",(golden,qid))
                     self._json(200,{"updated":cur.rowcount,"question_id":qid,"is_golden":bool(golden)}); return
+                if action=="edit":
+                    qid=str(body.get("question_id","")).strip()[:80]
+                    question=str(body.get("question","")).strip()[:5000]
+                    options=body.get("options")
+                    correct=body.get("correct")
+                    if not qid or not question or not isinstance(options,list) or len(options)<2 or not isinstance(correct,int) or not 0<=correct<len(options):
+                        self._json(400,{"error":"invalid_question_edit"}); return
+                    row=db.execute("SELECT question_json FROM practice_questions WHERE question_id=?",(qid,)).fetchone()
+                    if not row: self._json(404,{"error":"question_not_found"}); return
+                    try: q=json.loads(row["question_json"] or "{}")
+                    except Exception: q={}
+                    q.update({"question":question,"options":[str(x).strip() for x in options],"correct":correct,"explanation":str(body.get("explanation","")).strip()[:8000]})
+                    for key in ("source_question_id","book_tag","book_author","book_edition","chapter_tag","source_tag","tag"):
+                        if key in body:
+                            value=str(body.get(key) or "").strip()[:300]
+                            if value: q[key]=value
+                            else: q.pop(key,None)
+                    q.pop("answer_missing",None)
+                    cur=db.execute("UPDATE practice_questions SET question_json=? WHERE question_id=?",(json.dumps(q,ensure_ascii=False),qid))
+                    self._json(200,{"updated":cur.rowcount,"question_id":qid}); return
+                if action=="delete":
+                    qid=str(body.get("question_id","")).strip()[:80]
+                    if not qid: self._json(400,{"error":"question_id_required"}); return
+                    cur=db.execute("DELETE FROM practice_questions WHERE question_id=?",(qid,))
+                    self._json(200,{"deleted":cur.rowcount,"question_id":qid}); return
             self._json(400,{"error":"invalid_action"}); return
         if path == "/api/admin/practice-questions":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
@@ -10223,13 +10764,13 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             if body.get("manual_text") and not qs and isinstance(body.get("manual_text"),str):
                 raw_text=body.get("manual_text","")
                 qs = _parse_practice_question_text(raw_text)
+            extracted=""
             if body.get("file_base64"):
                 try:
                     raw=base64.b64decode(str(body.get("file_base64")),validate=True)
                     name=str(body.get("file_name","")).lower()
                     if name.endswith(".pdf"):
-                        if not HAS_PDF: raise ValueError("PDF support unavailable")
-                        reader=PyPDF2.PdfReader(BytesIO(raw)); extracted="\n".join(page.extract_text() or "" for page in reader.pages)
+                        extracted = extract_pdf_text(raw)
                         if not extracted.strip() and HAS_FITZ and HAS_OCR:
                             pdf=fitz.open(stream=raw,filetype="pdf"); parts=[]
                             for page in pdf:
@@ -10237,31 +10778,105 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                                 parts.append(pytesseract.image_to_string(img))
                             extracted="\n".join(parts)
                     elif name.endswith(".docx"):
-                        if not HAS_DOCX: raise ValueError("Word support unavailable")
-                        doc=docx.Document(BytesIO(raw)); extracted="\n".join(p.text for p in doc.paragraphs)
-                        for table in doc.tables:
-                            for row in table.rows: extracted+="\n"+" ".join(cell.text for cell in row.cells)
+                        extracted = extract_docx_text(raw)
+                    elif name.endswith(".json"):
+                        parsed=json.loads(raw.decode("utf-8-sig"))
+                        qs=parsed if isinstance(parsed,list) else parsed.get("questions",[])
+                        extracted=""
                     else: extracted=raw.decode("utf-8-sig",errors="replace")
-                    if not isinstance(qs,list) or not qs: 
+                    if not isinstance(qs,list) or not qs:
                         qs = _parse_practice_question_text(extracted)
                 except Exception as exc:
                     self._json(400,{"error":"file_import_failed","message":str(exc)[:180]}); return
+            ai_mode=str(body.get("ai_mode","")).strip().lower()
+            source_text=str(extracted or body.get("manual_text","") or "")
+            if ai_mode in ("extract","generate","book_generate"):
+                if ai_mode in ("extract","book_generate") and not source_text.strip():
+                    self._json(400,{"error":"source_file_required","message":"Upload a PDF or Word source first."}); return
+                active_ai_provider=ai_assistant_settings().get("active_provider")
+                if not active_ai_provider or not ai_provider_key(active_ai_provider):
+                    self._json(400,{"error":"generation_unavailable","message":"Choose an AI provider and save its API key in the Admin AI Provider Studio."}); return
+                existing_for_prompt=[]
+                with self._db() as db:
+                    for erow in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 5000").fetchall():
+                        try: existing_for_prompt.append(json.loads(erow["question_json"] or "{}"))
+                        except Exception: pass
+                for eq in quizzes.values():
+                    existing_for_prompt.extend(eq.get("questions",[]))
+                with self._db() as db:
+                    for test_row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC").fetchall():
+                        try: existing_for_prompt.extend(json.loads(test_row["data"] or "{}").get("questions",[]))
+                        except Exception: pass
+                try:
+                    provider_cfg=ai_provider_config("gemini") or {}
+                    client=genai.Client(api_key=ai_provider_key("gemini"))
+                    model_name=provider_cfg.get("model") or "gemini-4-hydrogen"
+                    if ai_mode=="extract":
+                        prompt=("Extract every MCQ that is actually present in the supplied PDF/Word text. "
+                            "Preserve wording, statements, matching lists, options, Question IDs and explanations. "
+                            "Do not create, rewrite, supplement or infer any question, answer or explanation. "
+                            "If the source has no answer key for a question, leave its answer missing. "
+                            "Return plain text blocks: Q1. question; A) option ...; Answer: A only when source proves it; "
+                            "Question ID: ... only if present; Explanation: ... only if present. "
+                            "Do not add a preface or any provider/model mention.\\nSOURCE:\\n"+source_text[:60000])
+                        response=client.models.generate_content(model=model_name,contents=prompt)
+                        extracted_text=(getattr(response,"text",None) or "").strip()
+                        qs=_parse_practice_question_text(extracted_text)
+                    else:
+                        count=max(1,min(100,int(body.get("question_count",20) or 20)))
+                        level=str(body.get("difficulty","Moderate"))[:30]
+                        formats=body.get("formats") if isinstance(body.get("formats"),list) else ["direct"]
+                        prompt=build_generation_prompt(topic,count,level,formats,
+                            source_text if ai_mode=="book_generate" else "",
+                            str(body.get("custom_prompt","")),existing_for_prompt)
+                        response=client.models.generate_content(model=model_name,contents=prompt)
+                        qs=validate_generated_questions(getattr(response,"text",None) or "",count)
+                except Exception as exc:
+                    logger.exception("Question Studio processing failed")
+                    self._json(400,{"error":"question_processing_failed","message":str(exc)[:220]}); return
             if tier not in ("public","premium") or not topic or not isinstance(qs,list) or not 1<=len(qs)<=1000 or qtype not in ("mcq","flashcard","truefalse","origin"):
                 self._json(400,{"error":"invalid_question_bank","hint":"Use question blocks with numbered questions, A-D options and Answer: A, or upload a JSON array."}); return
             if year not in (None,"") and (not isinstance(year,int) or year<1900 or year>2100):
                 self._json(400,{"error":"invalid_year"}); return
-            now=str(int(time.time())); saved=0
+            now=str(int(time.time())); saved=0; duplicate_skipped=0; missing_answer_count=0
+            book_tag=str(body.get("book_tag","")).strip()[:160]
+            book_author=str(body.get("book_author","")).strip()[:120]
+            book_edition=str(body.get("book_edition","")).strip()[:80]
+            chapter_tag=str(body.get("chapter_tag","")).strip()[:120]
+            source_tag=str(body.get("source_tag","")).strip()[:160]
             with self._db() as db:
+                existing=[]
+                for existing_row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
+                    try: existing.append(json.loads(existing_row["question_json"] or "{}"))
+                    except Exception: pass
+                for existing_quiz in quizzes.values():
+                    existing.extend(existing_quiz.get("questions",[]))
+                for test_row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC").fetchall():
+                    try: existing.extend(json.loads(test_row["data"] or "{}").get("questions",[]))
+                    except Exception: pass
                 for q in qs:
                     if not isinstance(q,dict) or not (q.get("question") or q.get("text") or q.get("front") or (qtype=="origin" and q.get("crop") and q.get("origin"))):
                         continue
                     if qtype=="truefalse" and not q.get("options"): q["options"]=["True","False"]
-                    if qtype in ("mcq","truefalse","origin") and (not isinstance(q.get("options"),list) or not q.get("options") or not isinstance(q.get("correct"),(int,list))):
+                    if qtype in ("mcq","truefalse","origin") and (not isinstance(q.get("options"),list) or not q.get("options")):
+                        continue
+                    if q.get("answer_missing") or not isinstance(q.get("correct"),(int,list)):
+                        missing_answer_count+=1
+                        continue
+                    if book_tag: q["book_tag"]=book_tag
+                    if book_author: q["book_author"]=book_author
+                    if book_edition: q["book_edition"]=book_edition
+                    if chapter_tag: q["chapter_tag"]=chapter_tag
+                    if source_tag: q["source_tag"]=source_tag
+                    duplicate, duplicate_ref, duplicate_score = is_duplicate(q, existing, threshold=0.90)
+                    if duplicate:
+                        duplicate_skipped+=1
                         continue
                     if qtype=="origin" and not (q.get("crop") and q.get("origin")): continue
                     db.execute("INSERT INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,topic,exam or None,int(year) if year not in (None,"") else None,qtype,json.dumps(q,ensure_ascii=False),now,tier,mark_golden))
                     saved+=1
-            self._json(201,{"saved":saved,"topic":topic,"question_type":qtype,"access_tier":tier,"is_golden":bool(mark_golden)}); return
+                    existing.append(q)
+            self._json(201,{"saved":saved,"topic":topic,"question_type":qtype,"access_tier":tier,"is_golden":bool(mark_golden),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"parsed_count":len(qs),"book_tag":book_tag,"chapter_tag":chapter_tag}); return
         if path == "/api/practice/complete":
             try:
                 score=int(body.get("score",0)); total=int(body.get("total",0))
@@ -10366,6 +10981,7 @@ async def setgeminikey_cmd(update, context):
 
 def main():
     """Render-safe startup: bind PORT first, then run Telegram polling."""
+    wait_for_staging_token = str(os.getenv("STAGING_WAIT_FOR_BOT_TOKEN", "")).strip().lower() in ("1", "true", "yes")
     # 1) Health server FIRST so Render detects an open port
     class HealthHandler(MiniAppHandler):
         db_path = DB_FILE
@@ -10377,7 +10993,7 @@ def main():
             if self.path.startswith("/api/") or self.path in ("/", "/app", "/assets/miniapp_leaf_crown.png", "/assets/chess.js"):
                 return MiniAppHandler.do_GET(self)
             ready = self.path.rstrip("/") == "/ready"
-            is_ready = bool(bot_username)
+            is_ready = bool(bot_username) or wait_for_staging_token
             status = 200 if (not ready or is_ready) else 503
             self.send_response(status)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -10389,7 +11005,7 @@ def main():
 
         def do_HEAD(self):
             ready = self.path.rstrip("/") == "/ready"
-            is_ready = bool(bot_username)
+            is_ready = bool(bot_username) or wait_for_staging_token
             self.send_response(200 if (not ready or is_ready) else 503)
             self.end_headers()
 
@@ -10408,7 +11024,27 @@ def main():
     # 2) Token check
     token = (BOT_TOKEN or "").strip()
     if not token:
+        if wait_for_staging_token:
+            logger.warning("STAGING_BOOTSTRAP: waiting for a dedicated staging BOT_TOKEN; Telegram polling is disabled.")
+            try:
+                while True:
+                    time.sleep(60)
+            except KeyboardInterrupt:
+                logger.info("STAGING_BOOTSTRAP: shutdown requested.")
+            return
         raise RuntimeError("BOT_TOKEN is empty. Set BOT_TOKEN in Render Environment Variables.")
+
+    # API-only staging mode: serve the Telegram Mini App API with the configured
+    # bot token, but never start getUpdates polling alongside the production bot.
+    disable_polling = str(os.getenv("DISABLE_TELEGRAM_POLLING", "")).strip().lower() in ("1", "true", "yes")
+    if disable_polling:
+        logger.warning("STAGING_API_ONLY: Telegram polling disabled; Mini App API remains available.")
+        try:
+            while True:
+                time.sleep(60)
+        except KeyboardInterrupt:
+            logger.info("STAGING_API_ONLY: shutdown requested.")
+        return
 
     # 3) Event loop for Python 3.10+ / 3.12 (fixes: no current event loop)
     try:
