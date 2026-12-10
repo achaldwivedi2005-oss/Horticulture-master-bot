@@ -57,6 +57,11 @@ from telegram.ext import (
 )
 from telegram.request import HTTPXRequest
 
+from question_studio import (
+    parse_question_text, extract_pdf_text, extract_docx_text,
+    build_generation_prompt, validate_generated_questions, is_duplicate,
+)
+
 # =========================================================
 # 📦 EXTERNAL DEPENDENCIES
 # =========================================================
@@ -9293,81 +9298,8 @@ def validate_init_data(raw, bot_token, max_age=86400):
 
 
 def _parse_practice_question_text(raw_text):
-    """Parse numbered PYQ/MCQ text exported from PDFs and Word documents."""
-    parsed = []
-    chunks = []
-    current = []
-    for raw_line in (raw_text or "").replace("\r", "\n").split("\n"):
-        line = raw_line.strip()
-        if not line:
-            continue
-        qstart = re.match(r"^(?:Q(?:uestion)?\s*)?(\d{1,4})\s*[).:-]\s*(.*)$", line, re.I)
-        if qstart:
-            if current:
-                chunks.append(current)
-            current = [qstart.group(2).strip()] if qstart.group(2).strip() else []
-        elif current:
-            current.append(line)
-    if current:
-        chunks.append(current)
-
-    promo = re.compile(
-        r"join horticulture master|whatsapp community|official platforms|google website|"
-        r"telegram channel|telegram group|scan the qr code|connect with horticulture master|"
-        r"exam preparation resources|stay connected with horticulture master|"
-        r"use the links below|study resources",
-        re.I,
-    )
-    for lines in chunks:
-        question_lines, options, explanation_lines = [], [], []
-        answer = None
-        source_id = None
-        in_explanation = False
-        for line in lines:
-            id_match = re.search(r"(?:question\s*id|qid)\s*[:#=-]\s*([A-Za-z0-9_-]+)", line, re.I)
-            answer_match = re.search(
-                r"(?:correct\s+answer|answer|ans)\s*[:=-]\s*(?:option\s*|choice\s*)?([1-4]|[A-D])\b",
-                line,
-                re.I,
-            )
-            if id_match:
-                source_id = id_match.group(1)
-            if answer_match:
-                token = answer_match.group(1).upper()
-                answer = int(token) - 1 if token.isdigit() else ord(token) - 65
-            if id_match or answer_match:
-                continue
-
-            exp_match = re.match(r"^(?:explanation|solution)\s*[:=-]\s*(.*)$", line, re.I)
-            if exp_match:
-                in_explanation = True
-                if exp_match.group(1).strip():
-                    explanation_lines.append(exp_match.group(1).strip())
-                continue
-            if promo.search(line):
-                continue
-
-            opt_match = re.match(r"^\(?([1-4])\)?\s*[).:-]?\s+(.+)$", line)
-            if opt_match:
-                option_text = re.sub(r"\s*[✓✔☑]\s*$", "", opt_match.group(2)).strip()
-                options.append(option_text)
-            elif in_explanation:
-                explanation_lines.append(line)
-            else:
-                question_lines.append(line)
-
-        question = " ".join(question_lines).strip()
-        if question and len(options) == 4 and answer is not None and 0 <= answer < 4:
-            item = {
-                "question": question,
-                "options": options,
-                "correct": answer,
-                "explanation": " ".join(explanation_lines).strip(),
-            }
-            if source_id:
-                item["source_question_id"] = source_id
-            parsed.append(item)
-    return parsed
+    """Shared robust parser for numbered PDF, Word and manual question layouts."""
+    return parse_question_text(raw_text).get("questions", [])
 
 
 
