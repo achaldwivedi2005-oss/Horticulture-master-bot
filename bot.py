@@ -10896,11 +10896,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         try: existing_for_prompt.extend(json.loads(test_row["data"] or "{}").get("questions",[]))
                         except Exception: pass
                 try:
-                    provider_cfg=ai_provider_config(active_ai_provider) or {}
-                    if provider_cfg.get("type") != "gemini":
-                        raise RuntimeError("The selected category provider is not Gemini-compatible in this import path yet. Choose Gemini for Question Bank / PYQ or use the AI-compatible provider in the Test Studio.")
-                    client=genai.Client(api_key=ai_provider_key(active_ai_provider))
-                    model_name=provider_cfg.get("model") or "gemini-4-hydrogen"
+
                     if ai_mode=="extract":
                         prompt=("Extract every MCQ that is actually present in the supplied PDF/Word text. "
                             "Preserve wording, statements, matching lists, options, Question IDs and explanations. "
@@ -10909,8 +10905,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                             "Return plain text blocks: Q1. question; A) option ...; Answer: A only when source proves it; "
                             "Question ID: ... only if present; Explanation: ... only if present. "
                             "Do not add a preface or any provider/model mention.\\nSOURCE:\\n"+source_text[:60000])
-                        response=client.models.generate_content(model=model_name,contents=prompt)
-                        extracted_text=(getattr(response,"text",None) or "").strip()
+                        extracted_text=sync_call_ai_provider(active_ai_provider,prompt,max_chars=60000).strip()
                         qs=_parse_practice_question_text(extracted_text)
                     else:
                         count=max(1,min(100,int(body.get("question_count",20) or 20)))
@@ -10919,8 +10914,8 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         prompt=build_generation_prompt(topic,count,level,formats,
                             source_text if ai_mode=="book_generate" else "",
                             str(body.get("custom_prompt","")),existing_for_prompt)
-                        response=client.models.generate_content(model=model_name,contents=prompt)
-                        qs=validate_generated_questions(getattr(response,"text",None) or "",count)
+                        generated_text=sync_call_ai_provider(active_ai_provider,prompt,max_chars=60000)
+                        qs=validate_generated_questions(generated_text,count)
                 except Exception as exc:
                     logger.exception("Question Studio processing failed")
                     self._json(400,{"error":"question_processing_failed","message":str(exc)[:220]}); return
