@@ -6084,6 +6084,38 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
                 await context.bot.send_message(chat_id, "❌ AI returned unparseable text. Try again.")
             return
 
+        # Never retain questions whose correct answer was not actually identified.
+        qs=[q for q in qs if isinstance(q,dict) and not q.get("answer_missing") and isinstance(q.get("correct"),int) and 0<=q.get("correct",-1)<len(q.get("options",[]))]
+        existing_questions=[]
+        for existing_quiz in quizzes.values():
+            existing_questions.extend(existing_quiz.get("questions",[]))
+        try:
+            with connect_database() as db:
+                for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 5000").fetchall():
+                    try: existing_questions.append(json.loads(row[0] or "{}"))
+                    except Exception: pass
+                for row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC LIMIT 2000").fetchall():
+                    try: existing_questions.extend(json.loads(row[0] or "{}").get("questions",[]))
+                    except Exception: pass
+        except Exception:
+            logger.exception("Could not load duplicate-check corpus")
+        unique_questions=[]; duplicate_count=0
+        for candidate in qs:
+            duplicate,_,_=is_duplicate(candidate,existing_questions,threshold=0.91)
+            if duplicate:
+                duplicate_count+=1
+                continue
+            unique_questions.append(candidate)
+            existing_questions.append(candidate)
+        qs=unique_questions
+        if not qs:
+            await context.bot.edit_message_text(
+                chat_id=chat_id,message_id=anim.message_id,
+                text="❌ No new questions remained after answer validation and duplicate checking.",
+                parse_mode="Markdown"
+            )
+            return
+
         # Attach relevant images sourced from Wikimedia Commons only when requested.
         image_count = 0
         if config.get("attach_photos"):
