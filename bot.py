@@ -1147,7 +1147,7 @@ def track_msg(uid, msg_id):
 
 TIMER_REGEX = re.compile(r"(?im)^(?:timer|time|duration)\s*[:\-]\s*(\d+)")
 EXP_REGEX = re.compile(r"(?im)^(?:explanation|exp|solution)\s*[:\-]?\s*(.*)", re.DOTALL)
-ANS_REGEX = re.compile(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*[:\-]?\s*[\(]?([a-e1-5])[\)]?(?:\s|$)")
+ANS_REGEX = re.compile(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*[:\-]?\s*(?:option\s*|choice\s*)?[\(]?([a-e1-5])[\)]?(?:\s|$)")
 OPT_MARKER_REGEX = re.compile(r"(?im)^options\s*[:\-]?\s*")
 OPT_MATCH_REGEX = re.compile(r"(?im)^([^a-zA-Z0-9\(\)]*)[\(]?([a-e1-5])[\)\.\-:]+\s+")
 
@@ -1783,6 +1783,22 @@ def parse_many(text):
         seen.add(key)
         deduped.append(q)
 
+    # Prefer the source-aware parser when it finds at least as many questions and
+    # resolves more answers (including separate answer-key tables and colored DOCX options).
+    try:
+        structured = parse_question_text(text)
+        structured_questions = structured.get("questions", [])
+        structured_answered = sum(1 for q in structured_questions if "correct" in q and not q.get("answer_missing"))
+        legacy_answered = sum(1 for q in deduped if "correct" in q and not q.get("answer_missing"))
+        if structured_questions and len(structured_questions) >= len(deduped) and structured_answered >= legacy_answered:
+            for index, question in enumerate(structured_questions):
+                if index < len(deduped):
+                    for key in ("tag","book_tag","chapter_tag","timer","image_index","photo","photo_source","photo_title","photo_credit","photo_license","photo_source_url"):
+                        if key in deduped[index] and key not in question:
+                            question[key] = deduped[index][key]
+            deduped = structured_questions
+    except Exception:
+        logger.exception("Source-aware question parser fallback failed")
     return deduped
 
 def build_question_photo_caption(question, caption):
