@@ -8899,6 +8899,31 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if data.startswith("eq_move_q|"):
+        try:
+            _,quiz_id,index,delta=data.split("|",3)
+            idx=int(index); step=int(delta)
+        except Exception:
+            await query.answer("Invalid question position.",show_alert=True); return
+        quiz=quizzes.get(quiz_id)
+        if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)): return
+        questions=quiz.get("questions",[])
+        target=idx+step
+        if idx<0 or idx>=len(questions) or target<0 or target>=len(questions):
+            await query.answer("This question is already at the edge.",show_alert=False); return
+        moved=questions.pop(idx); questions.insert(target,moved)
+        quiz["questions"]=questions
+        needs_save=True
+        await query.answer(f"Moved to position {target+1}.",show_alert=False)
+        await query.edit_message_text(
+            "✅ Question order saved. Open the refreshed list to confirm the new numbering.",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("📖 Refresh Question List",callback_data=f"eq_view_qs|{quiz_id}|{target//5}")],
+                [InlineKeyboardButton("🔙 Edit Quiz",callback_data=f"editquiz|{quiz_id}")]
+            ])
+        )
+        return
+
     if data.startswith("eq_view_qs|"):
         parts=data.split("|"); quiz_id=parts[1]; page=max(0,int(parts[2] or 0)) if len(parts)>2 else 0
         quiz=quizzes.get(quiz_id)
@@ -8918,8 +8943,12 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if q.get("explanation"): lines.append(f"💡 *Explanation:* {escape_markdown(str(q.get('explanation'))[:700])}")
             if q.get("source_question_id"): lines.append(f"🆔 *Question ID:* {escape_markdown(str(q.get('source_question_id')))}")
             if q.get("book_tag"): lines.append(f"📚 *Book:* {escape_markdown(str(q.get('book_tag')))}")
+            if q.get("book_author"): lines.append(f"✍️ *Author:* {escape_markdown(str(q.get('book_author')))}")
+            if q.get("book_edition"): lines.append(f"📕 *Edition:* {escape_markdown(str(q.get('book_edition')))}")
+            if q.get("chapter_tag"): lines.append(f"📖 *Chapter:* {escape_markdown(str(q.get('chapter_tag')))}")
+            if q.get("source_tag"): lines.append(f"🏷️ *Source:* {escape_markdown(str(q.get('source_tag')))}")
             lines.append("")
-            buttons.append([InlineKeyboardButton(f"✏️ Edit Q{idx+1}",callback_data=f"eq_edit_q|{quiz_id}|{idx}")])
+            buttons.append([InlineKeyboardButton("⬆️",callback_data=f"eq_move_q|{quiz_id}|{idx}|-1"),InlineKeyboardButton("⬇️",callback_data=f"eq_move_q|{quiz_id}|{idx}|1"),InlineKeyboardButton(f"✏️ Edit Q{idx+1}",callback_data=f"eq_edit_q|{quiz_id}|{idx}")])
         nav=[]
         if page>0: nav.append(InlineKeyboardButton("⬅️ Previous",callback_data=f"eq_view_qs|{quiz_id}|{page-1}"))
         if page<pages-1: nav.append(InlineKeyboardButton("Next ➡️",callback_data=f"eq_view_qs|{quiz_id}|{page+1}"))
