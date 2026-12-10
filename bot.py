@@ -8747,17 +8747,17 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # or line breaks cannot make Telegram reject the message edit.
         preview = []
         for i, question in enumerate(st["questions"][:8], 1):
-            question_text = str(question.get("question", "Question")).replace("\\n", " ").strip()
+            question_text = str(question.get("question", "Question")).replace("\n", " ").strip()
             if len(question_text) > 55:
                 question_text = question_text[:52] + "..."
             preview.append(f"{i}. {escape_markdown(question_text)}")
-        qlist = "\\n".join(preview)
+        qlist = "\n".join(preview)
         remaining = len(st["questions"]) - len(preview)
         if remaining > 0:
-            qlist += f"\\n... and {remaining} more"
+            qlist += f"\n... and {remaining} more"
         await query.edit_message_text(
-            f"✅ *{len(st['questions'])} Questions Ready*\\n\\n{qlist}\\n\\n"
-            f"You can still *Add More* or continue.\\n\\n"
+            f"✅ *{len(st['questions'])} Questions Ready*\n\n{qlist}\n\n"
+            f"You can still *Add More* or continue.\n\n"
             f"📊 Select *Difficulty Level* for this quiz:",
             parse_mode="Markdown",
             reply_markup=difficulty_menu()
