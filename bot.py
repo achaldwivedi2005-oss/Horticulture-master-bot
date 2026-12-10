@@ -1185,7 +1185,7 @@ def track_msg(uid, msg_id):
 
 TIMER_REGEX = re.compile(r"(?im)^(?:timer|time|duration)\s*[:\-]\s*(\d+)")
 EXP_REGEX = re.compile(r"(?im)^(?:explanation|exp|solution)\s*[:\-]?\s*(.*)", re.DOTALL)
-ANS_REGEX = re.compile(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*[:\-]?\s*(?:option\s*|choice\s*)?[\(]?([a-e1-5])[\)]?(?:\s|$)")
+ANS_REGEX = re.compile(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*(?:is\s*)?[:=\-\.]?\s*(?:option\s*|choice\s*)?[\(]?([a-e1-5])[\)]?(?:\s|$)")
 OPT_MARKER_REGEX = re.compile(r"(?im)^options\s*[:\-]?\s*")
 OPT_MATCH_REGEX = re.compile(r"(?im)^([^a-zA-Z0-9\(\)]*)[\(]?([a-e1-5])[\)\.\-:]+\s+")
 
@@ -1652,7 +1652,7 @@ def parse_question(block):
         ans_str = ans_match.group(1).lower().strip()
         mapping = {"a": 0, "b": 1, "c": 2, "d": 3, "e": 4, "1": 0, "2": 1, "3": 2, "4": 3, "5": 4}
         answer_idx = mapping.get(ans_str, -1)
-        block = re.sub(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*[:\-]?\s*[\(]?[a-e1-5][\)]?(?:\s|$)", "", block).strip()
+        block = re.sub(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*(?:is\s*)?[:=\-\.]?\s*(?:option\s*|choice\s*)?[\(]?[a-e1-5][\)]?(?:\s|$)", "", block).strip()
     lines = block.split('\n')
     block = '\n'.join([l for l in lines if not re.match(r"(?im)^(?:question\s*id.*)$", l.strip())])
     options = []
@@ -4615,27 +4615,38 @@ async def _message_handler_impl(update: Update, context: ContextTypes.DEFAULT_TY
             track_msg(uid, m.message_id)
             return
         elif st["mode"] == "questions":
-            room = MAX_QUESTIONS - len(st.get("questions", []))
-            qs = qs[:room]
-            st["questions"].extend(qs)
-            preview = ""
-            start_i = max(0, len(st["questions"]) - 5)
-            for i, q in enumerate(st["questions"][start_i:], start_i + 1):
-                preview += f"{i}. {q['question'][:70]}{'...' if len(q['question'])>70 else ''}\n"
-            rem_btns = []
-            for i in range(max(1, len(st["questions"]) - 2), len(st["questions"]) + 1):
-                rem_btns.append(InlineKeyboardButton(f"🗑 Q{i}", callback_data=f"rem_q|{i-1}"))
-            kb_rows = list(question_menu().inline_keyboard)
-            if rem_btns:
-                kb_rows.append(rem_btns)
-            m = await message.reply_text(
-                f"⚡ *Questions Added!*\n\n➕ Added: {len(qs)}\n📚 Total: *{len(st['questions'])}*\n\n"
-                f"*Recent:*\n{preview}\nUse 🗑 to remove, or continue.",
-                parse_mode="Markdown",
-                reply_markup=InlineKeyboardMarkup(kb_rows)
+            room = max(0, MAX_QUESTIONS - len(st.get("questions", [])))
+            accepted = qs[:room]
+            overflow = len(qs) - len(accepted)
+            st["questions"].extend(accepted)
+            st["_upload_message_count"] = int(st.get("_upload_message_count", 0)) + 1
+            st["_upload_accepted_count"] = int(st.get("_upload_accepted_count", 0)) + len(accepted)
+            message_count = st["_upload_message_count"]
+            total_count = len(st["questions"])
+            logger.info(
+                "QUESTION_UPLOAD: uid=%s message_id=%s parsed=%s accepted=%s total=%s mode=questions",
+                uid, message.message_id, len(qs), len(accepted), total_count
             )
-            st.setdefault("chat_msgs", []).append(m.message_id)
-            track_msg(uid, m.message_id)
+            # Avoid sending one bot reply for every incoming MCQ. Telegram rate-limits
+            # rapid outbound messages; acknowledge the first and then every fifth.
+            if message_count == 1 or message_count % 5 == 0 or overflow:
+                preview = ""
+                start_i = max(0, total_count - 5)
+                for i, q in enumerate(st["questions"][start_i:], start_i + 1):
+                    preview += f"{i}. {q['question'][:70]}{'...' if len(q['question'])>70 else ''}\n"
+                rem_btns = []
+                for i in range(max(1, total_count - 2), total_count + 1):
+                    rem_btns.append(InlineKeyboardButton(f"🗑 Q{i}", callback_data=f"rem_q|{i-1}"))
+                kb_rows = list(question_menu().inline_keyboard)
+                if rem_btns:
+                    kb_rows.append(rem_btns)
+                status = f"⚡ *Questions Added!*\n\n➕ Added in latest message: {len(accepted)}\n📚 Total collected: *{total_count}*"
+                if overflow:
+                    status += f"\n⚠️ Limit reached. {overflow} question(s) from this message were not added."
+                status += f"\n\n*Recent:*\n{preview}\nUse 🗑 to remove, or continue."
+                m = await message.reply_text(status, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb_rows))
+                st.setdefault("chat_msgs", []).append(m.message_id)
+                track_msg(uid, m.message_id)
             return
 
 async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
