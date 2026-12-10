@@ -10259,6 +10259,96 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 cur=db.execute("UPDATE mock_tests SET status=?,updated_at=? WHERE test_id=? AND status IN ('draft','published','upcoming','active')",(status,now,test_id))
                 if cur.rowcount!=1: self._json(404,{"error":"test_not_found"}); return
             self._json(200,{"test_id":test_id,"status":status}); return
+        if path == "/api/admin/question-export":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            fmt=str(body.get("format","pdf")).lower(); target=str(body.get("target","private")); topic=str(body.get("topic","")).strip()[:80]; test_id=str(body.get("test_id","")).strip(); quiz_id=str(body.get("quiz_id","")).strip()
+            if fmt not in ("pdf","word") or not BOT_TOKEN: self._json(400,{"error":"export_unavailable"}); return
+            title="Question Bank"; questions=[]
+            if test_id:
+                with self._db() as db:
+                    row=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
+                if not row: self._json(404,{"error":"test_not_found"}); return
+                data=json.loads(row["data"] or "{}"); title=str(data.get("title") or "Test Series"); questions=data.get("questions",[])
+            elif topic:
+                with self._db() as db:
+                    rows=db.execute("SELECT question_json FROM practice_questions WHERE topic=? AND question_type='mcq' ORDER BY created_at ASC LIMIT 1000",(topic,)).fetchall()
+                title=topic
+                for row in rows:
+                    try: questions.append(json.loads(row["question_json"] or "{}"))
+                    except Exception: pass
+            elif quiz_id:
+                quiz=quizzes.get(quiz_id)
+                if not quiz: self._json(404,{"error":"quiz_not_found"}); return
+                title=str(quiz.get("topic") or "Quiz"); questions=quiz.get("questions",[])
+            else:
+                self._json(400,{"error":"select_question_set"}); return
+            if not questions: self._json(400,{"error":"no_questions"}); return
+            if target=="private": destination=str(uid)
+            elif target=="channel": destination=CHANNEL_USERNAME
+            else:
+                if target not in saved_groups: self._json(404,{"error":"group_not_found"}); return
+                destination=str(target)
+            try:
+                output=BytesIO()
+                safe_title=re.sub(r"[^A-Za-z0-9_-]+","_",title)[:50] or "Questions"
+                if fmt=="word":
+                    if not HAS_DOCX: raise ValueError("MS Word export is unavailable")
+                    document=docx.Document()
+                    document.add_heading("Horticulture Master",0)
+                    document.add_heading(title,1)
+                    document.add_paragraph("Question Bank · Total Questions: "+str(len(questions)))
+                    for index,q in enumerate(questions,1):
+                        document.add_heading("Q"+str(index)+". "+str(q.get("question") or q.get("text") or ""),2)
+                        if q.get("source_question_id"): document.add_paragraph("Question ID: "+str(q["source_question_id"]))
+                        for oi,opt in enumerate(q.get("options",[])):
+                            document.add_paragraph(chr(65+oi)+". "+str(opt))
+                        correct=q.get("correct",q.get("answer"))
+                        if isinstance(correct,int): answer=chr(65+correct) if 0<=correct<len(q.get("options",[])) else "Not set"
+                        elif isinstance(correct,list): answer=", ".join(chr(65+x) for x in correct if isinstance(x,int) and 0<=x<len(q.get("options",[]))) or "Not set"
+                        else: answer=str(correct or "Not set")
+                        p=document.add_paragraph(); p.add_run("Correct Answer: ").bold=True; p.add_run(answer)
+                        if q.get("explanation"):
+                            p=document.add_paragraph(); p.add_run("Explanation: ").bold=True; p.add_run(str(q["explanation"]))
+                        if q.get("book_tag"): document.add_paragraph("Source: "+str(q["book_tag"])+((" · "+str(q.get("chapter_tag"))) if q.get("chapter_tag") else ""))
+                    document.save(output); filename=safe_title+"_Question_Bank.docx"; mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                else:
+                    if not HAS_REPORTLAB: raise ValueError("PDF export is unavailable")
+                    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, KeepTogether
+                    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+                    from reportlab.lib.pagesizes import A4
+                    from reportlab.lib import colors
+                    from xml.sax.saxutils import escape
+                    styles=getSampleStyleSheet(); styles.add(ParagraphStyle(name="HMQuestion",parent=styles["Heading3"],spaceBefore=10,spaceAfter=5))
+                    styles.add(ParagraphStyle(name="HMAnswer",parent=styles["BodyText"],textColor=colors.darkgreen,spaceAfter=4))
+                    story=[Paragraph("HORTICULTURE MASTER",styles["Title"]),Paragraph(escape(title),styles["Heading1"]),Paragraph("Question Bank · Total Questions: "+str(len(questions)),styles["BodyText"]),Spacer(1,12)]
+                    for index,q in enumerate(questions,1):
+                        block=[Paragraph("Q"+str(index)+". "+escape(str(q.get("question") or q.get("text") or "")),styles["HMQuestion"])]
+                        if q.get("source_question_id"): block.append(Paragraph("Question ID: "+escape(str(q["source_question_id"])),styles["Italic"]))
+                        for oi,opt in enumerate(q.get("options",[])): block.append(Paragraph(chr(65+oi)+". "+escape(str(opt)),styles["BodyText"]))
+                        correct=q.get("correct",q.get("answer"))
+                        if isinstance(correct,int): answer=chr(65+correct) if 0<=correct<len(q.get("options",[])) else "Not set"
+                        elif isinstance(correct,list): answer=", ".join(chr(65+x) for x in correct if isinstance(x,int) and 0<=x<len(q.get("options",[]))) or "Not set"
+                        else: answer=str(correct or "Not set")
+                        block.append(Paragraph("<b>Correct Answer:</b> "+escape(answer),styles["HMAnswer"]))
+                        if q.get("explanation"): block.append(Paragraph("<b>Explanation:</b> "+escape(str(q["explanation"])),styles["BodyText"]))
+                        if q.get("book_tag"): block.append(Paragraph("<i>Source:</i> "+escape(str(q["book_tag"])+((" · "+str(q.get("chapter_tag"))) if q.get("chapter_tag") else "")),styles["Italic"]))
+                        story.append(KeepTogether(block))
+                    SimpleDocTemplate(output,pagesize=A4,title=title).build(story); filename=safe_title+"_Question_Bank.pdf"; mime="application/pdf"
+                boundary="----HorticultureMaster"+uuid.uuid4().hex
+                parts=[]
+                def field(name,value):
+                    parts.append(("--"+boundary+"\\r\\nContent-Disposition: form-data; name=\\""+name+"\\"\\r\\n\\r\\n"+str(value)+"\\r\\n").encode())
+                field("chat_id",destination)
+                field("caption","Horticulture Master · "+title+" · "+str(len(questions))+" Questions")
+                parts.append(("--"+boundary+"\\r\\nContent-Disposition: form-data; name=\\"document\\"; filename=\\""+filename+"\\"\\r\\nContent-Type: "+mime+"\\r\\n\\r\\n").encode()+output.getvalue()+b"\\r\\n")
+                parts.append(("--"+boundary+"--\\r\\n").encode())
+                request=urllib.request.Request("https://api.telegram.org/bot"+BOT_TOKEN+"/sendDocument",data=b"".join(parts),headers={"Content-Type":"multipart/form-data; boundary="+boundary})
+                with urllib.request.urlopen(request,timeout=35) as response: telegram_result=json.loads(response.read().decode("utf-8"))
+                if not telegram_result.get("ok"): raise ValueError(str(telegram_result.get("description") or "Telegram delivery failed"))
+                self._json(200,{"sent":True,"format":fmt,"target":target,"questions":len(questions),"filename":filename}); return
+            except Exception as exc:
+                logger.exception("Question bank export failed")
+                self._json(400,{"error":"export_failed","message":str(exc)[:180]}); return
         if path == "/api/admin/practice-questions/manage":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             action=str(body.get("action",""))
