@@ -211,7 +211,7 @@ class _PostgresCursor:
             if match:
                 table = match.group(1)
                 columns = [item.strip().strip('"').strip(chr(96)) for item in match.group(2).split(",")]
-                pk_map = {"users":"uid","quizzes":"quiz_id","groups":"gid","active_sessions":"sid","active_polls":"poll_id","premium":"uid","system":"key"}
+                pk_map = {"users":"uid","quizzes":"quiz_id","groups":"gid","active_sessions":"sid","active_polls":"poll_id","premium":"uid","system":"key","practice_questions":"question_id"}
                 pk = pk_map.get(table)
                 if not pk or pk not in columns:
                     raise RuntimeError("Unsupported INSERT OR REPLACE table in PostgreSQL adapter: " + table)
