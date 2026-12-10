@@ -129,6 +129,38 @@ Answer: C
         self.assertEqual(q["correct"], 2)
         self.assertIn("Statement four", q["question"])
 
+    def test_lettered_stem_lists_before_choose_instruction_are_not_options(self):
+        raw = """Q9. Which diseases are favoured by acidic soils?
+A. Bacterial wilt of potato
+B. Common scab of potato
+C. Take all of wheat
+D. Clubroot of cabbage
+E. Cotton wilt
+Choose the correct answer from the options given below:
+(1) B and C only
+(2) A and D only
+(3) A, D and E only
+(4) B and E only
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(len(q["options"]), 4)
+        self.assertIn("Cotton wilt", q["question"])
+        self.assertEqual(q["options"][2], "A, D and E only")
+
+    def test_inline_lettered_stem_list_before_choose_instruction_is_not_an_option(self):
+        raw = """Q14. Arrange the apple root stocks according to vigour.
+A. M.9 B. M.27 C. M.111 D. Morton 793
+Choose the correct answer from the options given below:
+(1) A, B, C, D
+(2) B, A, C, D
+(3) C, D, B, A
+(4) D, C, A, B
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(len(q["options"]), 4)
+        self.assertIn("M.111", q["question"])
+        self.assertEqual(q["options"][1], "B, A, C, D")
+
     def test_prime_statement_questions_without_choose_line_keep_a_to_d_options(self):
         raw = """Q4. Statement 1: Guava is predominantly self-pollinated.
 Statement 2: Seedless cultivars are autotriploids.
