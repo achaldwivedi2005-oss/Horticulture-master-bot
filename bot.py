@@ -6125,9 +6125,30 @@ def sync_generate_pdf_question_bank(quiz):
         logger.error("PDF question bank generation failed: %s", exc)
         return None
 
+def is_shared_document_destination(chat_id):
+    """True for a registered group or the configured broadcast channel."""
+    target = str(chat_id)
+    return target == str(CHANNEL_USERNAME) or target in {str(gid) for gid in saved_groups}
+
+
+def document_share_keyboard(filename, chat_id):
+    # Keep forwarding controls in private admin chat only; never publish them
+    # alongside the file in a group or channel.
+    if is_shared_document_destination(chat_id):
+        return None
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("📢 Forward to Groups", callback_data=f"fw_doc|{filename}")],
+        [InlineKeyboardButton("📢 Forward to Channel", callback_data=f"fw_doc_ch|{filename}")]
+    ])
+
+
+def document_error_chat(chat_id):
+    return ADMIN_ID if is_shared_document_destination(chat_id) else chat_id
+
+
 async def generate_word_doc(quiz, context, chat_id):
     if not HAS_DOCX:
-        await context.bot.send_message(chat_id, "❌ DOCX support missing.")
+        await context.bot.send_message(document_error_chat(chat_id), "❌ DOCX support missing.")
         return
     # Do not post temporary progress/status messages in a destination group or channel.
     # The generated document is sent as the only visible post in shared destinations.
@@ -6150,21 +6171,18 @@ async def generate_word_doc(quiz, context, chat_id):
             context, chat_id, document=output, filename=filename,
             caption=f"📄 *Question Bank*\n\n📚 Category: *{escape_markdown(cat)}*\n📌 Topic: *{escape_markdown(top)}*",
             parse_mode="Markdown",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("📢 Forward to Groups", callback_data=f"fw_doc|{filename}")],
-                [InlineKeyboardButton("📢 Forward to Channel", callback_data=f"fw_doc_ch|{filename}")]
-            ])
+            reply_markup=document_share_keyboard(filename, chat_id)
         )
     else:
-        await context.bot.send_message(chat_id, "❌ Failed to generate MS Word file.")
+        await context.bot.send_message(document_error_chat(chat_id), "❌ Failed to generate MS Word file.")
 
 async def generate_pdf_question_bank(quiz, context, chat_id):
     if not HAS_REPORTLAB:
-        await context.bot.send_message(chat_id, "PDF export requires reportlab. Install the updated requirements.txt.")
+        await context.bot.send_message(document_error_chat(chat_id), "PDF export requires reportlab. Install the updated requirements.txt.")
         return
     result = await asyncio.to_thread(sync_generate_pdf_question_bank, quiz)
     if not result:
-        await context.bot.send_message(chat_id, "Could not generate the PDF question bank.")
+        await context.bot.send_message(document_error_chat(chat_id), "Could not generate the PDF question bank.")
         return
     topic = re.sub(r"\W+", "_", quiz.get("topic", "Questions"))[:32]
     filename = f"HMP_QBank_{topic}.pdf"
@@ -6176,10 +6194,7 @@ async def generate_pdf_question_bank(quiz, context, chat_id):
         filename=filename,
         caption=f"📕 *PDF Question Bank*\n\n📚 Category: *{escape_markdown(cat)}*\n📌 Topic: *{escape_markdown(top)}*",
         parse_mode="Markdown",
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("📢 Forward to Groups", callback_data=f"fw_doc|{filename}")],
-            [InlineKeyboardButton("📢 Forward to Channel", callback_data=f"fw_doc_ch|{filename}")]
-        ])
+        reply_markup=document_share_keyboard(filename, chat_id)
     )
 
 # =========================================================
