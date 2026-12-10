@@ -8909,12 +8909,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)): return
         questions=quiz.get("questions",[])
         target=idx+step
-        if idx<0 or idx>=len(questions) or target<0 or target>=len(questions):
-            await query.answer("This question is already at the edge.",show_alert=False); return
+        if idx<0 or idx>=len(questions) or target<0 or target>=len(questions): return
         moved=questions.pop(idx); questions.insert(target,moved)
         quiz["questions"]=questions
         needs_save=True
-        await query.answer(f"Moved to position {target+1}.",show_alert=False)
         await query.edit_message_text(
             "✅ Question order saved. Open the refreshed list to confirm the new numbering.",
             reply_markup=InlineKeyboardMarkup([
