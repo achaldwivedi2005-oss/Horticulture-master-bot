@@ -9016,7 +9016,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         item["correct"] = answer
         item.pop("answer_missing", None)
-        global needs_save
         needs_save = True
         await save_db_sync()
         remaining = quiz_missing_answer_numbers(quiz)
