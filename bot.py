@@ -10083,16 +10083,41 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             missing_answers=sum(1 for q in questions if isinstance(q,dict) and (q.get("answer_missing") or "correct" not in q))
             if missing_answers:
                 self._json(400,{"error":"missing_correct_answers","missing_answers":missing_answers,"message":"Some imported questions have no answer key. Correct them in the source and upload again; no default answer was assigned."}); return
+            book_tag=str(body.get("book_tag","")).strip()[:160]; chapter_tag=str(body.get("chapter_tag","")).strip()[:120]
+            for q in questions:
+                if isinstance(q,dict):
+                    if book_tag: q["book_tag"]=book_tag
+                    if chapter_tag: q["chapter_tag"]=chapter_tag
+            existing_questions=[]
+            with self._db() as db:
+                for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 5000").fetchall():
+                    try: existing_questions.append(json.loads(row["question_json"] or "{}"))
+                    except Exception: pass
+                for row in db.execute("SELECT test_id,data FROM mock_tests WHERE test_id<>? ORDER BY updated_at DESC LIMIT 2000",(str(body.get("test_id","")),)).fetchall():
+                    try: existing_questions.extend(json.loads(row["data"] or "{}").get("questions",[]))
+                    except Exception: pass
+            for qz in quizzes.values(): existing_questions.extend(qz.get("questions",[]))
+            duplicate_skipped=0; unique_questions=[]
+            for q in questions:
+                duplicate,_,_=is_duplicate(q,existing_questions,threshold=0.93)
+                if duplicate: duplicate_skipped+=1
+                else:
+                    unique_questions.append(q); existing_questions.append(q)
+            questions=unique_questions
+            if not questions: self._json(400,{"error":"all_questions_duplicate","duplicate_skipped":duplicate_skipped}); return
             for q in questions:
                 if not isinstance(q,dict) or not q.get("options") or not isinstance(q.get("correct"),(int,list)): self._json(400,{"error":"invalid_question"}); return
-            now=str(int(time.time())); tid=str(body.get("test_id") or "")
-            if path.endswith("/update") and duration is None:
+            now=str(int(time.time())); tid=str(body.get("test_id") or ""); existing_data={}
+            if path.endswith("/update"):
                 with self._db() as db:
-                    existing=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(str(body.get("test_id","")),)).fetchone()
-                if not existing: self._json(404,{"error":"test_not_found"}); return
-                duration=int(json.loads(existing["data"] or "{}").get("duration_minutes",120) or 120)
+                    existing_row=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(tid,)).fetchone()
+                if not existing_row: self._json(404,{"error":"test_not_found"}); return
+                existing_data=json.loads(existing_row["data"] or "{}")
+                if duration is None: duration=int(existing_data.get("duration_minutes",120) or 120)
             if duration is None: duration=120
-            data={"title":title,"questions":questions,"duration_minutes":duration,"test_type":kind,"series_category":category,"access_tier":access_tier,"marking":{"correct":float(marking.get("correct",4)),"incorrect":max(0,float(marking.get("incorrect",1)))}}
+            data=existing_data
+            data.update({"title":title,"questions":questions,"duration_minutes":duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
+            data["marking"]={"correct":float(marking.get("correct",data.get("marking",{}).get("correct",4))),"incorrect":max(0,float(marking.get("incorrect",data.get("marking",{}).get("incorrect",1))))}
             with self._db() as db:
                 if path.endswith("/update"):
                     db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),now,tid))
