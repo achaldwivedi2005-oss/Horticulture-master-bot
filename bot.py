@@ -4506,10 +4506,10 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             for existing_quiz in quizzes.values(): existing_questions.extend(existing_quiz.get("questions",[]))
             try:
                 with connect_database() as db:
-                    for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 5000").fetchall():
+                    for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
                         try: existing_questions.append(json.loads(row[0] or "{}"))
                         except Exception: pass
-                    for row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC LIMIT 2000").fetchall():
+                    for row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC").fetchall():
                         try: existing_questions.extend(json.loads(row[0] or "{}").get("questions",[]))
                         except Exception: pass
             except Exception:
@@ -6156,10 +6156,10 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
             existing_questions.extend(existing_quiz.get("questions",[]))
         try:
             with connect_database() as db:
-                for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 5000").fetchall():
+                for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
                     try: existing_questions.append(json.loads(row[0] or "{}"))
                     except Exception: pass
-                for row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC LIMIT 2000").fetchall():
+                for row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC").fetchall():
                     try: existing_questions.extend(json.loads(row[0] or "{}").get("questions",[]))
                     except Exception: pass
         except Exception:
@@ -9908,7 +9908,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             for x in qs:
                 item=sets.get(x["topic"])
                 if item is not None and "questions" not in item: item["questions"]=[]
-                if item is not None and len(item["questions"])<250:
+                if item is not None:
                     try: q=json.loads(x["question_json"] or "{}")
                     except Exception: q={}
                     item["questions"].append({"id":x["question_id"],"text":str(q.get("question") or q.get("text") or q.get("front") or "")[:180],"is_golden":bool(x["is_golden"]),"question":q})
@@ -10258,10 +10258,10 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 if source_tag: q["source_tag"]=source_tag
             existing_questions=[]
             with self._db() as db:
-                for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 5000").fetchall():
+                for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
                     try: existing_questions.append(json.loads(row["question_json"] or "{}"))
                     except Exception: pass
-                for row in db.execute("SELECT test_id,data FROM mock_tests WHERE test_id<>? ORDER BY updated_at DESC LIMIT 2000",(str(body.get("test_id","")),)).fetchall():
+                for row in db.execute("SELECT test_id,data FROM mock_tests WHERE test_id<>? ORDER BY updated_at DESC",(str(body.get("test_id","")),)).fetchall():
                     try: existing_questions.extend(json.loads(row["data"] or "{}").get("questions",[]))
                     except Exception: pass
             for qz in quizzes.values(): existing_questions.extend(qz.get("questions",[]))
@@ -10385,7 +10385,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 data=json.loads(row["data"] or "{}"); title=str(data.get("title") or "Test Series"); questions=data.get("questions",[])
             elif topic:
                 with self._db() as db:
-                    rows=db.execute("SELECT question_json FROM practice_questions WHERE topic=? AND question_type='mcq' ORDER BY created_at ASC LIMIT 1000",(topic,)).fetchall()
+                    rows=db.execute("SELECT question_json FROM practice_questions WHERE topic=? AND question_type='mcq' ORDER BY created_at ASC",(topic,)).fetchall()
                 title=topic
                 for row in rows:
                     try: questions.append(json.loads(row["question_json"] or "{}"))
@@ -10571,7 +10571,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 for eq in quizzes.values():
                     existing_for_prompt.extend(eq.get("questions",[]))
                 with self._db() as db:
-                    for test_row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC LIMIT 2000").fetchall():
+                    for test_row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC").fetchall():
                         try: existing_for_prompt.extend(json.loads(test_row["data"] or "{}").get("questions",[]))
                         except Exception: pass
                 try:
@@ -10613,12 +10613,12 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             source_tag=str(body.get("source_tag","")).strip()[:160]
             with self._db() as db:
                 existing=[]
-                for existing_row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 5000").fetchall():
+                for existing_row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
                     try: existing.append(json.loads(existing_row["question_json"] or "{}"))
                     except Exception: pass
                 for existing_quiz in quizzes.values():
                     existing.extend(existing_quiz.get("questions",[]))
-                for test_row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC LIMIT 2000").fetchall():
+                for test_row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC").fetchall():
                     try: existing.extend(json.loads(test_row["data"] or "{}").get("questions",[]))
                     except Exception: pass
                 for q in qs:
