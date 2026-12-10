@@ -9659,7 +9659,48 @@ async function togglePracticeSetQuestions(topic){
   }).join("")||'<p class="muted">No questions match this book filter.</p>';
  }catch(e){alert(e.message)}
 }
-async function movePracticeSetQuestion(topic,index,delta){let set=(window.hmPracticeSets||[]).find(x=>x.topic===topic);if(!set)return;let items=(set.questions||[]).slice(),from=Number(index),to=from+Number(delta);if(to<0||to>=items.length)return;let item=items.splice(from,1)[0];items.splice(to,0,item);try{await api("/api/admin/practice-questions/manage",{action:"reorder",topic:topic,question_ids:items.map(x=>x.id)});await loadPracticeSetAdmin();await togglePracticeSetQuestions(topic)}catch(e){alert(e.message)}}
+async function bulkEditPracticeQuestions(topic){
+ let container=document.getElementById("questions_"+topic.replace(/[^a-z0-9]/gi,'_'));
+ if(!container)return;
+ let ids=Array.from(container.querySelectorAll(".practice-bulk:checked")).map(x=>x.dataset.id).filter(Boolean);
+ if(!ids.length){alert("Select at least one question first.");return}
+ let answer=prompt("Set the correct option for ALL selected questions (A-D). Leave blank to keep existing answers.","");
+ if(answer===null)return;
+ let explanation=prompt("New explanation for all selected questions (blank keeps existing explanations).","");
+ if(explanation===null)return;
+ let book=prompt("Book/source title (blank keeps existing values).","");
+ if(book===null)return;
+ let author=prompt("Book author (blank keeps existing values).","");
+ if(author===null)return;
+ let edition=prompt("Book edition (blank keeps existing values).","");
+ if(edition===null)return;
+ let chapter=prompt("Chapter (blank keeps existing values).","");
+ if(chapter===null)return;
+ let source=prompt("Source tag (blank keeps existing values).","");
+ if(source===null)return;
+ let body={action:"bulk_edit",topic:topic,question_ids:ids};
+ if(answer.trim()){
+  let correct=answer.trim().toUpperCase().charCodeAt(0)-65;
+  if(!Number.isInteger(correct)||correct<0||correct>3){alert("Enter a valid option letter A-D.");return}
+  body.correct=correct;
+ }
+ if(explanation.trim())body.explanation=explanation.trim();
+ if(book.trim())body.book_tag=book.trim();
+ if(author.trim())body.book_author=author.trim();
+ if(edition.trim())body.book_edition=edition.trim();
+ if(chapter.trim())body.chapter_tag=chapter.trim();
+ if(source.trim())body.source_tag=source.trim();
+ if(Object.keys(body).length===3&&!Object.prototype.hasOwnProperty.call(body,"correct")&&!Object.prototype.hasOwnProperty.call(body,"explanation")){
+  alert("Enter at least one bulk change.");return
+ }
+ try{
+  let result=await api("/api/admin/practice-questions/manage",body);
+  alert("Updated "+result.updated+" selected questions.");
+  await loadPracticeSetAdmin();
+  await togglePracticeSetQuestions(topic);
+ }catch(e){alert(e.message)}
+}
+async function movePracticeSetQuestion(topic,qid,delta){let set=(window.hmPracticeSets||[]).find(x=>x.topic===topic);if(!set)return;let items=(set.questions||[]).slice(),from=items.findIndex(x=>x.id===qid),to=from+Number(delta);if(from<0||to<0||to>=items.length)return;let item=items.splice(from,1)[0];items.splice(to,0,item);let filter=document.getElementById("bookfilter_"+topic.replace(/[^a-z0-9]/gi,'_'))?.value||"";try{await api("/api/admin/practice-questions/manage",{action:"reorder",topic:topic,question_ids:items.map(x=>x.id)});await loadPracticeSetAdmin();let selector=document.getElementById("bookfilter_"+topic.replace(/[^a-z0-9]/gi,'_'));if(selector)selector.value=filter;await togglePracticeSetQuestions(topic)}catch(e){alert(e.message)}}
 async function editPracticeQuestion(id){try{let d=await api("/api/admin/practice-sets"),q=null;for(let s of d.sets||[]){q=(s.questions||[]).find(x=>x.id===id);if(q)break}if(!q)return;let v=q.question||{},question=prompt("Question text",v.question||"");if(question===null)return;let options=prompt("Options (one per line)",(v.options||[]).join("\n"));if(options===null)return;let answer=prompt("Correct option letter (A, B, C...)",Number.isInteger(v.correct)?String.fromCharCode(65+v.correct):"");if(answer===null)return;let explanation=prompt("Explanation",v.explanation||"");if(explanation===null)return;let sourceQuestionId=prompt("Source Question ID",v.source_question_id||"");if(sourceQuestionId===null)return;let book=prompt("Book / source title",v.book_tag||"");if(book===null)return;let author=prompt("Book author",v.book_author||"");if(author===null)return;let edition=prompt("Book edition",v.book_edition||"");if(edition===null)return;let chapter=prompt("Chapter",v.chapter_tag||"");if(chapter===null)return;let sourceTag=prompt("Source tag",v.source_tag||"");if(sourceTag===null)return;let opts=options.split("\n").map(x=>x.trim()).filter(Boolean),correct=answer.trim().toUpperCase().charCodeAt(0)-65;if(!Number.isInteger(correct)||correct<0||correct>=opts.length||opts.length<2)throw new Error("Select a valid correct answer and check the options.");await api("/api/admin/practice-questions/manage",{action:"edit",question_id:id,question:question,options:opts,correct:correct,explanation:explanation,source_question_id:sourceQuestionId,book_tag:book,book_author:author,book_edition:edition,chapter_tag:chapter,source_tag:sourceTag});loadPracticeSetAdmin()}catch(e){alert(e.message)}}
 async function deletePracticeQuestion(id){if(!confirm("Delete this question permanently?"))return;try{await api("/api/admin/practice-questions/manage",{action:"delete",question_id:id});loadPracticeSetAdmin()}catch(e){alert(e.message)}}
 async function setGoldenQuestion(id,golden){try{await api("/api/admin/practice-questions/manage",{action:"question",question_id:id,is_golden:golden});loadPracticeSetAdmin()}catch(e){alert(e.message)}}
