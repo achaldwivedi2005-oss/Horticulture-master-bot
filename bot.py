@@ -358,6 +358,8 @@ HISTORY_PAGE_SIZE = 10
 IST_TZ = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 
 creation = {}
+# Serialize incoming messages per user so Telegram multi-forward batches cannot race.
+question_upload_locks = {}
 group_sessions = {}
 quizzes = {}
 saved_groups = {}
@@ -3583,7 +3585,7 @@ async def security_scan_handler(update: Update, context: ContextTypes.DEFAULT_TY
         try: await context.bot.send_message(ADMIN_ID, details + f"\nCould not remove message: {exc.__class__.__name__}", parse_mode="Markdown")
         except Exception: pass
 
-async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def _message_handler_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global needs_save, system_data
     if not update.effective_user:
         return
@@ -4274,7 +4276,6 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     base_list = quiz.get("questions", [])
                 room = MAX_QUESTIONS - len(base_list)
                 total_found = len(qs)
-                missing_answer_count = sum(1 for q in qs if q.get("answer_missing"))
                 qs = qs[: max(0, room)]
                 if st["mode"] == "append_q":
                     quiz = quizzes.get(st.get("qid"))
@@ -4289,7 +4290,7 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     if total_found > len(qs):
                         msg_txt += f"\n\n⚠️ Limit: max {MAX_QUESTIONS} questions per quiz."
                     if missing_answer_count:
-                        msg_txt += f"\n\n⚠️ {missing_answer_count} imported question(s) have no answer key. They currently default to option A. Review them in Edit Quiz before running."
+                        msg_txt += f"\n\n⚠️ {missing_answer_count} question(s) were skipped because the source did not contain a clear correct answer. No default answer was assigned."
                         if filename.endswith(".pdf") and not HAS_FITZ:
                             msg_txt += "\nGreen answer colours in PDFs need PyMuPDF (`pip install PyMuPDF`); upload the PDF again after installing it."
                     m = await message.reply_text(
@@ -4309,7 +4310,7 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     if total_found > len(qs):
                         msg_txt += f"\n\n⚠️ Limit: max {MAX_QUESTIONS} questions per quiz."
                     if missing_answer_count:
-                        msg_txt += f"\n\n⚠️ {missing_answer_count} imported question(s) have no answer key. They currently default to option A. Review them in Edit Quiz before running."
+                        msg_txt += f"\n\n⚠️ {missing_answer_count} question(s) were skipped because the source did not contain a clear correct answer. No default answer was assigned."
                         if filename.endswith(".pdf") and not HAS_FITZ:
                             msg_txt += "\nGreen answer colours in PDFs need PyMuPDF (`pip install PyMuPDF`); upload the PDF again after installing it."
                     m = await message.reply_text(msg_txt, parse_mode="Markdown", reply_markup=question_menu())
@@ -4538,25 +4539,41 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await message.reply_text(f"⚠️ {missing_answer_count} question(s) were skipped because the correct answer was missing or unclear. No default option was assigned.")
         duplicate_count=0
         if st["mode"] in ("questions","append_q"):
-            existing_questions=[]
-            for existing_quiz in quizzes.values(): existing_questions.extend(existing_quiz.get("questions",[]))
-            try:
-                with connect_database() as db:
-                    for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
-                        try: existing_questions.append(json.loads(row[0] or "{}"))
-                        except Exception: pass
-                    for row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC").fetchall():
-                        try: existing_questions.extend(json.loads(row[0] or "{}").get("questions",[]))
-                        except Exception: pass
-            except Exception:
-                logger.exception("Question upload duplicate check failed")
+            # Cache the duplicate set once per quiz-creation session. Re-scanning
+            # every saved question for every forwarded message made bulk uploads slow.
+            existing_questions=st.get("_upload_duplicate_cache")
+            if existing_questions is None:
+                existing_questions=[]
+                for existing_quiz in quizzes.values():
+                    existing_questions.extend(existing_quiz.get("questions",[]))
+                if st["mode"] == "questions":
+                    existing_questions.extend(st.get("questions",[]))
+                else:
+                    target_quiz=quizzes.get(st.get("qid")) or {}
+                    existing_questions.extend(target_quiz.get("questions",[]))
+                try:
+                    with connect_database() as db:
+                        for row in db.execute(
+                            "SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 3000"
+                        ).fetchall():
+                            try: existing_questions.append(json.loads(row[0] or "{}"))
+                            except Exception: pass
+                        for row in db.execute(
+                            "SELECT data FROM mock_tests ORDER BY updated_at DESC LIMIT 500"
+                        ).fetchall():
+                            try: existing_questions.extend(json.loads(row[0] or "{}").get("questions",[]))
+                            except Exception: pass
+                except Exception:
+                    logger.exception("Question upload duplicate check failed")
+                st["_upload_duplicate_cache"]=existing_questions
             unique=[]
             for candidate in qs:
                 duplicate,_,_=is_duplicate(candidate,existing_questions,threshold=0.90)
                 if duplicate:
                     duplicate_count+=1
                 else:
-                    unique.append(candidate); existing_questions.append(candidate)
+                    unique.append(candidate)
+                    existing_questions.append(candidate)
             qs=unique
         if not qs:
             m = await message.reply_text("❌ *No new usable questions.* Add clear answers or remove repeated questions and try again.", parse_mode="Markdown")
@@ -4620,6 +4637,16 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             st.setdefault("chat_msgs", []).append(m.message_id)
             track_msg(uid, m.message_id)
             return
+
+async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Process one user's messages sequentially; bulk forwards arrive as many updates."""
+    if not update.effective_user:
+        return
+    uid = update.effective_user.id
+    lock = question_upload_locks.setdefault(uid, asyncio.Lock())
+    async with lock:
+        await _message_handler_impl(update, context)
+
 
 # =========================================================
 # QUIZ ENGINE (unchanged core + referral reward)
@@ -11272,7 +11299,7 @@ def main():
         logger.info("Bot username: @%s", bot_username)
         # Clear any leftover webhook so polling works alone
         try:
-            await application.bot.delete_webhook(drop_pending_updates=True)
+            await application.bot.delete_webhook(drop_pending_updates=False)
         except Exception as e:
             logger.warning("delete_webhook: %s", e)
         asyncio.create_task(auto_save_loop())
@@ -11340,7 +11367,7 @@ def main():
         app.run_polling(
             allowed_updates=Update.ALL_TYPES,
             timeout=60,
-            drop_pending_updates=True,
+            drop_pending_updates=False,
             close_loop=False,
         )
     finally:
