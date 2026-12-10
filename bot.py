@@ -1774,6 +1774,37 @@ def parse_question(block):
         result["image_index"] = image_tokens[0]
     return result
 
+def parse_explicit_options_fallback(raw_text):
+    """Reliable fallback for a single pasted MCQ with an explicit Options: section."""
+    raw_text = normalize(raw_text)
+    lines = raw_text.split("\n")
+    option_start = next((i for i, line in enumerate(lines) if re.match(r"^\\s*options\\s*[:：-]?\\s*$", line, re.I)), None)
+    if option_start is None:
+        return []
+    question = "\\n".join(lines[:option_start]).strip()
+    question = re.sub(r"^(?:q|question|que)?\\.?\\s*\\d+\\s*[.):-]?\\s*", "", question, flags=re.I).strip()
+    answer_match = re.search(r"(?i)\\b(?:correct\\s*answer|answer|ans|correct\\s*option)\\s*(?:is\\s*)?[:=：-]?\\s*\\(?([A-E])\\)?\\b", raw_text)
+    explanation_match = re.search(r"(?im)^\\s*(?:explanation|exp|solution)\\s*[:：-]?\\s*(.*)$", raw_text, re.S)
+    option_lines = lines[option_start + 1:]
+    options = []
+    labels = []
+    for line in option_lines:
+        if re.match(r"^\\s*(?:answer|ans|correct\\s*answer|explanation|exp|solution)\\b", line, re.I):
+            break
+        match = re.match(r"^\\s*\\(?([A-E])\\)?[).:-]\\s*(.+?)\\s*$", line, re.I)
+        if match:
+            labels.append(match.group(1).upper())
+            options.append(match.group(2).strip())
+    if not question or len(options) < 2:
+        return []
+    correct = labels.index(answer_match.group(1).upper()) if answer_match and answer_match.group(1).upper() in labels else -1
+    explanation = explanation_match.group(1).strip() if explanation_match else "No explanation provided."
+    result = {"question": question, "options": options, "correct": max(0, correct), "explanation": explanation}
+    if correct < 0:
+        result["answer_missing"] = True
+    return [result]
+
+
 def parse_many(text):
     """Parse as many MCQs as possible from bulk text/file. Tries multiple split strategies."""
     text = normalize(text)
@@ -1868,6 +1899,15 @@ def parse_many(text):
             deduped = structured_questions
     except Exception:
         logger.exception("Source-aware question parser fallback failed")
+    # Explicit Options:/A)/B)/... layout fallback handles pasted Telegram MCQs
+    # whose answer/explanation formatting defeats the legacy multi-layout parser.
+    fallback_questions = parse_explicit_options_fallback(text)
+    if fallback_questions and (
+        not deduped
+        or sum(1 for q in fallback_questions if not q.get("answer_missing")) >
+           sum(1 for q in deduped if not q.get("answer_missing"))
+    ):
+        deduped = fallback_questions
     return deduped
 
 def build_question_photo_caption(question, caption):
