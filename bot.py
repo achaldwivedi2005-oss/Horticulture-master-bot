@@ -4625,6 +4625,17 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # QUIZ ENGINE (unchanged core + referral reward)
 # =========================================================
 
+def quiz_missing_answer_numbers(quiz):
+    """Return 1-based question numbers whose correct answer is absent or invalid."""
+    missing = []
+    for index, item in enumerate(quiz.get("questions", [])):
+        options = item.get("options") or []
+        correct = item.get("correct")
+        if item.get("answer_missing") or not isinstance(correct, int) or correct < 0 or correct >= len(options):
+            missing.append(index + 1)
+    return missing
+
+
 def prepare_quiz_for_run(quiz):
     """Sanitize questions so Telegram polls never fail."""
     questions = []
