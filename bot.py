@@ -8560,17 +8560,23 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not st or not st["questions"]:
             await query.answer("❌ At least 1 question required.", show_alert=True)
             return
-        # Show questions preview + options to continue
+        # Show a safe HTML preview. Uploaded question text is untrusted content
+        # and may contain Markdown/HTML special characters that break Telegram parsing.
         qlist = ""
         for i, q in enumerate(st["questions"][:15], 1):
-            qlist += f"{i}. {q['question'][:60]}{'...' if len(q['question'])>60 else ''}\n"
+            question_text = html.escape(str(q.get("question", ""))[:60])
+            suffix = "..." if len(str(q.get("question", ""))) > 60 else ""
+            qlist += f"{i}. {question_text}{suffix}\n"
         if len(st["questions"]) > 15:
             qlist += f"... +{len(st['questions'])-15} more\n"
+        preview_text = (
+            f"✅ <b>{len(st['questions'])} Questions Ready</b>\n\n{qlist}\n"
+            f"You can still <b>Add More</b> or continue.\n\n"
+            f"📊 Select <b>Difficulty Level</b> for this quiz:"
+        )
         await query.edit_message_text(
-            f"✅ *{len(st['questions'])} Questions Ready*\n\n{qlist}\n"
-            f"You can still *Add More* or continue.\n\n"
-            f"📊 Select *Difficulty Level* for this quiz:",
-            parse_mode="Markdown",
+            preview_text,
+            parse_mode="HTML",
             reply_markup=difficulty_menu()
         )
         return
