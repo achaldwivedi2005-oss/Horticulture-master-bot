@@ -10011,12 +10011,12 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 try:
                     raw=base64.b64decode(body["file_base64"],validate=True); name=str(body.get("file_name","upload.txt")).lower()
                     if len(raw)>5*1024*1024: raise ValueError("file_too_large")
-                    if name.endswith(".pdf"): txt=sync_parse_pdf(raw)
-                    elif name.endswith(".docx"): txt=sync_parse_docx(raw)
+                    if name.endswith(".pdf"): txt=extract_pdf_text(raw)
+                    elif name.endswith(".docx"): txt=extract_docx_text(raw)
                     else: txt=raw.decode("utf-8-sig")
                     if name.endswith(".json"):
                         parsed=json.loads(txt); questions=parsed if isinstance(parsed,list) else parsed.get("questions",[])
-                    else: questions=parse_many(txt)
+                    else: questions=parse_question_text(txt).get("questions",[])
                 except Exception as exc: self._json(400,{"error":"file_parse_failed","detail":str(exc)[:160]}); return
             if path.endswith("/update") and questions is None:
                 tid=str(body.get("test_id",""));
@@ -10027,6 +10027,9 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),str(int(time.time())),tid))
                 self._json(200,{"test_id":tid,"status":row["status"],"questions":len(data.get("questions",[]))}); return
             if not isinstance(questions,list) or not 1<=len(questions)<=500: self._json(400,{"error":"invalid_test_questions"}); return
+            missing_answers=sum(1 for q in questions if isinstance(q,dict) and (q.get("answer_missing") or "correct" not in q))
+            if missing_answers:
+                self._json(400,{"error":"missing_correct_answers","missing_answers":missing_answers,"message":"Some imported questions have no answer key. Correct them in the source and upload again; no default answer was assigned."}); return
             for q in questions:
                 if not isinstance(q,dict) or not q.get("options") or not isinstance(q.get("correct"),(int,list)): self._json(400,{"error":"invalid_question"}); return
             now=str(int(time.time())); tid=str(body.get("test_id") or "")
