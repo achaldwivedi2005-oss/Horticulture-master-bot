@@ -61,6 +61,7 @@ from telegram.request import HTTPXRequest
 from question_studio import (
     parse_question_text, extract_pdf_text, extract_docx_text,
     build_generation_prompt, validate_generated_questions, is_duplicate,
+    BulkQuestionEditError, prepare_bulk_question_updates,
 )
 
 # =========================================================
@@ -10582,38 +10583,17 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     rows=db.execute("SELECT question_id,question_json FROM practice_questions WHERE topic=? AND question_type='mcq' AND question_id IN ("+placeholders+")",(topic,*question_ids)).fetchall()
                     if len(rows)!=len(question_ids):
                         self._json(404,{"error":"bulk_questions_not_found","selected":len(question_ids),"found":len(rows)}); return
-                    requested_correct=body.get("correct") if "correct" in body else None
-                    if requested_correct is not None and (not isinstance(requested_correct,int) or isinstance(requested_correct,bool) or requested_correct<0):
-                        self._json(400,{"error":"invalid_correct_answer"}); return
-                    metadata_keys=("book_tag","book_author","book_edition","chapter_tag","source_tag","tag")
-                    explanation=body.get("explanation") if "explanation" in body else None
-                    golden=body.get("is_golden") if "is_golden" in body else None
-                    changed_any=requested_correct is not None or explanation is not None or golden is not None or any(k in body for k in metadata_keys)
-                    if not changed_any:
-                        self._json(400,{"error":"no_bulk_changes"}); return
-                    updates=[]
-                    for row in rows:
-                        try: q=json.loads(row["question_json"] or "{}")
-                        except Exception: q={}
-                        if requested_correct is not None:
-                            opts=q.get("options") or []
-                            if requested_correct>=len(opts):
-                                self._json(400,{"error":"correct_answer_out_of_range","question_id":row["question_id"],"option_count":len(opts)}); return
-                            q["correct"]=requested_correct
-                            q.pop("answer_missing",None)
-                        if explanation is not None:
-                            q["explanation"]=str(explanation).strip()[:8000]
-                        for key in metadata_keys:
-                            if key in body:
-                                value=str(body.get(key) or "").strip()[:300]
-                                if value: q[key]=value
-                        updates.append((json.dumps(q,ensure_ascii=False),row["question_id"]))
+                    try:
+                        plan=prepare_bulk_question_updates(rows,body)
+                    except BulkQuestionEditError as exc:
+                        self._json(exc.status,{"error":exc.code,**exc.details}); return
+                    updates=plan["updates"]
                     for encoded,qid in updates:
-                        if golden is None:
+                        if not plan["golden_updated"]:
                             db.execute("UPDATE practice_questions SET question_json=? WHERE question_id=?",(encoded,qid))
                         else:
-                            db.execute("UPDATE practice_questions SET question_json=?,is_golden=? WHERE question_id=?",(encoded,1 if golden else 0,qid))
-                    self._json(200,{"updated":len(updates),"topic":topic,"correct_updated":requested_correct is not None,"explanation_updated":explanation is not None,"golden_updated":golden is not None}); return
+                            db.execute("UPDATE practice_questions SET question_json=?,is_golden=? WHERE question_id=?",(encoded,1 if plan["is_golden"] else 0,qid))
+                    self._json(200,{"updated":len(updates),"topic":topic,"correct_updated":plan["correct_updated"],"explanation_updated":plan["explanation_updated"],"golden_updated":plan["golden_updated"]}); return
                 if action=="reorder":
                     topic=str(body.get("topic","")).strip()[:80]
                     ordered_ids=body.get("question_ids")
