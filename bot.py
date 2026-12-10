@@ -10935,6 +10935,15 @@ def main():
     # 2) Token check
     token = (BOT_TOKEN or "").strip()
     if not token:
+        wait_for_staging_token = str(os.getenv("STAGING_WAIT_FOR_BOT_TOKEN", "")).strip().lower() in ("1", "true", "yes")
+        if wait_for_staging_token:
+            logger.warning("STAGING_BOOTSTRAP: waiting for a dedicated staging BOT_TOKEN; Telegram polling is disabled.")
+            try:
+                while True:
+                    time.sleep(60)
+            except KeyboardInterrupt:
+                logger.info("STAGING_BOOTSTRAP: shutdown requested.")
+            return
         raise RuntimeError("BOT_TOKEN is empty. Set BOT_TOKEN in Render Environment Variables.")
 
     # 3) Event loop for Python 3.10+ / 3.12 (fixes: no current event loop)
