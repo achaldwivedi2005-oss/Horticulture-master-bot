@@ -4477,8 +4477,30 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         qs=[q for q in qs if not q.get("answer_missing") and isinstance(q.get("correct"),int)]
         if missing_answer_count:
             await message.reply_text(f"⚠️ {missing_answer_count} question(s) were skipped because the correct answer was missing or unclear. No default option was assigned.")
+        duplicate_count=0
+        if st["mode"] in ("questions","append_q"):
+            existing_questions=[]
+            for existing_quiz in quizzes.values(): existing_questions.extend(existing_quiz.get("questions",[]))
+            try:
+                with connect_database() as db:
+                    for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 5000").fetchall():
+                        try: existing_questions.append(json.loads(row[0] or "{}"))
+                        except Exception: pass
+                    for row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC LIMIT 2000").fetchall():
+                        try: existing_questions.extend(json.loads(row[0] or "{}").get("questions",[]))
+                        except Exception: pass
+            except Exception:
+                logger.exception("Question upload duplicate check failed")
+            unique=[]
+            for candidate in qs:
+                duplicate,_,_=is_duplicate(candidate,existing_questions,threshold=0.93)
+                if duplicate:
+                    duplicate_count+=1
+                else:
+                    unique.append(candidate); existing_questions.append(candidate)
+            qs=unique
         if not qs:
-            m = await message.reply_text("❌ *No usable questions.* Add a clear correct answer to every question and try again.", parse_mode="Markdown")
+            m = await message.reply_text("❌ *No new usable questions.* Add clear answers or remove repeated questions and try again.", parse_mode="Markdown")
             track_msg(uid, m.message_id)
             return
         if message.photo:
