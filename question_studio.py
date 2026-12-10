@@ -127,7 +127,11 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
             and bool(match.group(3) or match.group(4))
             for value in lines[:instruction_index]
         )
-        if has_lettered_stem:
+        has_answer_choices_after_instruction = sum(
+            OPTION_MARKER.match(_clean_line(value)) is not None
+            for value in lines[instruction_index + 1:]
+        ) >= 2
+        if has_lettered_stem and has_answer_choices_after_instruction:
             section_mode = "list"
 
     for raw in lines:
