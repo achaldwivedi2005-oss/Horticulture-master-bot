@@ -35,7 +35,7 @@ def _clean_line(value: str) -> str:
 
 def split_question_blocks(raw_text: str) -> list[tuple[int | None, list[str]]]:
     """Split question headers while keeping numbered statements inside a question."""
-    lines = [line.strip() for line in str(raw_text or "").replace("\\r", "\\n").split("\\n")]
+    lines = [line.strip() for line in str(raw_text or "").replace("\r", "\n").split("\n")]
     blocks: list[tuple[int | None, list[str]]] = []
     current_number: int | None = None
     current: list[str] = []
@@ -52,8 +52,8 @@ def split_question_blocks(raw_text: str) -> list[tuple[int | None, list[str]]]:
             continue
         if "icar pyq series - join horticulture master" in lower_line or "© horticulture master prime" in lower_line or lower_line.startswith("available on:"):
             continue
-        q_header = re.match(r"^\\s*Q(?:UESTION)?\\s*\\.?\\s*(\\d{1,4})(?:\\s*[).:-]\\s*|\\s+|$)(.*)$", line, re.I)
-        bare_header = re.match(r"^\\s*(\\d{1,4})\\s*[).:-]\\s*(.*)$", line)
+        q_header = re.match(r"^\s*Q(?:UESTION)?\s*\.?\s*(\d{1,4})(?:\s*[).:-]\s*|\s+|$)(.*)$", line, re.I)
+        bare_header = re.match(r"^\s*(\d{1,4})\s*[).:-]\s*(.*)$", line)
         # Parenthesized numeric options such as (1) are never question headers.
         if q_header:
             if current:
@@ -67,7 +67,7 @@ def split_question_blocks(raw_text: str) -> list[tuple[int | None, list[str]]]:
             # completed A-D option set. Inside a statement question it remains content.
             completed_options = sum(
                 1 for item in current
-                if re.match(r"^\\s*(?:\\([1-5]\\)|[A-E][).:-])", item, re.I)
+                if re.match(r"^\s*(?:\([1-5]\)|[A-E][).:-])", item, re.I)
             )
             if not current or completed_options >= 2:
                 if current:
@@ -128,9 +128,9 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
         option_match = OPTION_MARKER.match(line)
         if not options and section_mode is None:
             head = " ".join(question_lines).lower()
-            if re.search(r"\\bmatch\\b", head):
+            if re.search(r"\bmatch\b", head):
                 section_mode = "match"
-            elif re.search(r"\\bstatements?\\b|consider the following", head):
+            elif re.search(r"\bstatements?\b|consider the following", head):
                 section_mode = "statements"
         if section_mode and re.search(r"choose|select the correct|which of the statements|which of the following statements|in light of the above statements", line, re.I):
             question_lines.append(line)
@@ -191,9 +191,9 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
 
 def _parse_answer_key(key_text: str) -> dict[int, int]:
     """Read compact two-column or multi-column Q.No / Ans answer-key tables."""
-    header = re.search(r"(?i)q\\s*\\.?\\s*no", key_text)
+    header = re.search(r"(?i)q\s*\.?\s*no", key_text)
     data = key_text[header.end():] if header else key_text
-    tokens = re.findall(r"(?<![A-Za-z])(?:\\d{1,3}|[A-D])(?![A-Za-z])", data, re.I)
+    tokens = re.findall(r"(?<![A-Za-z])(?:\d{1,3}|[A-D])(?![A-Za-z])", data, re.I)
     answer_map: dict[int, int] = {}
     for index in range(0, len(tokens) - 1, 2):
         number, letter = tokens[index], tokens[index + 1].upper()
@@ -205,7 +205,7 @@ def _parse_answer_key(key_text: str) -> dict[int, int]:
 def parse_question_text(raw_text: str) -> dict[str, Any]:
     raw_text = str(raw_text or "")
     answer_key: dict[int, int] = {}
-    key_marker = re.search(r"(?im)^\\s*ANSWER\\s+KEY\\s*$", raw_text)
+    key_marker = re.search(r"(?im)^\s*ANSWER\s+KEY\s*$", raw_text)
     question_text = raw_text
     if key_marker:
         question_text = raw_text[:key_marker.start()]
@@ -293,7 +293,7 @@ def extract_docx_text(data: bytes) -> str:
                 if _is_green(str(color or "")) or "GREEN" in highlight:
                     is_green = True
                     break
-            if is_green and re.match(r"^\\s*(?:\\(?[A-E1-5][).:-])", value, re.I):
+            if is_green and re.match(r"^\s*(?:\(?[A-E1-5][).:-])", value, re.I):
                 value = "✓ " + value
             return value
 
@@ -302,7 +302,7 @@ def extract_docx_text(data: bytes) -> str:
         for table in doc.tables:
             for row in table.rows:
                 lines.append(" | ".join(paragraph_text(p) for cell in row.cells for p in cell.paragraphs if p.text.strip()))
-        return "\\n".join(lines)
+        return "\n".join(lines)
     except Exception as exc:
         raise ValueError("Could not read this Word document.") from exc
 
@@ -373,8 +373,8 @@ def build_generation_prompt(topic: str, count: int, level: str, formats: list[st
         "The correct value is a zero-based option index. Exactly one correct answer per MCQ. "
         "Never include answer key letters inside the question. Keep all statements, matching lists and options complete. "
         "Do not repeat or paraphrase any existing question supplied below. "
-        f"Existing-question exclusion set (do not reproduce): {json.dumps([_similarity_text(q)[:220] for q in (existing_questions or [])[:500]], ensure_ascii=False)}\\n"
-        f"Additional admin instructions: {custom_prompt[:4000]}\\n"
+        f"Existing-question exclusion set (do not reproduce): {json.dumps([_similarity_text(q)[:220] for q in (existing_questions or [])[:500]], ensure_ascii=False)}\n"
+        f"Additional admin instructions: {custom_prompt[:4000]}\n"
         f"Source material (exclusive basis when supplied): {source_text[:60000]}\n"
         "No preamble, no markdown fences, no model/provider names, and no references unless explicitly supported by the source."
     )
