@@ -10160,21 +10160,21 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     raw=base64.b64decode(str(body.get("file_base64")),validate=True)
                     name=str(body.get("file_name","")).lower()
                     if name.endswith(".pdf"):
-                        if not HAS_PDF: raise ValueError("PDF support unavailable")
-                        reader=PyPDF2.PdfReader(BytesIO(raw)); extracted="\n".join(page.extract_text() or "" for page in reader.pages)
+                        extracted = extract_pdf_text(raw)
                         if not extracted.strip() and HAS_FITZ and HAS_OCR:
                             pdf=fitz.open(stream=raw,filetype="pdf"); parts=[]
                             for page in pdf:
                                 pix=page.get_pixmap(matrix=fitz.Matrix(2,2)); img=Image.frombytes("RGB",[pix.width,pix.height],pix.samples)
                                 parts.append(pytesseract.image_to_string(img))
-                            extracted="\n".join(parts)
+                            extracted="\\n".join(parts)
                     elif name.endswith(".docx"):
-                        if not HAS_DOCX: raise ValueError("Word support unavailable")
-                        doc=docx.Document(BytesIO(raw)); extracted="\n".join(p.text for p in doc.paragraphs)
-                        for table in doc.tables:
-                            for row in table.rows: extracted+="\n"+" ".join(cell.text for cell in row.cells)
+                        extracted = extract_docx_text(raw)
+                    elif name.endswith(".json"):
+                        parsed=json.loads(raw.decode("utf-8-sig"))
+                        qs=parsed if isinstance(parsed,list) else parsed.get("questions",[])
+                        extracted=""
                     else: extracted=raw.decode("utf-8-sig",errors="replace")
-                    if not isinstance(qs,list) or not qs: 
+                    if not isinstance(qs,list) or not qs:
                         qs = _parse_practice_question_text(extracted)
                 except Exception as exc:
                     self._json(400,{"error":"file_import_failed","message":str(exc)[:180]}); return
@@ -10182,18 +10182,35 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 self._json(400,{"error":"invalid_question_bank","hint":"Use question blocks with numbered questions, A-D options and Answer: A, or upload a JSON array."}); return
             if year not in (None,"") and (not isinstance(year,int) or year<1900 or year>2100):
                 self._json(400,{"error":"invalid_year"}); return
-            now=str(int(time.time())); saved=0
+            now=str(int(time.time())); saved=0; duplicate_skipped=0; missing_answer_count=0
+            book_tag=str(body.get("book_tag","")).strip()[:160]
+            chapter_tag=str(body.get("chapter_tag","")).strip()[:120]
             with self._db() as db:
+                existing=[]
+                for existing_row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 5000").fetchall():
+                    try: existing.append(json.loads(existing_row["question_json"] or "{}"))
+                    except Exception: pass
+                for existing_quiz in quizzes.values():
+                    existing.extend(existing_quiz.get("questions",[]))
                 for q in qs:
                     if not isinstance(q,dict) or not (q.get("question") or q.get("text") or q.get("front") or (qtype=="origin" and q.get("crop") and q.get("origin"))):
                         continue
                     if qtype=="truefalse" and not q.get("options"): q["options"]=["True","False"]
-                    if qtype in ("mcq","truefalse","origin") and (not isinstance(q.get("options"),list) or not q.get("options") or not isinstance(q.get("correct"),(int,list))):
+                    if qtype in ("mcq","truefalse","origin") and (not isinstance(q.get("options"),list) or not q.get("options")):
+                        continue
+                    if q.get("answer_missing") or not isinstance(q.get("correct"),(int,list)):
+                        missing_answer_count+=1
+                        continue
+                    if book_tag: q["book_tag"]=book_tag
+                    if chapter_tag: q["chapter_tag"]=chapter_tag
+                    duplicate, duplicate_ref, duplicate_score = is_duplicate(q, existing, threshold=0.93)
+                    if duplicate:
+                        duplicate_skipped+=1
                         continue
                     if qtype=="origin" and not (q.get("crop") and q.get("origin")): continue
                     db.execute("INSERT INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,topic,exam or None,int(year) if year not in (None,"") else None,qtype,json.dumps(q,ensure_ascii=False),now,tier,mark_golden))
                     saved+=1
-            self._json(201,{"saved":saved,"topic":topic,"question_type":qtype,"access_tier":tier,"is_golden":bool(mark_golden)}); return
+            self._json(201,{"saved":saved,"topic":topic,"question_type":qtype,"access_tier":tier,"is_golden":bool(mark_golden),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"parsed_count":len(qs),"book_tag":book_tag,"chapter_tag":chapter_tag}); return
         if path == "/api/practice/complete":
             try:
                 score=int(body.get("score",0)); total=int(body.get("total",0))
