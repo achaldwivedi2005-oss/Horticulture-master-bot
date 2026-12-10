@@ -10893,6 +10893,7 @@ async def setgeminikey_cmd(update, context):
 
 def main():
     """Render-safe startup: bind PORT first, then run Telegram polling."""
+    wait_for_staging_token = str(os.getenv("STAGING_WAIT_FOR_BOT_TOKEN", "")).strip().lower() in ("1", "true", "yes")
     # 1) Health server FIRST so Render detects an open port
     class HealthHandler(MiniAppHandler):
         db_path = DB_FILE
@@ -10904,7 +10905,7 @@ def main():
             if self.path.startswith("/api/") or self.path in ("/", "/app", "/assets/miniapp_leaf_crown.png", "/assets/chess.js"):
                 return MiniAppHandler.do_GET(self)
             ready = self.path.rstrip("/") == "/ready"
-            is_ready = bool(bot_username)
+            is_ready = bool(bot_username) or wait_for_staging_token
             status = 200 if (not ready or is_ready) else 503
             self.send_response(status)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -10916,7 +10917,7 @@ def main():
 
         def do_HEAD(self):
             ready = self.path.rstrip("/") == "/ready"
-            is_ready = bool(bot_username)
+            is_ready = bool(bot_username) or wait_for_staging_token
             self.send_response(200 if (not ready or is_ready) else 503)
             self.end_headers()
 
@@ -10935,7 +10936,6 @@ def main():
     # 2) Token check
     token = (BOT_TOKEN or "").strip()
     if not token:
-        wait_for_staging_token = str(os.getenv("STAGING_WAIT_FOR_BOT_TOKEN", "")).strip().lower() in ("1", "true", "yes")
         if wait_for_staging_token:
             logger.warning("STAGING_BOOTSTRAP: waiting for a dedicated staging BOT_TOKEN; Telegram polling is disabled.")
             try:
