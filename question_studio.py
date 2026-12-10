@@ -315,7 +315,7 @@ def build_generation_prompt(topic: str, count: int, level: str, formats: list[st
         "assertion_reason": "Assertion and Reason with standard four choices",
         "four_statement": "Exactly four numbered statements and correct-combination options",
         "sequence": "Sequence/order/arrangement questions",
-        "multiple_correct": "Select all correct statements; specify the complete answer set",
+        "multiple_correct": "Multiple statements with one correct combination option (single correct option index)",
         "case_based": "Application or case-based MCQs",
         "fill_blank": "Fill in the blank MCQs",
     }
