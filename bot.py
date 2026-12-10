@@ -6199,10 +6199,13 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
             unique_questions.append(candidate)
             existing_questions.append(candidate)
         qs=unique_questions
-        if not qs:
+        if len(qs) < count:
             await context.bot.edit_message_text(
                 chat_id=chat_id,message_id=anim.message_id,
-                text="❌ No new questions remained after answer validation and duplicate checking.",
+                text=(
+                    f"⚠️ Only {len(qs)} of {count} requested questions passed answer validation and duplicate checking. "
+                    "No partial quiz was saved. Please retry with a different topic or fewer questions."
+                ),
                 parse_mode="Markdown"
             )
             return
