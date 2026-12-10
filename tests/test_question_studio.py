@@ -45,6 +45,50 @@ Correct Answer: C
         self.assertEqual(q["correct"], 2)
         self.assertIn("inferior many-seeded berry", q["explanation"])
 
+    def test_matching_list_entries_are_not_mistaken_for_answer_options(self):
+        raw = """Q.9
+Match List I with List II
+List I:
+A. Gladiolus
+B. Marigold
+C. Tuberose
+D. Carnation
+List II:
+I. Caryophyllaceae
+II. Asparagaceae
+III. Iridaceae
+IV. Asteraceae
+Choose the correct answer from the options given below:
+A. A-II, B-III, C-I, D-IV
+B. A-I, B-II, C-IV, D-III
+C. A-IV, B-I, C-III, D-II
+D. A-III, B-IV, C-II, D-I
+Answer: D
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(len(q["options"]), 4)
+        self.assertEqual(q["correct"], 3)
+        self.assertIn("Gladiolus", q["question"])
+        self.assertIn("Caryophyllaceae", q["question"])
+
+    def test_four_statement_lines_remain_in_question_stem(self):
+        raw = """Q2. Consider the following statements:
+1. Statement one
+2. Statement two
+3. Statement three
+4. Statement four
+Choose the correct answer:
+A. 1 and 2 only
+B. 2 and 3 only
+C. 1, 2 and 4 only
+D. All four
+Answer: C
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(len(q["options"]), 4)
+        self.assertEqual(q["correct"], 2)
+        self.assertIn("Statement four", q["question"])
+
     def test_missing_answer_never_defaults_to_option_a(self):
         raw = """Q2. Which crop?
 A) Apple
