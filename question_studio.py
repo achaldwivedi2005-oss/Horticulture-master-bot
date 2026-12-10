@@ -423,3 +423,91 @@ def validate_generated_questions(value: Any, count: int) -> list[dict[str, Any]]
     if not clean:
         raise ValueError("No complete questions with verified answer indexes were returned.")
     return clean
+
+class BulkQuestionEditError(ValueError):
+    """Validation error returned before any bulk question rows are written."""
+
+    def __init__(self, code: str, *, status: int = 400, details: dict[str, Any] | None = None):
+        super().__init__(code)
+        self.code = code
+        self.status = status
+        self.details = details or {}
+
+
+def prepare_bulk_question_updates(rows: list[Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """Validate and prepare a complete batch before the caller writes any row.
+
+    Each row must expose question_id and question_json fields (for example,
+    a sqlite3.Row). The returned updates are JSON strings ready for the
+    transaction. A validation failure rejects the whole batch before writes.
+    """
+    if not isinstance(payload, dict):
+        raise BulkQuestionEditError("invalid_bulk_payload")
+
+    requested_correct = payload.get("correct") if "correct" in payload else None
+    if requested_correct is not None and (
+        not isinstance(requested_correct, int)
+        or isinstance(requested_correct, bool)
+        or requested_correct < 0
+    ):
+        raise BulkQuestionEditError("invalid_correct_answer")
+
+    metadata_keys = ("book_tag", "book_author", "book_edition", "chapter_tag", "source_tag", "tag")
+    explanation = payload.get("explanation") if "explanation" in payload else None
+    golden = payload.get("is_golden") if "is_golden" in payload else None
+    if golden is not None and not isinstance(golden, bool):
+        raise BulkQuestionEditError("invalid_golden_flag")
+
+    changed_any = (
+        requested_correct is not None
+        or explanation is not None
+        or golden is not None
+        or any(key in payload for key in metadata_keys)
+    )
+    if not changed_any:
+        raise BulkQuestionEditError("no_bulk_changes")
+
+    updates: list[tuple[str, str]] = []
+    for row in rows:
+        question_id = str(row["question_id"])
+        try:
+            question = json.loads(row["question_json"] or "{}")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            question = {}
+        if not isinstance(question, dict):
+            question = {}
+
+        if requested_correct is not None:
+            options = question.get("options") or []
+            option_count = len(options) if isinstance(options, (list, tuple)) else 0
+            if requested_correct >= option_count:
+                raise BulkQuestionEditError(
+                    "correct_answer_out_of_range",
+                    details={
+                        "question_id": question_id,
+                        "option_count": option_count,
+                    },
+                )
+            question["correct"] = requested_correct
+            question.pop("answer_missing", None)
+
+        if explanation is not None:
+            question["explanation"] = str(explanation).strip()[:8000]
+
+        for key in metadata_keys:
+            if key in payload:
+                value = str(payload.get(key) or "").strip()[:300]
+                if value:
+                    question[key] = value
+                else:
+                    question.pop(key, None)
+
+        updates.append((json.dumps(question, ensure_ascii=False), question_id))
+
+    return {
+        "updates": updates,
+        "correct_updated": requested_correct is not None,
+        "explanation_updated": explanation is not None,
+        "golden_updated": golden is not None,
+        "is_golden": golden,
+    }
