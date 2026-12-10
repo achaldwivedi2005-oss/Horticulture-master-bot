@@ -6184,7 +6184,8 @@ async def finish_ai_quiz_wizard(uid, st, context, chat_id):
         "formats": st.get("ai_formats", ["direct"]),
         "attach_photos": bool(st.get("ai_attach_photos")),
         "photo_scope": st.get("ai_photo_scope", "none"),
-        "custom_prompt": st.get("ai_custom_prompt", "")
+        "custom_prompt": st.get("ai_custom_prompt", ""),
+        "provider": st.get("ai_provider", "")
     }
     st["mode"] = "done"
     await context.bot.send_message(chat_id, f"📚 Preparing questions: {count} questions · {config['level']}...")
@@ -6226,9 +6227,10 @@ async def _commons_image_for_question(question_text):
 async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
     """Generate quiz with Gemini + light progress animation."""
     global needs_save
-    active_provider = ai_provider_for_category("quiz")
-    if not active_provider:
-        await context.bot.send_message(chat_id, "❌ No AI provider is configured for Bot Quiz. Set a provider key in Admin → AI Provider Studio and assign the Quiz category.")
+    config = config or {}
+    active_provider = str(config.get("provider") or ai_provider_for_category("quiz")).strip().lower()
+    if active_provider not in AI_PROVIDER_PRESETS or not ai_provider_key(active_provider):
+        await context.bot.send_message(chat_id, "❌ Selected AI provider has no saved API key. Add its key in Admin → AI Provider Studio, then create the quiz again.")
         return
 
     # Light animation frames
@@ -8323,6 +8325,24 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     # Question Generator wizard callbacks
+    if data.startswith("ai_provider|"):
+        if uid != ADMIN_ID:
+            return
+        provider = data.split("|", 1)[1].strip().lower()
+        if provider not in AI_PROVIDER_PRESETS or not ai_provider_key(provider):
+            await query.answer("This provider has no saved API key.", show_alert=True)
+            return
+        st = creation.setdefault(uid, {})
+        st["ai_provider"] = provider
+        st["mode"] = "wait_ai_topic"
+        await query.edit_message_text(
+            f"✅ AI selected: *{escape_markdown(AI_PROVIDER_PRESETS[provider]['label'])}*\\n\\n"
+            "Now send the quiz topic (e.g. Fruit Science – Pomegranate):",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]])
+        )
+        return
+
     if data.startswith("ai_level|"):
         if uid != ADMIN_ID: return
         st = creation.setdefault(uid, {})
@@ -8424,11 +8444,22 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not system_data.get("feat_ai_quiz", True):
             await query.answer("Question Generator is disabled.", show_alert=True)
             return
-        creation[uid] = {"mode": "wait_ai_topic"}
+        creation[uid] = {"mode": "wait_ai_provider"}
+        configured = [(key, preset["label"]) for key, preset in AI_PROVIDER_PRESETS.items() if ai_provider_key(key)]
+        if not configured:
+            creation[uid]["mode"] = "done"
+            await query.edit_message_text(
+                "❌ No AI API key is saved yet. Open Admin → AI Provider Studio and add your ChatGPT/OpenAI or Gemini key first.",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]])
+            )
+            return
+        buttons = [[InlineKeyboardButton(label + (" ✓" if key == ai_provider_for_category("quiz") else ""),
+                                         callback_data=f"ai_provider|{key}")] for key, label in configured]
+        buttons.append([InlineKeyboardButton("❌ Cancel", callback_data="mainmenu")])
         await query.edit_message_text(
-            "🤖 *Question Generator*\n\nSend the topic (e.g. Vegetable Breeding, Fruit Science, Plant Pathology):",
+            "🤖 *Question Generator*\n\nChoose which AI should create this quiz:",
             parse_mode="Markdown",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]])
+            reply_markup=InlineKeyboardMarkup(buttons)
         )
         return
 
