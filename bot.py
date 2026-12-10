@@ -9,7 +9,7 @@ Major upgrades:
 - Admin contact: @Akash_dwivedii
 - Richer MS Word reports + detailed chat leaderboard (Top 10 / Top 20 / All)
 - Bot added to group/channel → instant admin notification
-- AI Quiz Creator (Gemini) – Admin only
+- Question Generator – Admin only
 - Privacy features (/privacy, /deletedata)
 - Coins system, referral leaderboard, welcome messages, many admin controls
 - Extra unique features (daily bonus, anti-spam, group privacy toggles, etc.)
@@ -2558,7 +2558,7 @@ async def clear_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = await context.bot.send_message(
         chat_id,
         "🌱 *Horticulture Master Prime* v37.0\n\n"
-        "✅ Referral / Invite System\n✅ AI Quiz Creator (Admin)\n✅ MS Word Reports\n✅ Auto-Scheduler\n✅ Privacy Controls\n\n"
+        "✅ Referral / Invite System\n✅ Question Generator (Admin)\n✅ MS Word Reports\n✅ Auto-Scheduler\n✅ Privacy Controls\n\n"
         "👇 Select an option:",
         parse_mode="Markdown", reply_markup=main_menu(uid)
     )
@@ -8038,7 +8038,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # AI Quiz Creator wizard callbacks
+    # Question Generator wizard callbacks
     if data.startswith("ai_level|"):
         if uid != ADMIN_ID: return
         st = creation.setdefault(uid, {})
@@ -8142,7 +8142,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         creation[uid] = {"mode": "wait_ai_topic"}
         await query.edit_message_text(
-            "🤖 *AI Quiz Creator (Gemini)*\n\nSend the topic (e.g. Vegetable Breeding, Fruit Science, Plant Pathology):",
+            "🤖 *Question Generator*\n\nSend the topic (e.g. Vegetable Breeding, Fruit Science, Plant Pathology):",
             parse_mode="Markdown",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]])
         )
