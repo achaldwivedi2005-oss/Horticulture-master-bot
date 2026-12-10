@@ -86,6 +86,20 @@ def split_question_blocks(raw_text: str) -> list[tuple[int | None, list[str]]]:
     return blocks
 
 
+def _is_matching_answer_choice(value: str) -> bool:
+    """Recognize answer choices such as A) A-1, B-3, C-2, D-4."""
+    pairs = re.findall(r"\\b[A-D]\\s*[-–:=]\\s*[1-4]\\b", value, re.I)
+    return len(pairs) >= 2
+
+
+def _is_statement_answer_choice(line: str, option_text: str) -> bool:
+    """Distinguish A-D answer choices from lettered List-I entries."""
+    # Prime DOCX uses A) for choices and A. for List-I labels.
+    if re.match(r"^\\s*[A-D]\\)\\s*", line, re.I):
+        return True
+    return bool(re.match(r"^\\s*(?:both statements|only\\s+[1-4]|all\\s+(?:the\\s+)?(?:four|above)|statement\\s+[1-4])\\b", option_text, re.I))
+
+
 def parse_question_block(lines: list[str], question_number: int | None = None) -> dict[str, Any] | None:
     question_lines: list[str] = []
     options: list[str] = []
@@ -138,8 +152,16 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
             section_mode = None
             section_mode_done = True
             continue
+        if section_mode == "match" and option_match and _is_matching_answer_choice(option_match.group(5)):
+            # Some DOCX sources omit the instruction line before the four matching choices.
+            section_mode = None
+            section_mode_done = True
+        elif section_mode == "statements" and option_match and _is_statement_answer_choice(line, option_match.group(5)):
+            # A) answer choices must not be swallowed into the statement stem.
+            section_mode = None
+            section_mode_done = True
         if section_mode and option_match:
-            # A/B/C/D list entries or 1-4 numbered statements belong to the stem.
+            # List-I/List-II labels and numbered statements belong to the stem.
             question_lines.append(line)
             continue
         if option_match:
