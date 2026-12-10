@@ -10193,6 +10193,10 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         except Exception: pass
                 for eq in quizzes.values():
                     existing_for_prompt.extend(eq.get("questions",[]))
+                with self._db() as db:
+                    for test_row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC LIMIT 2000").fetchall():
+                        try: existing_for_prompt.extend(json.loads(test_row["data"] or "{}").get("questions",[]))
+                        except Exception: pass
                 try:
                     provider_cfg=ai_provider_config("gemini") or {}
                     client=genai.Client(api_key=ai_provider_key("gemini"))
@@ -10234,6 +10238,9 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     except Exception: pass
                 for existing_quiz in quizzes.values():
                     existing.extend(existing_quiz.get("questions",[]))
+                for test_row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC LIMIT 2000").fetchall():
+                    try: existing.extend(json.loads(test_row["data"] or "{}").get("questions",[]))
+                    except Exception: pass
                 for q in qs:
                     if not isinstance(q,dict) or not (q.get("question") or q.get("text") or q.get("front") or (qtype=="origin" and q.get("crop") and q.get("origin"))):
                         continue
@@ -10252,6 +10259,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     if qtype=="origin" and not (q.get("crop") and q.get("origin")): continue
                     db.execute("INSERT INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,topic,exam or None,int(year) if year not in (None,"") else None,qtype,json.dumps(q,ensure_ascii=False),now,tier,mark_golden))
                     saved+=1
+                    existing.append(q)
             self._json(201,{"saved":saved,"topic":topic,"question_type":qtype,"access_tier":tier,"is_golden":bool(mark_golden),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"parsed_count":len(qs),"book_tag":book_tag,"chapter_tag":chapter_tag}); return
         if path == "/api/practice/complete":
             try:
