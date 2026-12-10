@@ -9494,11 +9494,35 @@ class MiniAppHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
 
+    def _cors_headers(self):
+        origin = self.headers.get("Origin", "").rstrip("/")
+        allowed = os.getenv("MINIAPP_ALLOWED_ORIGIN", "").strip().rstrip("/")
+        if origin and allowed and origin == allowed:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Telegram-Init-Data, Cache-Control")
+            self.send_header("Access-Control-Max-Age", "600")
+
+    def do_OPTIONS(self):
+        origin = self.headers.get("Origin", "").rstrip("/")
+        allowed = os.getenv("MINIAPP_ALLOWED_ORIGIN", "").strip().rstrip("/")
+        if not origin or not allowed or origin != allowed:
+            self.send_response(403)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(204)
+        self._cors_headers()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def _json(self, status, value):
         data = json.dumps(value, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
+        self._cors_headers()
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -9782,6 +9806,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 self._json(404, {"error": "not_found"}); return
             self.send_response(200)
             content_type = "image/png" if asset_name.endswith(".png") else "application/javascript; charset=utf-8"
+            self._cors_headers()
             self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", "public, max-age=86400")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -9873,7 +9898,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             if not allowed or not file_path or not os.path.isfile(file_path): self._json(404,{"error":"not_found"}); return
             with open(file_path,"rb") as image_file: data=image_file.read(5*1024*1024+1)
             if len(data)>5*1024*1024: self._json(413,{"error":"image_too_large"}); return
-            self.send_response(200); self.send_header("Content-Type","image/jpeg"); self.send_header("Cache-Control","private, no-store"); self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
+            self.send_response(200); self._cors_headers(); self.send_header("Content-Type","image/jpeg"); self.send_header("Cache-Control","private, no-store"); self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
         if path == "/api/leaderboard":
             cutoff=int(time.time())-90
             with self._db() as db:
