@@ -223,12 +223,26 @@ def extract_docx_text(data: bytes) -> str:
     try:
         from io import BytesIO
         from docx import Document
+
+        def paragraph_text(paragraph: Any) -> str:
+            value = paragraph.text
+            is_green = False
+            for run in paragraph.runs:
+                color = getattr(getattr(run.font, "color", None), "rgb", None)
+                highlight = str(getattr(run.font, "highlight_color", "") or "").upper()
+                if _is_green(str(color or "")) or "GREEN" in highlight:
+                    is_green = True
+                    break
+            if is_green and re.match(r"^\\s*(?:\\(?[A-E1-5][).:-])", value, re.I):
+                value = "✓ " + value
+            return value
+
         doc = Document(BytesIO(data))
-        lines = [p.text for p in doc.paragraphs if p.text.strip()]
+        lines = [paragraph_text(p) for p in doc.paragraphs if p.text.strip()]
         for table in doc.tables:
             for row in table.rows:
-                lines.append(" | ".join(cell.text for cell in row.cells))
-        return "\n".join(lines)
+                lines.append(" | ".join(paragraph_text(p) for cell in row.cells for p in cell.paragraphs if p.text.strip()))
+        return "\\n".join(lines)
     except Exception as exc:
         raise ValueError("Could not read this Word document.") from exc
 
