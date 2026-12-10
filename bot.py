@@ -546,11 +546,25 @@ def sync_call_ai_provider(provider, prompt, max_chars=3900):
     system_prompt = "You are Horticulture Master Assistant, a careful horticulture study assistant. Answer clearly. If uncertain, say so."
     if cfg["type"] == "gemini":
         client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model=model,
-            contents=prompt,
-            config={"system_instruction": system_prompt},
-        )
+        response = None
+        for attempt in range(3):
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                    config={"system_instruction": system_prompt},
+                )
+                break
+            except Exception as exc:
+                status = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+                retryable = status in (429, 500, 502, 503, 504) or any(
+                    marker in str(exc).lower() for marker in ("503", "429", "unavailable", "high demand", "resource_exhausted")
+                )
+                if not retryable or attempt >= 2:
+                    if retryable:
+                        raise RuntimeError("Gemini is temporarily overloaded (503/429). Please retry shortly; your request was not saved.") from None
+                    raise
+                time.sleep(0.8 * (attempt + 1))
         answer = (getattr(response, "text", None) or "").strip()
     elif cfg["type"] == "anthropic":
         data = _post_json(f"{base_url}/v1/messages", {"model": model, "max_tokens": min(16000, max(900, int(max_chars / 3))), "system": system_prompt, "messages": [{"role": "user", "content": prompt}]}, {"Content-Type": "application/json", "x-api-key": api_key, "anthropic-version": "2023-06-01"})
