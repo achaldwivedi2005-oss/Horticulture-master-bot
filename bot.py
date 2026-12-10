@@ -10060,6 +10060,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             if kind not in ("full_mock","test_series") or access_tier not in ("public","premium") or (kind=="test_series" and category not in ("Fruit Science","Vegetable Science","General Horticulture")):
                 self._json(400,{"error":"invalid_test_type_or_category"}); return
             if not title or (duration is not None and (not isinstance(duration,int) or not 1<=duration<=600)): self._json(400,{"error":"invalid_test"}); return
+            source_text=""
             if body.get("file_base64"):
                 try:
                     raw=base64.b64decode(body["file_base64"],validate=True); name=str(body.get("file_name","upload.txt")).lower()
@@ -10067,11 +10068,48 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     if name.endswith(".pdf"): txt=extract_pdf_text(raw)
                     elif name.endswith(".docx"): txt=extract_docx_text(raw)
                     else: txt=raw.decode("utf-8-sig")
+                    source_text=txt
                     if name.endswith(".json"):
                         parsed=json.loads(txt); questions=parsed if isinstance(parsed,list) else parsed.get("questions",[])
                     else: questions=parse_question_text(txt).get("questions",[])
                 except Exception as exc: self._json(400,{"error":"file_parse_failed","detail":str(exc)[:160]}); return
-            if path.endswith("/update") and questions is None:
+            ai_mode=str(body.get("ai_mode","")).strip().lower()
+            if ai_mode in ("extract","generate","book_generate"):
+                if ai_mode in ("extract","book_generate") and not source_text.strip():
+                    self._json(400,{"error":"source_file_required","message":"Upload a PDF or Word source first."}); return
+                if not HAS_GEMINI or not ai_provider_key("gemini"):
+                    self._json(400,{"error":"generation_unavailable","message":"Configure the Google provider key in Admin Control first."}); return
+                existing_for_prompt=[]
+                with self._db() as db:
+                    for erow in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 5000").fetchall():
+                        try: existing_for_prompt.append(json.loads(erow["question_json"] or "{}"))
+                        except Exception: pass
+                    for erow in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC LIMIT 2000").fetchall():
+                        try: existing_for_prompt.extend(json.loads(erow["data"] or "{}").get("questions",[]))
+                        except Exception: pass
+                for eq in quizzes.values(): existing_for_prompt.extend(eq.get("questions",[]))
+                try:
+                    provider_cfg=ai_provider_config("gemini") or {}
+                    client=genai.Client(api_key=ai_provider_key("gemini"))
+                    model_name=provider_cfg.get("model") or "gemini-4-hydrogen"
+                    if ai_mode=="extract":
+                        prompt=("Extract every MCQ that is actually present in the supplied PDF/Word text. Preserve exact wording, "
+                            "all statements, options, Question IDs and explanations. Do not create or infer missing answers. "
+                            "Return plain text blocks with Q1, A)/B)/C)/D), Answer only if present, Question ID only if present, "
+                            "and Explanation only if present. No preface or model/provider names.\\nSOURCE:\\n"+source_text[:60000])
+                        response=client.models.generate_content(model=model_name,contents=prompt)
+                        questions=parse_question_text(getattr(response,"text",None) or "").get("questions",[])
+                    else:
+                        count=max(1,min(100,int(body.get("question_count",20) or 20)))
+                        prompt=build_generation_prompt(body.get("topic") or title,count,str(body.get("difficulty","Moderate"))[:30],
+                            body.get("formats") if isinstance(body.get("formats"),list) else ["direct"],
+                            source_text if ai_mode=="book_generate" else "",str(body.get("custom_prompt","")),existing_for_prompt)
+                        response=client.models.generate_content(model=model_name,contents=prompt)
+                        questions=validate_generated_questions(getattr(response,"text",None) or "",count)
+                except Exception as exc:
+                    logger.exception("Test question processing failed")
+                    self._json(400,{"error":"question_processing_failed","message":str(exc)[:220]}); return
+            if path.endswith("/update") and questions is None and not body.get("ai_mode"):
                 tid=str(body.get("test_id",""));
                 with self._db() as db:
                     row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(tid,)).fetchone()
