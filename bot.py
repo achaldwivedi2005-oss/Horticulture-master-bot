@@ -9912,6 +9912,8 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     try: q=json.loads(x["question_json"] or "{}")
                     except Exception: q={}
                     item["questions"].append({"id":x["question_id"],"text":str(q.get("question") or q.get("text") or q.get("front") or "")[:180],"is_golden":bool(x["is_golden"]),"question":q})
+            for item in sets.values():
+                item["questions"].sort(key=lambda entry: entry.get("question",{}).get("order_index",1000000000))
             self._json(200,{"sets":list(sets.values())}); return
         if path == "/api/practice/topics":
             with self._db() as db:
@@ -10483,6 +10485,20 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             tier=str(body.get("access_tier","premium")).lower()
             if tier not in ("public","premium"): self._json(400,{"error":"invalid_access_tier"}); return
             with self._db() as db:
+                if action=="reorder":
+                    topic=str(body.get("topic","")).strip()[:80]
+                    ordered_ids=body.get("question_ids")
+                    if not topic or not isinstance(ordered_ids,list) or not ordered_ids or any(not isinstance(x,str) for x in ordered_ids): self._json(400,{"error":"invalid_question_order"}); return
+                    rows=db.execute("SELECT question_id,question_json FROM practice_questions WHERE topic=? AND question_type='mcq'",(topic,)).fetchall()
+                    current_ids=[str(row["question_id"]) for row in rows]
+                    if len(ordered_ids)!=len(current_ids) or set(ordered_ids)!=set(current_ids): self._json(400,{"error":"question_order_mismatch","expected":len(current_ids)}); return
+                    by_id={str(row["question_id"]):row["question_json"] for row in rows}
+                    for position,qid in enumerate(ordered_ids):
+                        try: q=json.loads(by_id[qid] or "{}")
+                        except Exception: q={}
+                        q["order_index"]=position
+                        db.execute("UPDATE practice_questions SET question_json=? WHERE question_id=?",(json.dumps(q,ensure_ascii=False),qid))
+                    self._json(200,{"updated":len(ordered_ids),"topic":topic}); return
                 if action=="set":
                     topic=str(body.get("topic","")).strip()[:80]
                     if not topic: self._json(400,{"error":"topic_required"}); return
