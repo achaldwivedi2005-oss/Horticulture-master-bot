@@ -10444,8 +10444,8 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     for section in allowed:
                         section_prefix=prefix+section+"_"
                         if section not in sections:
-                            db.execute("DELETE FROM practice_questions WHERE question_id LIKE ?",(section_prefix+"%",))
-                            db.execute("UPDATE mock_tests SET status='archived',updated_at=? WHERE test_id LIKE ?",(now,section_prefix+"%"))
+                            db.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?",(len(section_prefix),section_prefix))
+                            db.execute("UPDATE mock_tests SET status='archived',updated_at=? WHERE substr(test_id,1,?)=?",(now,len(section_prefix),section_prefix))
                             continue
                         if section in ("mini_quiz","pyq"):
                             topic=(str(quiz.get("topic") or quiz.get("subject") or "Horticulture")[:80] if section=="mini_quiz" else ("PYQ · "+str(quiz.get("subject") or "Horticulture"))[:80])
