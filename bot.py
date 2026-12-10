@@ -22,6 +22,7 @@ Major upgrades:
 """
 
 import os
+import sys
 import html
 import re
 import json
@@ -1087,6 +1088,36 @@ async def phone_contact_handler(update: Update, context: ContextTypes.DEFAULT_TY
     )
 
 
+async def restart_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Admin-only quiet restart; after startup, show the Home menu in Admin's private chat."""
+    global needs_save
+    if not update.effective_user or update.effective_user.id != ADMIN_ID:
+        await update.effective_message.reply_text("❌ Admin only.")
+        return
+
+    try:
+        # Do not send a success/working message: process replacement will stop
+        # pending handlers and outbound sends from this process.
+        needs_save = False
+        saved = await save_db_sync()
+        if not saved:
+            needs_save = True
+            await update.effective_message.reply_text(
+                "❌ Restart cancelled: latest data could not be saved."
+            )
+            return
+
+        # Consumed once by post_init in the fresh process.
+        os.environ["HORTI_RESTART_HOME_NOTICE"] = "1"
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+    except Exception:
+        logger.exception("Admin-triggered bot restart failed")
+        needs_save = True
+        await update.effective_message.reply_text(
+            "❌ Restart failed. Bot process is still running; check Render logs."
+        )
+
+
 async def guestaccess_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Admin only: /guestaccess on | off | status"""
     global needs_save
@@ -1185,7 +1216,7 @@ def track_msg(uid, msg_id):
 
 TIMER_REGEX = re.compile(r"(?im)^(?:timer|time|duration)\s*[:\-]\s*(\d+)")
 EXP_REGEX = re.compile(r"(?im)^(?:explanation|exp|solution)\s*[:\-]?\s*(.*)", re.DOTALL)
-ANS_REGEX = re.compile(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*[:\-]?\s*(?:option\s*|choice\s*)?[\(]?([a-e1-5])[\)]?(?:\s|$)")
+ANS_REGEX = re.compile(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*(?:is\s*)?[:=\-\.]?\s*(?:option\s*|choice\s*)?[\(]?([a-e1-5])[\)]?(?:\s|$)")
 OPT_MARKER_REGEX = re.compile(r"(?im)^options\s*[:\-]?\s*")
 OPT_MATCH_REGEX = re.compile(r"(?im)^([^a-zA-Z0-9\(\)]*)[\(]?([a-e1-5])[\)\.\-:]+\s+")
 
@@ -1652,7 +1683,7 @@ def parse_question(block):
         ans_str = ans_match.group(1).lower().strip()
         mapping = {"a": 0, "b": 1, "c": 2, "d": 3, "e": 4, "1": 0, "2": 1, "3": 2, "4": 3, "5": 4}
         answer_idx = mapping.get(ans_str, -1)
-        block = re.sub(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*[:\-]?\s*[\(]?[a-e1-5][\)]?(?:\s|$)", "", block).strip()
+        block = re.sub(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*(?:is\s*)?[:=\-\.]?\s*(?:option\s*|choice\s*)?[\(]?[a-e1-5][\)]?(?:\s|$)", "", block).strip()
     lines = block.split('\n')
     block = '\n'.join([l for l in lines if not re.match(r"(?im)^(?:question\s*id.*)$", l.strip())])
     options = []
@@ -1742,6 +1773,37 @@ def parse_question(block):
     if image_tokens:
         result["image_index"] = image_tokens[0]
     return result
+
+def parse_explicit_options_fallback(raw_text):
+    """Reliable fallback for a single pasted MCQ with an explicit Options: section."""
+    raw_text = normalize(raw_text)
+    lines = raw_text.split("\n")
+    option_start = next((i for i, line in enumerate(lines) if re.match(r"^\s*options\s*[:：-]?\s*$", line, re.I)), None)
+    if option_start is None:
+        return []
+    question = "\n".join(lines[:option_start]).strip()
+    question = re.sub(r"^(?:q|question|que)?\.?\s*\d+\s*[.):-]?\s*", "", question, flags=re.I).strip()
+    answer_match = re.search(r"(?i)\b(?:correct\s*answer|answer|ans|correct\s*option)\s*(?:is\s*)?[:=：-]?\s*\(?([A-E])\)?\b", raw_text)
+    explanation_match = re.search(r"(?im)^\s*(?:explanation|exp|solution)\s*[:：-]?\s*(.*)$", raw_text, re.S)
+    option_lines = lines[option_start + 1:]
+    options = []
+    labels = []
+    for line in option_lines:
+        if re.match(r"^\s*(?:answer|ans|correct\s*answer|explanation|exp|solution)\b", line, re.I):
+            break
+        match = re.match(r"^\s*\(?([A-E])\)?[).:-]\s*(.+?)\s*$", line, re.I)
+        if match:
+            labels.append(match.group(1).upper())
+            options.append(match.group(2).strip())
+    if not question or len(options) < 2:
+        return []
+    correct = labels.index(answer_match.group(1).upper()) if answer_match and answer_match.group(1).upper() in labels else -1
+    explanation = explanation_match.group(1).strip() if explanation_match else "No explanation provided."
+    result = {"question": question, "options": options, "correct": max(0, correct), "explanation": explanation}
+    if correct < 0:
+        result["answer_missing"] = True
+    return [result]
+
 
 def parse_many(text):
     """Parse as many MCQs as possible from bulk text/file. Tries multiple split strategies."""
@@ -1837,6 +1899,15 @@ def parse_many(text):
             deduped = structured_questions
     except Exception:
         logger.exception("Source-aware question parser fallback failed")
+    # Explicit Options:/A)/B)/... layout fallback handles pasted Telegram MCQs
+    # whose answer/explanation formatting defeats the legacy multi-layout parser.
+    fallback_questions = parse_explicit_options_fallback(text)
+    if fallback_questions and (
+        not deduped
+        or sum(1 for q in fallback_questions if not q.get("answer_missing")) >
+           sum(1 for q in deduped if not q.get("answer_missing"))
+    ):
+        deduped = fallback_questions
     return deduped
 
 def build_question_photo_caption(question, caption):
@@ -4543,32 +4614,17 @@ async def _message_handler_impl(update: Update, context: ContextTypes.DEFAULT_TY
             # every saved question for every forwarded message made bulk uploads slow.
             existing_questions=st.get("_upload_duplicate_cache")
             if existing_questions is None:
-                existing_questions=[]
-                for existing_quiz in quizzes.values():
-                    existing_questions.extend(existing_quiz.get("questions",[]))
+                # Only prevent repeats inside the quiz currently being built/edited.
+                # A question already used in another quiz or practice bank may be reused.
                 if st["mode"] == "questions":
-                    existing_questions.extend(st.get("questions",[]))
+                    existing_questions=list(st.get("questions", []))
                 else:
                     target_quiz=quizzes.get(st.get("qid")) or {}
-                    existing_questions.extend(target_quiz.get("questions",[]))
-                try:
-                    with connect_database() as db:
-                        for row in db.execute(
-                            "SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 3000"
-                        ).fetchall():
-                            try: existing_questions.append(json.loads(row[0] or "{}"))
-                            except Exception: pass
-                        for row in db.execute(
-                            "SELECT data FROM mock_tests ORDER BY updated_at DESC LIMIT 500"
-                        ).fetchall():
-                            try: existing_questions.extend(json.loads(row[0] or "{}").get("questions",[]))
-                            except Exception: pass
-                except Exception:
-                    logger.exception("Question upload duplicate check failed")
+                    existing_questions=list(target_quiz.get("questions", []))
                 st["_upload_duplicate_cache"]=existing_questions
             unique=[]
             for candidate in qs:
-                duplicate,_,_=is_duplicate(candidate,existing_questions,threshold=0.90)
+                duplicate,_,_=is_duplicate(candidate,existing_questions,threshold=1.01)
                 if duplicate:
                     duplicate_count+=1
                 else:
@@ -4576,7 +4632,26 @@ async def _message_handler_impl(update: Update, context: ContextTypes.DEFAULT_TY
                     existing_questions.append(candidate)
             qs=unique
         if not qs:
-            m = await message.reply_text("❌ *No new usable questions.* Add clear answers or remove repeated questions and try again.", parse_mode="Markdown")
+            if duplicate_count:
+                notice = (
+                    f"♻️ *Duplicate question detected.*\n"
+                    f"{duplicate_count} question(s) were already present in this quiz/database, "
+                    "so none were added.\n\n"
+                    "If this is a genuinely different question, edit its wording/options and send again."
+                )
+            elif missing_answer_count:
+                notice = (
+                    f"⚠️ *No question added.* {missing_answer_count} question(s) were skipped "
+                    "because the correct answer was missing or unclear.\n\n"
+                    "Please use a clear line such as `Answer: C`."
+                )
+            else:
+                notice = (
+                    "❌ *No valid MCQ detected.*\n\n"
+                    "Use this format:\n`Question text`\n`A) Option`\n`B) Option`\n"
+                    "`C) Option`\n`D) Option`\n`Answer: C`"
+                )
+            m = await message.reply_text(notice, parse_mode="Markdown")
             track_msg(uid, m.message_id)
             return
         if message.photo:
@@ -4615,27 +4690,38 @@ async def _message_handler_impl(update: Update, context: ContextTypes.DEFAULT_TY
             track_msg(uid, m.message_id)
             return
         elif st["mode"] == "questions":
-            room = MAX_QUESTIONS - len(st.get("questions", []))
-            qs = qs[:room]
-            st["questions"].extend(qs)
-            preview = ""
-            start_i = max(0, len(st["questions"]) - 5)
-            for i, q in enumerate(st["questions"][start_i:], start_i + 1):
-                preview += f"{i}. {q['question'][:70]}{'...' if len(q['question'])>70 else ''}\n"
-            rem_btns = []
-            for i in range(max(1, len(st["questions"]) - 2), len(st["questions"]) + 1):
-                rem_btns.append(InlineKeyboardButton(f"🗑 Q{i}", callback_data=f"rem_q|{i-1}"))
-            kb_rows = list(question_menu().inline_keyboard)
-            if rem_btns:
-                kb_rows.append(rem_btns)
-            m = await message.reply_text(
-                f"⚡ *Questions Added!*\n\n➕ Added: {len(qs)}\n📚 Total: *{len(st['questions'])}*\n\n"
-                f"*Recent:*\n{preview}\nUse 🗑 to remove, or continue.",
-                parse_mode="Markdown",
-                reply_markup=InlineKeyboardMarkup(kb_rows)
+            room = max(0, MAX_QUESTIONS - len(st.get("questions", [])))
+            accepted = qs[:room]
+            overflow = len(qs) - len(accepted)
+            st["questions"].extend(accepted)
+            st["_upload_message_count"] = int(st.get("_upload_message_count", 0)) + 1
+            st["_upload_accepted_count"] = int(st.get("_upload_accepted_count", 0)) + len(accepted)
+            message_count = st["_upload_message_count"]
+            total_count = len(st["questions"])
+            logger.info(
+                "QUESTION_UPLOAD: uid=%s message_id=%s parsed=%s accepted=%s total=%s mode=questions",
+                uid, message.message_id, len(qs), len(accepted), total_count
             )
-            st.setdefault("chat_msgs", []).append(m.message_id)
-            track_msg(uid, m.message_id)
+            # Avoid sending one bot reply for every incoming MCQ. Telegram rate-limits
+            # rapid outbound messages; acknowledge the first and then every fifth.
+            if message_count == 1 or message_count % 5 == 0 or overflow:
+                preview = ""
+                start_i = max(0, total_count - 5)
+                for i, q in enumerate(st["questions"][start_i:], start_i + 1):
+                    preview += f"{i}. {q['question'][:70]}{'...' if len(q['question'])>70 else ''}\n"
+                rem_btns = []
+                for i in range(max(1, total_count - 2), total_count + 1):
+                    rem_btns.append(InlineKeyboardButton(f"🗑 Q{i}", callback_data=f"rem_q|{i-1}"))
+                kb_rows = list(question_menu().inline_keyboard)
+                if rem_btns:
+                    kb_rows.append(rem_btns)
+                status = f"⚡ *Questions Added!*\n\n➕ Added in latest message: {len(accepted)}\n📚 Total collected: *{total_count}*"
+                if overflow:
+                    status += f"\n⚠️ Limit reached. {overflow} question(s) from this message were not added."
+                status += f"\n\n*Recent:*\n{preview}\nUse 🗑 to remove, or continue."
+                m = await message.reply_text(status, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb_rows))
+                st.setdefault("chat_msgs", []).append(m.message_id)
+                track_msg(uid, m.message_id)
             return
 
 async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -6098,7 +6184,8 @@ async def finish_ai_quiz_wizard(uid, st, context, chat_id):
         "formats": st.get("ai_formats", ["direct"]),
         "attach_photos": bool(st.get("ai_attach_photos")),
         "photo_scope": st.get("ai_photo_scope", "none"),
-        "custom_prompt": st.get("ai_custom_prompt", "")
+        "custom_prompt": st.get("ai_custom_prompt", ""),
+        "provider": st.get("ai_provider", "")
     }
     st["mode"] = "done"
     await context.bot.send_message(chat_id, f"📚 Preparing questions: {count} questions · {config['level']}...")
@@ -6140,9 +6227,10 @@ async def _commons_image_for_question(question_text):
 async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
     """Generate quiz with Gemini + light progress animation."""
     global needs_save
-    active_provider = ai_provider_for_category("quiz")
-    if not active_provider:
-        await context.bot.send_message(chat_id, "❌ No AI provider is configured for Bot Quiz. Set a provider key in Admin → AI Provider Studio and assign the Quiz category.")
+    config = config or {}
+    active_provider = str(config.get("provider") or ai_provider_for_category("quiz")).strip().lower()
+    if active_provider not in AI_PROVIDER_PRESETS or not ai_provider_key(active_provider):
+        await context.bot.send_message(chat_id, "❌ Selected AI provider has no saved API key. Add its key in Admin → AI Provider Studio, then create the quiz again.")
         return
 
     # Light animation frames
@@ -8237,6 +8325,24 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     # Question Generator wizard callbacks
+    if data.startswith("quiz_ai_provider|"):
+        if uid != ADMIN_ID:
+            return
+        provider = data.split("|", 1)[1].strip().lower()
+        if provider not in AI_PROVIDER_PRESETS or not ai_provider_key(provider):
+            await query.answer("This provider has no saved API key.", show_alert=True)
+            return
+        st = creation.setdefault(uid, {})
+        st["ai_provider"] = provider
+        st["mode"] = "wait_ai_topic"
+        await query.edit_message_text(
+            f"✅ AI selected: *{escape_markdown(AI_PROVIDER_PRESETS[provider]['label'])}*\\n\\n"
+            "Now send the quiz topic (e.g. Fruit Science – Pomegranate):",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]])
+        )
+        return
+
     if data.startswith("ai_level|"):
         if uid != ADMIN_ID: return
         st = creation.setdefault(uid, {})
@@ -8338,11 +8444,22 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not system_data.get("feat_ai_quiz", True):
             await query.answer("Question Generator is disabled.", show_alert=True)
             return
-        creation[uid] = {"mode": "wait_ai_topic"}
+        creation[uid] = {"mode": "wait_ai_provider"}
+        configured = [(key, preset["label"]) for key, preset in AI_PROVIDER_PRESETS.items() if ai_provider_key(key)]
+        if not configured:
+            creation[uid]["mode"] = "done"
+            await query.edit_message_text(
+                "❌ No AI API key is saved yet. Open Admin → AI Provider Studio and add your ChatGPT/OpenAI or Gemini key first.",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]])
+            )
+            return
+        buttons = [[InlineKeyboardButton(label + (" ✓" if key == ai_provider_for_category("quiz") else ""),
+                                         callback_data=f"quiz_ai_provider|{key}")] for key, label in configured]
+        buttons.append([InlineKeyboardButton("❌ Cancel", callback_data="mainmenu")])
         await query.edit_message_text(
-            "🤖 *Question Generator*\n\nSend the topic (e.g. Vegetable Breeding, Fruit Science, Plant Pathology):",
+            "🤖 *Question Generator*\n\nChoose which AI should create this quiz:",
             parse_mode="Markdown",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="mainmenu")]])
+            reply_markup=InlineKeyboardMarkup(buttons)
         )
         return
 
@@ -11307,6 +11424,17 @@ def main():
         asyncio.create_task(schedule_checker(application))
         asyncio.create_task(resume_active_quizzes(application))
 
+        # After an Admin /restart, send only the Home keyboard to Admin's private chat.
+        if os.environ.pop("HORTI_RESTART_HOME_NOTICE", "") == "1":
+            try:
+                await application.bot.send_message(
+                    chat_id=ADMIN_ID,
+                    text="✅ Horticulture Master bot restarted. Home menu:",
+                    reply_markup=main_menu(ADMIN_ID),
+                )
+            except Exception:
+                logger.exception("Could not send Admin Home menu after restart")
+
     t_request = HTTPXRequest(
         connection_pool_size=32,
         read_timeout=120.0,
@@ -11328,6 +11456,7 @@ def main():
 
     app.add_handler(TypeHandler(Update, access_middleware), group=-1)
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("restart", restart_cmd))
     app.add_handler(CommandHandler("guestaccess", guestaccess_cmd))
     app.add_handler(CommandHandler("sharephone", sharephone_cmd))
     app.add_handler(CommandHandler("invite", invite_cmd))
