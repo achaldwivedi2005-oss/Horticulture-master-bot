@@ -10514,6 +10514,48 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             tier=str(body.get("access_tier","premium")).lower()
             if tier not in ("public","premium"): self._json(400,{"error":"invalid_access_tier"}); return
             with self._db() as db:
+                if action=="bulk_edit":
+                    topic=str(body.get("topic","")).strip()[:80]
+                    question_ids=body.get("question_ids")
+                    if not topic or not isinstance(question_ids,list) or not 1<=len(question_ids)<=200 or any(not isinstance(x,str) or not x.strip() for x in question_ids):
+                        self._json(400,{"error":"invalid_bulk_question_selection"}); return
+                    question_ids=list(dict.fromkeys(x.strip()[:80] for x in question_ids))
+                    placeholders=",".join("?" for _ in question_ids)
+                    rows=db.execute("SELECT question_id,question_json FROM practice_questions WHERE topic=? AND question_type='mcq' AND question_id IN ("+placeholders+")",(topic,*question_ids)).fetchall()
+                    if len(rows)!=len(question_ids):
+                        self._json(404,{"error":"bulk_questions_not_found","selected":len(question_ids),"found":len(rows)}); return
+                    requested_correct=body.get("correct") if "correct" in body else None
+                    if requested_correct is not None and (not isinstance(requested_correct,int) or isinstance(requested_correct,bool) or requested_correct<0):
+                        self._json(400,{"error":"invalid_correct_answer"}); return
+                    metadata_keys=("book_tag","book_author","book_edition","chapter_tag","source_tag","tag")
+                    explanation=body.get("explanation") if "explanation" in body else None
+                    golden=body.get("is_golden") if "is_golden" in body else None
+                    changed_any=requested_correct is not None or explanation is not None or golden is not None or any(k in body for k in metadata_keys)
+                    if not changed_any:
+                        self._json(400,{"error":"no_bulk_changes"}); return
+                    updates=[]
+                    for row in rows:
+                        try: q=json.loads(row["question_json"] or "{}")
+                        except Exception: q={}
+                        if requested_correct is not None:
+                            opts=q.get("options") or []
+                            if requested_correct>=len(opts):
+                                self._json(400,{"error":"correct_answer_out_of_range","question_id":row["question_id"],"option_count":len(opts)}); return
+                            q["correct"]=requested_correct
+                            q.pop("answer_missing",None)
+                        if explanation is not None:
+                            q["explanation"]=str(explanation).strip()[:8000]
+                        for key in metadata_keys:
+                            if key in body:
+                                value=str(body.get(key) or "").strip()[:300]
+                                if value: q[key]=value
+                        updates.append((json.dumps(q,ensure_ascii=False),row["question_id"]))
+                    for encoded,qid in updates:
+                        if golden is None:
+                            db.execute("UPDATE practice_questions SET question_json=? WHERE question_id=?",(encoded,qid))
+                        else:
+                            db.execute("UPDATE practice_questions SET question_json=?,is_golden=? WHERE question_id=?",(encoded,1 if golden else 0,qid))
+                    self._json(200,{"updated":len(updates),"topic":topic,"correct_updated":requested_correct is not None,"explanation_updated":explanation is not None,"golden_updated":golden is not None}); return
                 if action=="reorder":
                     topic=str(body.get("topic","")).strip()[:80]
                     ordered_ids=body.get("question_ids")
