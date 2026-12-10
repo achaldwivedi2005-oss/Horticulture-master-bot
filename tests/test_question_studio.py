@@ -1,9 +1,13 @@
 import unittest
+import json
 from io import BytesIO
 
 from docx import Document
 from docx.shared import RGBColor
-from question_studio import parse_question_text, is_duplicate, build_generation_prompt, extract_docx_text
+from question_studio import (
+    parse_question_text, is_duplicate, build_generation_prompt, extract_docx_text,
+    BulkQuestionEditError, prepare_bulk_question_updates,
+)
 
 
 class QuestionStudioTests(unittest.TestCase):
@@ -174,6 +178,69 @@ D) Banana
         prompt = build_generation_prompt("Guava", 10, "Hard", ["matching"], source_text="Book text")
         self.assertIn("ONLY the supplied source text", prompt)
         self.assertIn("Book text", prompt)
+
+    def test_bulk_edit_updates_answers_explanations_and_metadata(self):
+        rows = [
+            {"question_id": "q-1", "question_json": json.dumps({
+                "question": "Which is a berry?",
+                "options": ["Apple", "Guava", "Mango", "Banana"],
+                "answer_missing": True,
+            })},
+            {"question_id": "q-2", "question_json": json.dumps({
+                "question": "Which is a drupe?",
+                "options": ["Peach", "Guava", "Grape", "Papaya"],
+            })},
+        ]
+        plan = prepare_bulk_question_updates(rows, {
+            "correct": 1,
+            "explanation": "  Guava is a berry.  ",
+            "book_tag": "  NCERT  ",
+            "book_author": "Author A",
+        })
+        self.assertEqual(plan["correct_updated"], True)
+        self.assertEqual(plan["explanation_updated"], True)
+        self.assertEqual(len(plan["updates"]), 2)
+        for encoded, _ in plan["updates"]:
+            question = json.loads(encoded)
+            self.assertEqual(question["correct"], 1)
+            self.assertEqual(question["explanation"], "Guava is a berry.")
+            self.assertEqual(question["book_tag"], "NCERT")
+            self.assertNotIn("answer_missing", question)
+
+    def test_bulk_edit_rejects_boolean_as_correct_answer(self):
+        rows = [{"question_id": "q-1", "question_json": '{"options":["A","B"]}'}]
+        with self.assertRaises(BulkQuestionEditError) as caught:
+            prepare_bulk_question_updates(rows, {"correct": True})
+        self.assertEqual(caught.exception.code, "invalid_correct_answer")
+
+    def test_bulk_edit_rejects_entire_batch_if_one_answer_is_out_of_range(self):
+        rows = [
+            {"question_id": "q-valid", "question_json": '{"options":["A","B","C","D"]}'},
+            {"question_id": "q-short", "question_json": '{"options":["A","B"]}'},
+        ]
+        with self.assertRaises(BulkQuestionEditError) as caught:
+            prepare_bulk_question_updates(rows, {"correct": 2})
+        self.assertEqual(caught.exception.code, "correct_answer_out_of_range")
+        self.assertEqual(caught.exception.details["question_id"], "q-short")
+        self.assertEqual(caught.exception.details["option_count"], 2)
+
+    def test_bulk_edit_can_clear_metadata_and_turn_golden_off(self):
+        rows = [{"question_id": "q-1", "question_json": json.dumps({
+            "options": ["A", "B"],
+            "book_tag": "Old Book",
+            "is_golden": True,
+        })}]
+        plan = prepare_bulk_question_updates(rows, {"book_tag": "", "is_golden": False})
+        question = json.loads(plan["updates"][0][0])
+        self.assertNotIn("book_tag", question)
+        self.assertTrue(plan["golden_updated"])
+        self.assertIs(plan["is_golden"], False)
+
+    def test_bulk_edit_requires_at_least_one_change(self):
+        rows = [{"question_id": "q-1", "question_json": '{"options":["A","B"]}'}]
+        with self.assertRaises(BulkQuestionEditError) as caught:
+            prepare_bulk_question_updates(rows, {})
+        self.assertEqual(caught.exception.code, "no_bulk_changes")
 
 
 if __name__ == "__main__":
