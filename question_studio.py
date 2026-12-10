@@ -289,9 +289,8 @@ def build_generation_prompt(topic: str, count: int, level: str, formats: list[st
         f"Create exactly {int(count)} new, high-quality MCQs about: {topic}.\n"
         f"Difficulty: {level}.\nQuestion formats:\n{selected}\n"
         f"{source_rule}"
-        "Return ONLY valid JSON: {\\"questions\\":[{\\"question\\":\\"...\\","
-        "\\"options\\":[\\"...\\",\\"...\\",\\"...\\",\\"...\\"],"
-        "\\"correct\\":0,\\"explanation\\":\\"...\\"}]} . "
+        'Return ONLY valid JSON: {"questions":[{"question":"...",'
+        '"options":["...","...","...","..."],"correct":0,"explanation":"..."}]}. '
         "The correct value is a zero-based option index. Exactly one correct answer per MCQ. "
         "Never include answer key letters inside the question. Keep all statements, matching lists and options complete. "
         "Do not repeat or paraphrase any existing question supplied below. "
