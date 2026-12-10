@@ -8863,18 +8863,34 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                       reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data=f"editquiz|{quiz_id}")]]))
         return
 
-    if data.startswith("eq_dl_word|"):
-        quiz_id = data.split("|", 1)[1]
-        quiz = quizzes.get(quiz_id)
-        if quiz:
-            asyncio.create_task(generate_word_doc(quiz, context, query.message.chat_id))
+    if data.startswith("eq_dl_word|") or data.startswith("eq_dl_pdf|"):
+        fmt="word" if data.startswith("eq_dl_word|") else "pdf"
+        quiz_id=data.split("|",1)[1]; quiz=quizzes.get(quiz_id)
+        if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)): return
+        buttons=[[InlineKeyboardButton("📩 Private Chat",callback_data=f"eq_export_target|{quiz_id}|{fmt}|private")]]
+        if uid==ADMIN_ID and CHANNEL_USERNAME:
+            buttons.append([InlineKeyboardButton("📢 Horticulture Master Channel",callback_data=f"eq_export_target|{quiz_id}|{fmt}|channel")])
+        for gid,info in saved_groups.items():
+            if uid==ADMIN_ID or info.get("registered_by")==uid:
+                buttons.append([InlineKeyboardButton("👥 "+str(info.get("title",gid))[:28],callback_data=f"eq_export_target|{quiz_id}|{fmt}|{gid}")])
+        buttons.append([InlineKeyboardButton("🔙 Back",callback_data=f"editquiz|{quiz_id}")])
+        await query.edit_message_text("Choose where to send the "+("MS Word" if fmt=="word" else "PDF")+" question bank:",reply_markup=InlineKeyboardMarkup(buttons))
         return
 
-    if data.startswith("eq_dl_pdf|"):
-        quiz_id = data.split("|", 1)[1]
-        quiz = quizzes.get(quiz_id)
-        if quiz and (uid == ADMIN_ID or str(quiz.get("owner")) == str(uid)):
-            asyncio.create_task(generate_pdf_question_bank(quiz, context, query.message.chat_id))
+    if data.startswith("eq_export_target|"):
+        _,quiz_id,fmt,target=data.split("|",3); quiz=quizzes.get(quiz_id)
+        if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)): return
+        if target=="private": destination=query.message.chat_id
+        elif target=="channel":
+            if uid!=ADMIN_ID or not CHANNEL_USERNAME: await query.answer("Channel export is not available.",show_alert=True); return
+            destination=CHANNEL_USERNAME
+        else:
+            if target not in saved_groups or (uid!=ADMIN_ID and saved_groups[target].get("registered_by")!=uid):
+                await query.answer("Group not available.",show_alert=True); return
+            destination=int(target)
+        if fmt=="word": asyncio.create_task(generate_word_doc(quiz,context,destination))
+        else: asyncio.create_task(generate_pdf_question_bank(quiz,context,destination))
+        await query.answer("Export queued.")
         return
 
     if data.startswith("eq_menu_timer|"):
