@@ -5804,6 +5804,10 @@ def sync_generate_word_doc(quiz, downloaded_photos):
             p_q = doc.add_paragraph()
             r_q = p_q.add_run(f"Q{idx + 1}. {q['question']}")
             r_q.font.bold = True
+            if q.get("source_question_id"):
+                doc.add_paragraph("Question ID: " + str(q["source_question_id"]))
+            for meta_key, meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
+                if q.get(meta_key): doc.add_paragraph(meta_label + ": " + str(q[meta_key]))
             if q.get('photo') and q['photo'] in downloaded_photos:
                 try:
                     img_bytes = downloaded_photos[q['photo']]
@@ -5895,6 +5899,9 @@ def sync_generate_pdf_question_bank(quiz):
             if question.get("tag"):
                 story.append(Paragraph(f"<b>✨ 🏷 ❰ {escape(str(question['tag']))} ❱ ✨</b>", body_style))
             story.append(Paragraph(f"<b>Q{index}. {escape(str(question.get('question', ''))).replace(chr(10), '<br/>')}</b>", body_style))
+            if question.get("source_question_id"): story.append(Paragraph("Question ID: " + escape(str(question["source_question_id"])), body_style))
+            for meta_key, meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
+                if question.get(meta_key): story.append(Paragraph(escape(meta_label + ": " + str(question[meta_key])), body_style))
             for option_idx, option in enumerate(question.get("options", [])):
                 option_text = f"&nbsp;&nbsp;{chr(65+option_idx)}) {escape(str(option))}"
                 if cfg.get("include_answers", True) and option_idx == question.get("correct"):
@@ -10185,7 +10192,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                             for page in pdf:
                                 pix=page.get_pixmap(matrix=fitz.Matrix(2,2)); img=Image.frombytes("RGB",[pix.width,pix.height],pix.samples)
                                 pages.append(pytesseract.image_to_string(img))
-                            txt="\\n".join(pages)
+                            txt="\n".join(pages)
                     elif name.endswith(".docx"): txt=extract_docx_text(raw)
                     else: txt=raw.decode("utf-8-sig")
                     source_text=txt
@@ -10533,7 +10540,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                             for page in pdf:
                                 pix=page.get_pixmap(matrix=fitz.Matrix(2,2)); img=Image.frombytes("RGB",[pix.width,pix.height],pix.samples)
                                 parts.append(pytesseract.image_to_string(img))
-                            extracted="\\n".join(parts)
+                            extracted="\n".join(parts)
                     elif name.endswith(".docx"):
                         extracted = extract_docx_text(raw)
                     elif name.endswith(".json"):
