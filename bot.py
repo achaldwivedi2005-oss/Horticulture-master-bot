@@ -1253,7 +1253,7 @@ ADMIN_MENU_CHOICES = [
     ("show_profile", "👤 Profile /stats"), ("student_report_card", "🎓 Report Card"),
     ("my_quiz_history", "📚 My Quiz History"), ("my_quiz_export", "📊 Export XLSX"),
     ("assistant", "🌿 Horticulture Master Assistant"),
-    ("admin_control", "🛠 Admin Control"), ("ai_quiz_start", "🤖 AI Quiz (Gemini)"),
+    ("admin_control", "🛠 Admin Control"), ("ai_quiz_start", "📚 Question Generator"),
     ("admin_pending_quizzes", "📥 Pending Quizzes"), ("admin_group_health", "📊 Group Health"),
     ("split_manager", "✂️ Quiz Split Manager"), ("achievement_manager", "🏅 Achievements & Levels"),
     ("public_menu_manage", "🎨 Public Menu Buttons"), ("document_customizer", "🎨 Customize Documents & Branding"),
@@ -1320,7 +1320,7 @@ def main_menu(uid=None, is_prem=False):
         if MINI_APP_URL.startswith("https://"):
             buttons.append([InlineKeyboardButton("📱 Preview Mini App", web_app=WebAppInfo(url=MINI_APP_URL))])
         buttons.append([InlineKeyboardButton("🛠 Admin Control", callback_data="admin_control")])
-        buttons.append([InlineKeyboardButton("🤖 AI Quiz (Gemini)", callback_data="ai_quiz_start"),
+        buttons.append([InlineKeyboardButton("📚 Question Generator", callback_data="ai_quiz_start"),
                         InlineKeyboardButton("📥 Pending Quizzes", callback_data="admin_pending_quizzes")])
         buttons.append([InlineKeyboardButton("📊 Group Health", callback_data="admin_group_health")])
         buttons.append([InlineKeyboardButton("✂️ Quiz Split Manager", callback_data="split_manager")])
@@ -6246,7 +6246,7 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
         except Exception:
             await context.bot.send_message(
                 chat_id,
-                f"✅ *AI Quiz Created!*\n\n📚 Topic: {topic}\n❓ Questions: {len(qs[:count])}",
+                f"✅ *Quiz Created!*\n\n📚 Topic: {topic}\n❓ Questions: {len(qs[:count])}",
                 parse_mode="Markdown",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("⚙️ Edit This Quiz", callback_data=f"editquiz|{quiz_id}")],
@@ -7896,7 +7896,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ("feat_share_groups", "Share quiz → Groups"),
             ("feat_share_channel", "Forward → Channel"),
             ("feat_create_quiz", "Create quiz"),
-            ("feat_ai_quiz", "AI Quiz (Gemini)"),
+            ("feat_ai_quiz", "Question Generator"),
             ("feat_ai_tutor", "Private Prime AI tutor"),
             ("feat_question_of_day", "Question of the Day"),
             ("feat_daily_challenge", "Daily challenge"),
@@ -8228,7 +8228,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if uid != ADMIN_ID:
             return
         if not system_data.get("feat_ai_quiz", True):
-            await query.answer("AI Quiz feature is disabled.", show_alert=True)
+            await query.answer("Question Generator is disabled.", show_alert=True)
             return
         creation[uid] = {"mode": "wait_ai_topic"}
         await query.edit_message_text(
