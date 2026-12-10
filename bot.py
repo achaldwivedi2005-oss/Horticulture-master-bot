@@ -22,6 +22,7 @@ Major upgrades:
 """
 
 import os
+import sys
 import html
 import re
 import json
@@ -1085,6 +1086,39 @@ async def phone_contact_handler(update: Update, context: ContextTypes.DEFAULT_TY
         "✅ Phone verified successfully. Saved number: " + masked,
         reply_markup=ReplyKeyboardRemove(),
     )
+
+
+async def restart_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Admin-only restart of the currently deployed bot process."""
+    global needs_save
+    if not update.effective_user or update.effective_user.id != ADMIN_ID:
+        await update.effective_message.reply_text("❌ Admin only.")
+        return
+
+    await update.effective_message.reply_text(
+        "♻️ Horticulture Master bot restart requested. Saving data before restart…"
+    )
+    try:
+        needs_save = False
+        saved = await save_db_sync()
+        if not saved:
+            needs_save = True
+            await update.effective_message.reply_text(
+                "❌ Restart cancelled because the latest data could not be saved. Please try again."
+            )
+            return
+        await update.effective_message.reply_text(
+            "✅ Data saved. Restarting the current deployed version now…"
+        )
+        await asyncio.sleep(1.5)
+        # Replace this process with a fresh Python interpreter running the same deployed file.
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+    except Exception:
+        logger.exception("Admin-triggered bot restart failed")
+        needs_save = True
+        await update.effective_message.reply_text(
+            "❌ Restart failed. The bot process is still running; check Render logs."
+        )
 
 
 async def guestaccess_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -11339,6 +11373,7 @@ def main():
 
     app.add_handler(TypeHandler(Update, access_middleware), group=-1)
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("restart", restart_cmd))
     app.add_handler(CommandHandler("guestaccess", guestaccess_cmd))
     app.add_handler(CommandHandler("sharephone", sharephone_cmd))
     app.add_handler(CommandHandler("invite", invite_cmd))
