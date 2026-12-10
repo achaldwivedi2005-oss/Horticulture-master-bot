@@ -510,14 +510,27 @@ def seed_bundled_branding_assets():
     needs_save = True
 
 def _post_json(url, payload, headers):
-    request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(request, timeout=45) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"Provider returned HTTP {exc.code}.") from None
-    except urllib.error.URLError:
-        raise RuntimeError("Could not connect to the selected AI provider.") from None
+    # Briefly retry transient upstream throttling/overload without blocking the bot for long.
+    for attempt in range(3):
+        request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=25) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code in (429, 500, 502, 503, 504) and attempt < 2:
+                retry_after = exc.headers.get("Retry-After", "")
+                try: delay = min(4.0, max(0.5, float(retry_after)))
+                except (TypeError, ValueError): delay = 0.75 * (attempt + 1)
+                time.sleep(delay)
+                continue
+            if exc.code in (429, 500, 502, 503, 504):
+                raise RuntimeError(f"AI provider is temporarily busy (HTTP {exc.code}). Please retry shortly; your upload has not been saved.") from None
+            raise RuntimeError(f"Provider returned HTTP {exc.code}.") from None
+        except urllib.error.URLError:
+            if attempt < 2:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            raise RuntimeError("Could not connect to the selected AI provider after 3 attempts.") from None
 
 def sync_call_ai_provider(provider, prompt, max_chars=3900):
     cfg = ai_provider_config(provider)
