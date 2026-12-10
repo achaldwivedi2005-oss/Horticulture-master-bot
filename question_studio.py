@@ -13,29 +13,29 @@ from difflib import SequenceMatcher
 from typing import Any
 
 QUESTION_START = re.compile(
-    r"^\\s*(?:Q(?:UESTION)?\\s*\\.?\\s*)?(\\d{1,4})\\s*[).:-]\\s*(.*)$",
+    r"^\s*(?:Q(?:UESTION)?\s*\.?\s*)?(\d{1,4})\s*[).:-]\s*(.*)$",
     re.I,
 )
-QUESTION_ID = re.compile(r"\\b(?:question\\s*id|qid)\\s*[:#= -]+\\s*([A-Za-z0-9_-]+)", re.I)
+QUESTION_ID = re.compile(r"\b(?:question\s*id|qid)\s*[:#= -]+\s*([A-Za-z0-9_-]+)", re.I)
 ANSWER_MARKER = re.compile(
-    r"\\b(?:correct\\s*answer|answer\\s*key|answer|ans|correct\\s*option)\\s*"
-    r"[:= -]+\\s*(?:option\\s*|choice\\s*)?\\(?([A-E1-5])\\)?\\b",
+    r"\b(?:correct\s*answer|answer\s*key|answer|ans|correct\s*option)\s*"
+    r"[:= -]+\s*(?:option\s*|choice\s*)?\(?([A-E1-5])\)?\b",
     re.I,
 )
-EXPLANATION_MARKER = re.compile(r"^\\s*(?:explanation|solution|rationale)\\s*[:=-]\\s*(.*)$", re.I)
-OPTION_MARKER = re.compile(r"^\\s*(?:\\(([1-5])\\)|([1-5])[).:-]|\\(([A-E])\\)|([A-E])[).:-])\\s*(.*)$", re.I)
+EXPLANATION_MARKER = re.compile(r"^\s*(?:explanation|solution|rationale)\s*[:=-]\s*(.*)$", re.I)
+OPTION_MARKER = re.compile(r"^\s*(?:\(([1-5])\)|([1-5])[).:-]|\(([A-E])\)|([A-E])[).:-])\s*(.*)$", re.I)
 TICKS = "✓✔☑✅"
 
 
 def _clean_line(value: str) -> str:
     value = unicodedata.normalize("NFKC", str(value or ""))
-    value = value.replace("\\u00a0", " ").replace("\\u200b", "")
-    return re.sub(r"\\s+", " ", value).strip()
+    value = value.replace("\u00a0", " ").replace("\u200b", "")
+    return re.sub(r"\s+", " ", value).strip()
 
 
 def split_question_blocks(raw_text: str) -> list[tuple[int | None, list[str]]]:
     """Split Q.1, Q1., Question 1 and numbered 1. layouts without treating (1) options as headers."""
-    lines = [line.strip() for line in str(raw_text or "").replace("\\r", "\\n").split("\\n")]
+    lines = [line.strip() for line in str(raw_text or "").replace("\r", "\n").split("\n")]
     blocks: list[tuple[int | None, list[str]]] = []
     current_number: int | None = None
     current: list[str] = []
@@ -44,7 +44,7 @@ def split_question_blocks(raw_text: str) -> list[tuple[int | None, list[str]]]:
         if not line:
             continue
         # A parenthesized option such as (1) is never a question boundary.
-        is_option = bool(re.match(r"^\\(?[1-5A-E]\\)", line, re.I))
+        is_option = bool(re.match(r"^\(?[1-5A-E]\)", line, re.I))
         match = None if is_option else QUESTION_START.match(line)
         # Bare 1. / 1: question numbering is accepted; bare 1) is accepted too.
         if match:
@@ -109,7 +109,7 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
             text = option_match.group(5).strip()
             marked_answer = any(tick in line for tick in TICKS)
             text = re.sub(r"[✓✔☑✅]", "", text).strip()
-            text = re.sub(r"\\s+", " ", text)
+            text = re.sub(r"\s+", " ", text)
             if not text:
                 continue
             if marked_answer:
@@ -129,7 +129,7 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
             question_lines.append(line)
 
     question = _clean_line(" ".join(question_lines))
-    question = re.sub(r"^(?:Q(?:uestion)?\\s*\\.?\\s*)?\\d{1,4}\\s*[).:-]\\s*", "", question, flags=re.I)
+    question = re.sub(r"^(?:Q(?:uestion)?\s*\.?\s*)?\d{1,4}\s*[).:-]\s*", "", question, flags=re.I)
     options = [_clean_line(re.sub(r"[✓✔☑✅]", "", item)) for item in options]
     options = [item for item in options if item]
 
@@ -188,11 +188,11 @@ def extract_pdf_text(data: bytes) -> str:
                     if not value:
                         continue
                     # Preserve a green-highlighted/check-mark answer from source PDFs.
-                    if any(_is_green(s.get("color")) for s in spans) and re.match(r"^\\s*(?:\\(?[A-E1-5][).:-])", value, re.I):
+                    if any(_is_green(s.get("color")) for s in spans) and re.match(r"^\s*(?:\(?[A-E1-5][).:-])", value, re.I):
                         value = "✓ " + value
                     page_lines.append(value)
-            pages.append("\\n".join(page_lines))
-        text = "\\n".join(pages).strip()
+            pages.append("\n".join(page_lines))
+        text = "\n".join(pages).strip()
         if text:
             return text
     except Exception:
@@ -200,7 +200,7 @@ def extract_pdf_text(data: bytes) -> str:
     try:
         from PyPDF2 import PdfReader
         from io import BytesIO
-        return "\\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(data)).pages)
+        return "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(data)).pages)
     except Exception as exc:
         raise ValueError("Could not read this PDF. If it is scanned, use OCR before import.") from exc
 
@@ -228,7 +228,7 @@ def extract_docx_text(data: bytes) -> str:
         for table in doc.tables:
             for row in table.rows:
                 lines.append(" | ".join(cell.text for cell in row.cells))
-        return "\\n".join(lines)
+        return "\n".join(lines)
     except Exception as exc:
         raise ValueError("Could not read this Word document.") from exc
 
@@ -278,25 +278,25 @@ def build_generation_prompt(topic: str, count: int, level: str, formats: list[st
         "case_based": "Application or case-based MCQs",
         "fill_blank": "Fill in the blank MCQs",
     }
-    selected = "\\n".join("- " + format_map.get(x, x) for x in formats or ["direct"])
+    selected = "\n".join("- " + format_map.get(x, x) for x in formats or ["direct"])
     source_rule = (
         "Use ONLY the supplied source text. Do not add facts from outside the source. "
-        "If the source does not support an answer, omit that candidate rather than guessing.\\n"
+        "If the source does not support an answer, omit that candidate rather than guessing.\n"
         if source_text else
-        "Use reliable horticulture/agriculture subject knowledge; avoid unsupported claims.\\n"
+        "Use reliable horticulture/agriculture subject knowledge; avoid unsupported claims.\n"
     )
     return (
-        f"Create exactly {int(count)} new, high-quality MCQs about: {topic}.\\n"
-        f"Difficulty: {level}.\\nQuestion formats:\\n{selected}\\n"
+        f"Create exactly {int(count)} new, high-quality MCQs about: {topic}.\n"
+        f"Difficulty: {level}.\nQuestion formats:\n{selected}\n"
         f"{source_rule}"
-        "Return ONLY valid JSON: {\\\"questions\\\":[{\\\"question\\\":\\\"...\\\","
-        "\\\"options\\\":[\\\"...\\\",\\\"...\\\",\\\"...\\\",\\\"...\\\"],"
-        "\\\"correct\\\":0,\\\"explanation\\\":\\\"...\\\"}]} . "
+        "Return ONLY valid JSON: {\\"questions\\":[{\\"question\\":\\"...\\","
+        "\\"options\\":[\\"...\\",\\"...\\",\\"...\\",\\"...\\"],"
+        "\\"correct\\":0,\\"explanation\\":\\"...\\"}]} . "
         "The correct value is a zero-based option index. Exactly one correct answer per MCQ. "
         "Never include answer key letters inside the question. Keep all statements, matching lists and options complete. "
         "Do not repeat or paraphrase any existing question supplied below. "
-        f"Existing-question exclusion set (do not reproduce): {json.dumps(custom_prompt[:12000], ensure_ascii=False)}\\n"
-        f"Source material (exclusive basis when supplied): {source_text[:60000]}\\n"
+        f"Existing-question exclusion set (do not reproduce): {json.dumps(custom_prompt[:12000], ensure_ascii=False)}\n"
+        f"Source material (exclusive basis when supplied): {source_text[:60000]}\n"
         "No preamble, no markdown fences, no model/provider names, and no references unless explicitly supported by the source."
     )
 
@@ -306,7 +306,7 @@ def validate_generated_questions(value: Any, count: int) -> list[dict[str, Any]]
         try:
             value = json.loads(value)
         except json.JSONDecodeError:
-            match = re.search(r"\\{[\\s\\S]*\\}", value)
+            match = re.search(r"\{[\s\S]*\}", value)
             if not match:
                 raise ValueError("Generated output was not valid JSON.")
             value = json.loads(match.group(0))
