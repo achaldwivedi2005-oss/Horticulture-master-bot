@@ -11106,7 +11106,7 @@ def main():
         asset_dir = os.path.join(RENDER_DISK_PATH, "gallery_originals")
 
         def do_GET(self):
-            if self.path.startswith("/api/") or self.path in ("/", "/app", "/assets/miniapp_leaf_crown.png", "/assets/chess.js"):
+            if urlparse(self.path).path.startswith("/api/") or urlparse(self.path).path in ("/", "/app", "/assets/miniapp_leaf_crown.png", "/assets/chess.js"):
                 return MiniAppHandler.do_GET(self)
             ready = self.path.rstrip("/") == "/ready"
             is_ready = bool(bot_username) or wait_for_staging_token
