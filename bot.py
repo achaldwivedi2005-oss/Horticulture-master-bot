@@ -8876,6 +8876,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [InlineKeyboardButton("🔀 Shuffle", callback_data=f"eq_menu_shuf|{quiz_id}"), InlineKeyboardButton("🔄 Mode", callback_data=f"eq_menu_mode|{quiz_id}")],
             [InlineKeyboardButton("🕤 Schedule", callback_data=f"eq_menu_sch|{quiz_id}"), InlineKeyboardButton("🗑️ Auto-Delete", callback_data=f"eq_menu_autodel|{quiz_id}")],
             [InlineKeyboardButton("📱 Mini App Test Series", callback_data=f"miniappquiz|{quiz_id}")],
+            *([[InlineKeyboardButton("📚 Mini App Management", web_app=WebAppInfo(url=MINI_APP_URL))],
+               [InlineKeyboardButton("🤖 AI Question Studio", web_app=WebAppInfo(url=MINI_APP_URL))]]
+              if uid == ADMIN_ID and MINI_APP_URL.startswith("https://") else []),
             [InlineKeyboardButton("🏁 End Message", callback_data=f"eq_menu_end|{quiz_id}")],
             [InlineKeyboardButton("📄 MS Word QBank", callback_data=f"eq_dl_word|{quiz_id}")],
             [InlineKeyboardButton("📕 PDF Question Bank", callback_data=f"eq_dl_pdf|{quiz_id}")],
