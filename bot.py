@@ -4630,6 +4630,8 @@ def prepare_quiz_for_run(quiz):
     questions = []
     for original in quiz.get("questions", []):
         try:
+            if original.get("answer_missing"):
+                continue
             opts = [str(o).strip()[:100] for o in (original.get("options") or []) if str(o).strip()]
             if len(opts) < 2:
                 continue
@@ -4682,6 +4684,13 @@ async def start_quiz_from_lobby(sid, context, message=None):
         except Exception:
             pass
         group_sessions.pop(sid, None)
+        return
+    missing_answers = quiz_missing_answer_numbers(quiz)
+    if missing_answers:
+        try:
+            await context.bot.send_message(session["chat_id"], "⚠️ Quiz start blocked. Missing answers: " + ", ".join(f"Q{x}" for x in missing_answers[:30]) + ". Open Edit Quiz → Fix Missing Answers.")
+        except Exception:
+            pass
         return
     questions = session.get("questions") or prepare_quiz_for_run(quiz)
     if not questions:
@@ -6309,6 +6318,10 @@ async def send_direct_polls_task(chat_id, quiz_id, context):
     global needs_save
     quiz = quizzes.get(quiz_id)
     if not quiz:
+        return
+    missing_answers = quiz_missing_answer_numbers(quiz)
+    if missing_answers:
+        await context.bot.send_message(chat_id, "⚠️ Quiz blocked. Missing answers: " + ", ".join(f"Q{x}" for x in missing_answers[:30]) + ". Fix them in Edit Quiz first.")
         return
     questions = prepare_quiz_for_run(quiz)
     sid = f"d_{int(time.time() * 1000)}_{random.randint(100, 999)}"
@@ -8914,6 +8927,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ]
         if uid == ADMIN_ID:
             buttons.insert(2, [InlineKeyboardButton("✂ Split Quiz", callback_data=f"split_choose|{quiz_id}")])
+        missing_answers = quiz_missing_answer_numbers(quiz)
+        if missing_answers:
+            buttons.insert(0, [InlineKeyboardButton(f"⚠️ Fix Missing Answers ({len(missing_answers)})", callback_data=f"eq_fix_missing|{quiz_id}")])
         auto_del_val = int(quiz.get('auto_delete', 0))
         auto_del_str = 'OFF' if auto_del_val == 0 else f"{auto_del_val // 60} mins"
         await query.edit_message_text(
@@ -8929,6 +8945,74 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"🗑️ Auto-Delete: {auto_del_str}",
             parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons)
         )
+        return
+
+    if data.startswith("eq_fix_missing|"):
+        quiz_id = data.split("|", 1)[1]
+        quiz = quizzes.get(quiz_id)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            await query.answer("❌ Access Denied.", show_alert=True)
+            return
+        missing = quiz_missing_answer_numbers(quiz)
+        if not missing:
+            await query.edit_message_text("✅ All questions have valid answer keys.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Edit Quiz", callback_data=f"editquiz|{quiz_id}")]]))
+            return
+        rows = [[InlineKeyboardButton(f"Q{n}", callback_data=f"eq_fix_answer|{quiz_id}|{n-1}")] for n in missing[:40]]
+        rows.append([InlineKeyboardButton("🔙 Edit Quiz", callback_data=f"editquiz|{quiz_id}")])
+        await query.edit_message_text("⚠️ *Fix Missing Answers*\nSelect a question, then select its correct option. Unfixed questions remain blocked.", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(rows))
+        return
+
+    if data.startswith("eq_fix_answer|"):
+        parts = data.split("|")
+        if len(parts) != 3:
+            return
+        quiz_id, raw_index = parts[1], parts[2]
+        quiz = quizzes.get(quiz_id)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            await query.answer("❌ Access Denied.", show_alert=True)
+            return
+        try:
+            index = int(raw_index)
+            item = quiz["questions"][index]
+        except (ValueError, IndexError, KeyError, TypeError):
+            await query.answer("Question not found.", show_alert=True)
+            return
+        options = item.get("options") or []
+        if len(options) < 2:
+            await query.answer("Edit this question to add at least two options.", show_alert=True)
+            return
+        rows = [[InlineKeyboardButton(f"{chr(65+i)}. {str(option)[:45]}", callback_data=f"eq_set_answer|{quiz_id}|{index}|{i}")] for i, option in enumerate(options[:10])]
+        rows.append([InlineKeyboardButton("🔙 Back", callback_data=f"eq_fix_missing|{quiz_id}")])
+        await query.edit_message_text(f"📝 *Q{index+1}*\n{str(item.get('question',''))[:700]}\n\nSelect the correct answer:", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(rows))
+        return
+
+    if data.startswith("eq_set_answer|"):
+        parts = data.split("|")
+        if len(parts) != 4:
+            return
+        quiz_id, raw_index, raw_answer = parts[1], parts[2], parts[3]
+        quiz = quizzes.get(quiz_id)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            await query.answer("❌ Access Denied.", show_alert=True)
+            return
+        try:
+            index, answer = int(raw_index), int(raw_answer)
+            item = quiz["questions"][index]
+            if answer < 0 or answer >= len(item.get("options") or []):
+                raise ValueError("invalid answer")
+        except (ValueError, IndexError, KeyError, TypeError):
+            await query.answer("Invalid answer selection.", show_alert=True)
+            return
+        item["correct"] = answer
+        item.pop("answer_missing", None)
+        global needs_save
+        needs_save = True
+        await save_db_sync()
+        remaining = quiz_missing_answer_numbers(quiz)
+        if remaining:
+            await query.edit_message_text(f"✅ Q{index+1} saved. Still missing: {', '.join('Q'+str(n) for n in remaining[:30])}.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Continue Fixing", callback_data=f"eq_fix_missing|{quiz_id}")],[InlineKeyboardButton("🔙 Edit Quiz", callback_data=f"editquiz|{quiz_id}")]]))
+        else:
+            await query.edit_message_text("✅ All missing answers fixed. Quiz can now be started.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Edit Quiz", callback_data=f"editquiz|{quiz_id}")]]))
         return
 
     if data.startswith("eq_move_q|"):
