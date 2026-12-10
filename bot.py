@@ -40,6 +40,7 @@ import unicodedata
 import sqlite3
 import shutil
 import zipfile
+import uuid
 import urllib.request
 import urllib.error
 import urllib.parse
