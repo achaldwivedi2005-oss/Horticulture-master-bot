@@ -1089,35 +1089,32 @@ async def phone_contact_handler(update: Update, context: ContextTypes.DEFAULT_TY
 
 
 async def restart_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Admin-only restart of the currently deployed bot process."""
+    """Admin-only quiet restart; after startup, show the Home menu in Admin's private chat."""
     global needs_save
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
         await update.effective_message.reply_text("❌ Admin only.")
         return
 
-    await update.effective_message.reply_text(
-        "♻️ Horticulture Master bot restart requested. Saving data before restart…"
-    )
     try:
+        # Do not send a success/working message: process replacement will stop
+        # pending handlers and outbound sends from this process.
         needs_save = False
         saved = await save_db_sync()
         if not saved:
             needs_save = True
             await update.effective_message.reply_text(
-                "❌ Restart cancelled because the latest data could not be saved. Please try again."
+                "❌ Restart cancelled: latest data could not be saved."
             )
             return
-        await update.effective_message.reply_text(
-            "✅ Data saved. Restarting the current deployed version now…"
-        )
-        await asyncio.sleep(1.5)
-        # Replace this process with a fresh Python interpreter running the same deployed file.
+
+        # Consumed once by post_init in the fresh process.
+        os.environ["HORTI_RESTART_HOME_NOTICE"] = "1"
         os.execv(sys.executable, [sys.executable, *sys.argv])
     except Exception:
         logger.exception("Admin-triggered bot restart failed")
         needs_save = True
         await update.effective_message.reply_text(
-            "❌ Restart failed. The bot process is still running; check Render logs."
+            "❌ Restart failed. Bot process is still running; check Render logs."
         )
 
 
@@ -11351,6 +11348,17 @@ def main():
         asyncio.create_task(cleanup_stale_sessions())
         asyncio.create_task(schedule_checker(application))
         asyncio.create_task(resume_active_quizzes(application))
+
+        # After an Admin /restart, send only the Home keyboard to Admin's private chat.
+        if os.environ.pop("HORTI_RESTART_HOME_NOTICE", "") == "1":
+            try:
+                await application.bot.send_message(
+                    chat_id=ADMIN_ID,
+                    text="✅ Horticulture Master bot restarted. Home menu:",
+                    reply_markup=main_menu(ADMIN_ID),
+                )
+            except Exception:
+                logger.exception("Could not send Admin Home menu after restart")
 
     t_request = HTTPXRequest(
         connection_pool_size=32,
