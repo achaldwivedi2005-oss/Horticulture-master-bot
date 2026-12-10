@@ -10480,7 +10480,6 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                                 db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(test_id) DO UPDATE SET status='published',data=excluded.data,updated_at=excluded.updated_at",(tid,"published",json.dumps(data,ensure_ascii=False),now,now))
                     quiz["miniapp_assignments"]=sections
                     db.execute("UPDATE quizzes SET data=? WHERE quiz_id=?",(json.dumps(quiz,ensure_ascii=False),qid))
-                global needs_save
                 needs_save=True
                 self._json(200,{"saved":True,"sections":sections}); return
             if action not in ("add","remove","lock","unlock","prime_on","prime_off"):
