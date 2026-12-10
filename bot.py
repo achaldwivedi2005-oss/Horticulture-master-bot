@@ -8771,6 +8771,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         buttons = [
             [InlineKeyboardButton("➕ Add Qs", callback_data=f"q_add|{quiz_id}"), InlineKeyboardButton("🎲 Random Qs", callback_data=f"eq_auto_rand|{quiz_id}")],
             [InlineKeyboardButton("🗑️ Delete Qs (Bulk)", callback_data=f"q_bulk|{quiz_id}"), InlineKeyboardButton("✏️ Specific Q", callback_data=f"eq_spec_q|{quiz_id}")],
+            [InlineKeyboardButton("📖 View All Q/A", callback_data=f"eq_view_qs|{quiz_id}|0")],
             [InlineKeyboardButton("🏷 Question Tags", callback_data=f"eq_tags|{quiz_id}")],
             [InlineKeyboardButton("✏️ Category", callback_data=f"eq_menu_sub|{quiz_id}"), InlineKeyboardButton("✏️ Topic", callback_data=f"eq_menu_top|{quiz_id}")],
             [InlineKeyboardButton("⏱️ Timer", callback_data=f"eq_menu_timer|{quiz_id}"), InlineKeyboardButton("📊 Marking", callback_data=f"eq_menu_mark|{quiz_id}")],
@@ -8798,6 +8799,49 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"🕤 Schedule: {quiz.get('schedule_time', 'Off')}\n"
             f"🗑️ Auto-Delete: {auto_del_str}",
             parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons)
+        )
+        return
+
+    if data.startswith("eq_view_qs|"):
+        parts=data.split("|"); quiz_id=parts[1]; page=max(0,int(parts[2] or 0)) if len(parts)>2 else 0
+        quiz=quizzes.get(quiz_id)
+        if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)): return
+        questions=quiz.get("questions",[]); per_page=5; pages=max(1,(len(questions)+per_page-1)//per_page); page=min(page,pages-1)
+        lines=[f"📖 *Question Bank · {page+1}/{pages}*",""]
+        buttons=[]
+        for idx,q in enumerate(questions[page*per_page:(page+1)*per_page],page*per_page):
+            options=q.get("options",[]); correct=q.get("correct",q.get("answer"))
+            if isinstance(correct,int): answer=chr(65+correct) if 0<=correct<len(options) else "Not set"
+            elif isinstance(correct,list): answer=", ".join(chr(65+x) for x in correct if isinstance(x,int) and 0<=x<len(options)) or "Not set"
+            else: answer=str(correct or "Not set")
+            lines.append(f"*Q{idx+1}.* {escape_markdown(str(q.get('question',''))[:700])}")
+            for oi,opt in enumerate(options):
+                lines.append(f"{chr(65+oi)}. {escape_markdown(str(opt)[:250])}")
+            lines.append(f"✅ *Answer:* {escape_markdown(answer)}")
+            if q.get("explanation"): lines.append(f"💡 *Explanation:* {escape_markdown(str(q.get('explanation'))[:700])}")
+            if q.get("source_question_id"): lines.append(f"🆔 *Question ID:* {escape_markdown(str(q.get('source_question_id')))}")
+            if q.get("book_tag"): lines.append(f"📚 *Book:* {escape_markdown(str(q.get('book_tag')))}")
+            lines.append("")
+            buttons.append([InlineKeyboardButton(f"✏️ Edit Q{idx+1}",callback_data=f"eq_edit_q|{quiz_id}|{idx}")])
+        nav=[]
+        if page>0: nav.append(InlineKeyboardButton("⬅️ Previous",callback_data=f"eq_view_qs|{quiz_id}|{page-1}"))
+        if page<pages-1: nav.append(InlineKeyboardButton("Next ➡️",callback_data=f"eq_view_qs|{quiz_id}|{page+1}"))
+        if nav: buttons.append(nav)
+        buttons.append([InlineKeyboardButton("🔙 Edit Quiz",callback_data=f"editquiz|{quiz_id}")])
+        await query.edit_message_text("\\n".join(lines)[:3900],parse_mode="Markdown",reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("eq_edit_q|"):
+        _,quiz_id,index=data.split("|",2); quiz=quizzes.get(quiz_id)
+        if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)): return
+        idx=int(index)
+        if idx<0 or idx>=len(quiz.get("questions",[])): return
+        creation[uid]={"mode":"wait_eq_text","qid":quiz_id,"edit_idx":idx}
+        q=quiz["questions"][idx]
+        await query.edit_message_text(
+            f"✏️ *Edit Q{idx+1}*\\n\\nCurrent question: {escape_markdown(str(q.get('question',''))[:500])}\\n\\nSend the complete corrected question, options, answer and explanation.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel",callback_data=f"editquiz|{quiz_id}")]])
         )
         return
 
