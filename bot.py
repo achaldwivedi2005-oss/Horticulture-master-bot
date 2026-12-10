@@ -4172,6 +4172,10 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 except Exception:
                     prog = None
                 qs = parse_many(file_text)
+                missing_answer_count=sum(1 for q in qs if q.get("answer_missing"))
+                qs=[q for q in qs if not q.get("answer_missing") and isinstance(q.get("correct"),int)]
+                if missing_answer_count:
+                    await message.reply_text(f"⚠️ {missing_answer_count} question(s) were not imported because the source did not provide a clear correct answer. No default option was assigned.")
                 if embedded_images:
                     for question in qs:
                         image_index = question.pop("image_index", None)
@@ -4468,8 +4472,12 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             track_msg(uid, m.message_id)
             return
         qs = parse_many(text)
+        missing_answer_count=sum(1 for q in qs if q.get("answer_missing"))
+        qs=[q for q in qs if not q.get("answer_missing") and isinstance(q.get("correct"),int)]
+        if missing_answer_count:
+            await message.reply_text(f"⚠️ {missing_answer_count} question(s) were skipped because the correct answer was missing or unclear. No default option was assigned.")
         if not qs:
-            m = await message.reply_text("❌ *Invalid format.* Add a question and at least two labeled options. Answer, Explanation, Tag, and image are optional.", parse_mode="Markdown")
+            m = await message.reply_text("❌ *No usable questions.* Add a clear correct answer to every question and try again.", parse_mode="Markdown")
             track_msg(uid, m.message_id)
             return
         if message.photo:
