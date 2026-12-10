@@ -316,18 +316,23 @@ def question_fingerprint(question: dict[str, Any]) -> str:
 
 def is_duplicate(candidate: dict[str, Any], existing: list[dict[str, Any]], threshold: float = 0.91) -> tuple[bool, str | None, float]:
     candidate_text = _similarity_text(candidate)
+    candidate_stem = _similarity_text({"question": candidate.get("question", ""), "options": []})
     candidate_hash = question_fingerprint(candidate)
     best_score, best_label = 0.0, None
     for index, item in enumerate(existing):
         if question_fingerprint(item) == candidate_hash:
             return True, str(item.get("source_question_id") or item.get("id") or f"existing-{index+1}"), 1.0
         other = _similarity_text(item)
+        other_stem = _similarity_text({"question": item.get("question", ""), "options": []})
         if not candidate_text or not other:
             continue
-        score = SequenceMatcher(None, candidate_text, other).ratio()
+        full_score = SequenceMatcher(None, candidate_text, other).ratio()
         a, b = set(candidate_text.split()), set(other.split())
-        overlap = len(a & b) / max(1, len(a | b))
-        score = max(score, overlap)
+        full_overlap = len(a & b) / max(1, len(a | b))
+        stem_score = SequenceMatcher(None, candidate_stem, other_stem).ratio() if candidate_stem and other_stem else 0.0
+        sa, sb = set(candidate_stem.split()), set(other_stem.split())
+        stem_overlap = len(sa & sb) / max(1, len(sa | sb))
+        score = max(full_score, full_overlap, stem_score, stem_overlap)
         if score > best_score:
             best_score = score
             best_label = str(item.get("source_question_id") or item.get("id") or f"existing-{index+1}")
