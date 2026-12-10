@@ -10155,6 +10155,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             if body.get("manual_text") and not qs and isinstance(body.get("manual_text"),str):
                 raw_text=body.get("manual_text","")
                 qs = _parse_practice_question_text(raw_text)
+            extracted=""
             if body.get("file_base64"):
                 try:
                     raw=base64.b64decode(str(body.get("file_base64")),validate=True)
@@ -10178,6 +10179,47 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         qs = _parse_practice_question_text(extracted)
                 except Exception as exc:
                     self._json(400,{"error":"file_import_failed","message":str(exc)[:180]}); return
+            ai_mode=str(body.get("ai_mode","")).strip().lower()
+            source_text=str(extracted or body.get("manual_text","") or "")
+            if ai_mode in ("extract","generate","book_generate"):
+                if ai_mode in ("extract","book_generate") and not source_text.strip():
+                    self._json(400,{"error":"source_file_required","message":"Upload a PDF or Word source first."}); return
+                if not HAS_GEMINI or not ai_provider_key("gemini"):
+                    self._json(400,{"error":"generation_unavailable","message":"Configure the Google provider key in Admin Control first."}); return
+                existing_for_prompt=[]
+                with self._db() as db:
+                    for erow in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 5000").fetchall():
+                        try: existing_for_prompt.append(json.loads(erow["question_json"] or "{}"))
+                        except Exception: pass
+                for eq in quizzes.values():
+                    existing_for_prompt.extend(eq.get("questions",[]))
+                try:
+                    provider_cfg=ai_provider_config("gemini") or {}
+                    client=genai.Client(api_key=ai_provider_key("gemini"))
+                    model_name=provider_cfg.get("model") or "gemini-4-hydrogen"
+                    if ai_mode=="extract":
+                        prompt=("Extract every MCQ that is actually present in the supplied PDF/Word text. "
+                            "Preserve wording, statements, matching lists, options, Question IDs and explanations. "
+                            "Do not create, rewrite, supplement or infer any question, answer or explanation. "
+                            "If the source has no answer key for a question, leave its answer missing. "
+                            "Return plain text blocks: Q1. question; A) option ...; Answer: A only when source proves it; "
+                            "Question ID: ... only if present; Explanation: ... only if present. "
+                            "Do not add a preface or any provider/model mention.\\nSOURCE:\\n"+source_text[:60000])
+                        response=client.models.generate_content(model=model_name,contents=prompt)
+                        extracted_text=(getattr(response,"text",None) or "").strip()
+                        qs=_parse_practice_question_text(extracted_text)
+                    else:
+                        count=max(1,min(100,int(body.get("question_count",20) or 20)))
+                        level=str(body.get("difficulty","Moderate"))[:30]
+                        formats=body.get("formats") if isinstance(body.get("formats"),list) else ["direct"]
+                        prompt=build_generation_prompt(topic,count,level,formats,
+                            source_text if ai_mode=="book_generate" else "",
+                            str(body.get("custom_prompt","")),existing_for_prompt)
+                        response=client.models.generate_content(model=model_name,contents=prompt)
+                        qs=validate_generated_questions(getattr(response,"text",None) or "",count)
+                except Exception as exc:
+                    logger.exception("Question Studio processing failed")
+                    self._json(400,{"error":"question_processing_failed","message":str(exc)[:220]}); return
             if tier not in ("public","premium") or not topic or not isinstance(qs,list) or not 1<=len(qs)<=1000 or qtype not in ("mcq","flashcard","truefalse","origin"):
                 self._json(400,{"error":"invalid_question_bank","hint":"Use question blocks with numbered questions, A-D options and Answer: A, or upload a JSON array."}); return
             if year not in (None,"") and (not isinstance(year,int) or year<1900 or year>2100):
