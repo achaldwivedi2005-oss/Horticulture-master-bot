@@ -5953,7 +5953,7 @@ async def finish_ai_quiz_wizard(uid, st, context, chat_id):
         "custom_prompt": st.get("ai_custom_prompt", "")
     }
     st["mode"] = "done"
-    await context.bot.send_message(chat_id, f"🤖 Starting AI quiz generation: {count} questions · {config['level']}...")
+    await context.bot.send_message(chat_id, f"📚 Preparing questions: {count} questions · {config['level']}...")
     await generate_ai_quiz(uid, topic, count, context, chat_id, config)
 
 
@@ -6001,7 +6001,7 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
         return
 
     # Light animation frames
-    anim = await context.bot.send_message(chat_id, "🤖 *Connecting to Gemini AI...*", parse_mode="Markdown")
+    anim = await context.bot.send_message(chat_id, "📚 *Preparing your question set...*", parse_mode="Markdown")
     await asyncio.sleep(0.5)
     try:
         await context.bot.edit_message_text(
@@ -6046,7 +6046,7 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
         try:
             await context.bot.edit_message_text(
                 chat_id=chat_id, message_id=anim.message_id,
-                text="⚡ *Generating questions with AI...*\nPlease wait a few seconds.",
+                text="⚡ *Creating your question set...*\nPlease wait a few seconds.",
                 parse_mode="Markdown"
             )
         except Exception:
@@ -6138,7 +6138,7 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
             await context.bot.edit_message_text(
                 chat_id=chat_id, message_id=anim.message_id,
                 text=(
-                    f"✅ *AI Quiz Created Successfully!*\n\n"
+                    f"✅ *Quiz Created Successfully!*\n\n"
                     f"📚 Topic: *{escape_markdown(topic)}*\n"
                     f"❓ Questions: *{len(qs[:count])}*\n"
                     f"🎚 Level: *{escape_markdown(level)}*\n"
@@ -8700,8 +8700,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"🗑️ Auto-Delete: {del_str}\n"
             f"🔐 Status: *{appr_txt}*\n"
         )
-        if quiz.get("ai_generated"):
-            text += "\n🤖 *AI Generated Quiz*"
         await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
         return
 
