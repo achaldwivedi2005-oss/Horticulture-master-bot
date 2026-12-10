@@ -23,7 +23,7 @@ ANSWER_MARKER = re.compile(
     re.I,
 )
 EXPLANATION_MARKER = re.compile(r"^\s*(?:explanation|solution|rationale)\s*[:=-]\s*(.*)$", re.I)
-OPTION_MARKER = re.compile(r"^\s*(?:\(([1-5])\)|([1-5])[).:-]|\(([A-E])\)|([A-E])[).:-])\s*(.*)$", re.I)
+OPTION_MARKER = re.compile(r"^\s*[✓✔☑✅]?\s*(?:\(([1-5])\)|([1-5])[).:-]|\(([A-E])\)|([A-E])[).:-])\s*(.*)$", re.I)
 TICKS = "✓✔☑✅"
 
 
@@ -267,7 +267,7 @@ def _similarity_text(question: dict[str, Any]) -> str:
 
 
 def build_generation_prompt(topic: str, count: int, level: str, formats: list[str],
-                            source_text: str = "", custom_prompt: str = "") -> str:
+                            source_text: str = "", custom_prompt: str = "", existing_questions: list[dict[str, Any]] | None = None) -> str:
     format_map = {
         "direct": "Direct conceptual/factual MCQs",
         "matching": "Match List-I with List-II",
