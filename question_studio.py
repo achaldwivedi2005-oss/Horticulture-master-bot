@@ -13,7 +13,7 @@ from difflib import SequenceMatcher
 from typing import Any
 
 QUESTION_START = re.compile(
-    r"^\s*(?:Q(?:UESTION)?\s*\.?\s*)?(\d{1,4})\s*[).:-]\s*(.*)$",
+    r"^\s*(?:Q(?:UESTION)?\s*\.?\s*)?(\d{1,4})(?:\s*[).:-]\s*|\s+|$)(.*)$",
     re.I,
 )
 QUESTION_ID = re.compile(r"\b(?:question\s*id|qid)\s*[:#= -]+\s*([A-Za-z0-9_-]+)", re.I)
