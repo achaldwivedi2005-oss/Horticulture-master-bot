@@ -4518,6 +4518,10 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         elif st["mode"] == "wait_eq_text":
             idx = st["edit_idx"]
             quiz = quizzes.get(st.get("qid"))
+            previous_question = quiz["questions"][idx]
+            for metadata_key in ("source_question_id","book_tag","chapter_tag","tag","photo","photo_source","photo_title","photo_credit","photo_license","photo_source_url","timer"):
+                if metadata_key not in qs[0] and metadata_key in previous_question:
+                    qs[0][metadata_key] = previous_question[metadata_key]
             quiz["questions"][idx] = qs[0]
             needs_save = True
             qid = st["qid"]
