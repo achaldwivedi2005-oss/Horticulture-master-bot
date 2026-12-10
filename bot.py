@@ -10116,7 +10116,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             linked={}
             with self._db() as db:
-                rows=db.execute("SELECT test_id,status,data FROM mock_tests WHERE test_id LIKE 'botquiz_%'").fetchall()
+                rows=db.execute("SELECT test_id,status,data FROM mock_tests WHERE substr(test_id,1,8)='botquiz_'").fetchall()
             for row in rows:
                 try: d=json.loads(row["data"] or "{}")
                 except Exception: continue
@@ -10132,7 +10132,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 if str(q.get("owner"))!=uid and not self._is_admin(user): continue
                 state=linked.get(str(qid),{})
                 assigned=q.get("miniapp_assignments") if isinstance(q.get("miniapp_assignments"),list) else (["test_series"] if state.get("enabled") else [])
-                items.append({"id":str(qid),"title":str(q.get("topic") or q.get("subject") or "My Quiz"),"subject":str(q.get("subject") or "General Horticulture"),"questions":len(q.get("questions",[])),"assigned_sections":assigned,**state})
+                items.append({"id":str(qid),"title":str(q.get("topic") or q.get("subject") or "My Quiz"),"subject":str(q.get("subject") or "General Horticulture"),"questions":len(q.get("questions",[])),"assigned_sections":assigned,"timer":int(q.get("timer",40) or 40),"mark_correct":float(q.get("mark_correct",4) or 4),"mark_wrong":float(q.get("mark_wrong",-1) if q.get("mark_wrong") is not None else -1),"shuffle":str(q.get("shuffle","none")),"mode":str(q.get("mode","live")),"schedule_time":str(q.get("schedule_time","Off") or "Off"),"auto_delete":int(q.get("auto_delete",0) or 0),"question_tags":[str(x.get("tag","") or "") for x in q.get("questions",[])],**state})
             self._json(200,{"quizzes":items}); return
         if path in ("/api/mock/tests","/api/admin/mock-tests"):
             admin_path=path.startswith("/api/admin/")
@@ -10191,6 +10191,8 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
         self._json(404, {"error":"not_found"})
 
     def do_POST(self):
+        global needs_save
+
         user=self._user()
         if not user: self._json(401,{"error":"invalid_or_expired_init_data"}); return
         uid=str(user["id"]); path=urlparse(self.path).path
@@ -10217,7 +10219,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             settings["active_provider"]=provider
             settings["public_enabled"]=bool(body.get("public_enabled",settings.get("public_enabled",False)))
             if not cfg.get("encrypted_key"): self._json(400,{"error":"api_key_required","message":"Enter an API key before selecting this provider."}); return
-            global needs_save
+
             needs_save=True
             self._json(200,{"saved":True,"provider":provider,"model":model,"configured":True,"active_provider":provider,"public_enabled":settings["public_enabled"]}); return
         if path == "/api/community/flashcards":
@@ -10460,6 +10462,42 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             quiz=quizzes.get(qid)
             if not quiz or (str(quiz.get("owner"))!=uid and not self._is_admin(user)):
                 self._json(404,{"error":"quiz_not_found"}); return
+            if action=="update_settings":
+                try:
+                    timer=max(5,min(3600,int(body.get("timer",quiz.get("timer",40)))))
+                    mark_correct=float(body.get("mark_correct",quiz.get("mark_correct",4)))
+                    mark_wrong=float(body.get("mark_wrong",quiz.get("mark_wrong",-1)))
+                    shuffle=str(body.get("shuffle",quiz.get("shuffle","none")))
+                    mode=str(body.get("mode",quiz.get("mode","live")))
+                    schedule=str(body.get("schedule_time",quiz.get("schedule_time","Off"))).strip()[:100]
+                    auto_delete=max(0,min(86400,int(body.get("auto_delete",quiz.get("auto_delete",0)))))
+                    if shuffle not in ("none","questions","answers","all") or mode not in ("live","direct"): raise ValueError()
+                    if not (-100<=mark_correct<=100 and -100<=mark_wrong<=100): raise ValueError()
+                except (ValueError,TypeError):
+                    self._json(400,{"error":"invalid_quiz_settings","message":"Check timer, marking, shuffle and mode values."}); return
+                quiz.update({"timer":timer,"mark_correct":mark_correct,"mark_wrong":mark_wrong,"shuffle":shuffle,"mode":mode,"schedule_time":schedule,"auto_delete":auto_delete})
+
+                needs_save=True
+                self._json(200,{"saved":True,"settings":{"timer":timer,"mark_correct":mark_correct,"mark_wrong":mark_wrong,"shuffle":shuffle,"mode":mode,"schedule_time":schedule,"auto_delete":auto_delete}}); return
+            if action=="tag_question":
+                try: index=int(body.get("index",-1))
+                except (ValueError,TypeError): index=-1
+                questions=quiz.get("questions",[])
+                if not 0<=index<len(questions): self._json(400,{"error":"invalid_question_index"}); return
+                tag=str(body.get("tag","")).strip()[:100]
+                if tag: questions[index]["tag"]=tag
+                else: questions[index].pop("tag",None)
+                needs_save=True
+                self._json(200,{"saved":True,"index":index,"tag":tag}); return
+            if action=="split_ranges":
+                raw=str(body.get("ranges","")).strip()
+                try:
+                    ranges=split_ranges_from_custom_ranges(raw,len(quiz.get("questions",[])))
+                    split_id=save_quiz_split(qid,ranges)
+                except (ValueError,TypeError) as exc:
+                    self._json(400,{"error":"invalid_split_ranges","message":str(exc)}); return
+                needs_save=True
+                self._json(200,{"saved":True,"split_id":split_id,"ranges":[list(x) for x in ranges]}); return
             if action=="assign_sections":
                 allowed={"test_series","mini_quiz","pyq","mock_test"}
                 sections=body.get("sections",[])
