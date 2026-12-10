@@ -53,7 +53,7 @@ def split_question_blocks(raw_text: str) -> list[tuple[int | None, list[str]]]:
             current_number = int(match.group(1))
             first = _clean_line(match.group(2))
             current = [first] if first else []
-        elif current:
+        elif current or current_number is not None:
             current.append(line)
         elif line.lower() not in {"section: horticulture", "horticulture", "question bank"}:
             # Do not silently discard unnumbered first-question text.
