@@ -10132,7 +10132,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 if str(q.get("owner"))!=uid and not self._is_admin(user): continue
                 state=linked.get(str(qid),{})
                 assigned=q.get("miniapp_assignments") if isinstance(q.get("miniapp_assignments"),list) else (["test_series"] if state.get("enabled") else [])
-                items.append({"id":str(qid),"title":str(q.get("topic") or q.get("subject") or "My Quiz"),"subject":str(q.get("subject") or "General Horticulture"),"questions":len(q.get("questions",[])),"assigned_sections":assigned,"timer":int(q.get("timer",40) or 40),"mark_correct":float(q.get("mark_correct",4) or 4),"mark_wrong":float(q.get("mark_wrong",-1) if q.get("mark_wrong") is not None else -1),"shuffle":str(q.get("shuffle","none")),"mode":str(q.get("mode","live")),"schedule_time":str(q.get("schedule_time","Off") or "Off"),"auto_delete":int(q.get("auto_delete",0) or 0),"question_tags":[str(x.get("tag","") or "") for x in q.get("questions",[])],**state})
+                items.append({"id":str(qid),"title":str(q.get("topic") or q.get("subject") or "My Quiz"),"subject":str(q.get("subject") or "General Horticulture"),"questions":len(q.get("questions",[])),"assigned_sections":assigned,"timer":int(q.get("timer",40) or 40),"mark_correct":float(q.get("mark_correct",4) if q.get("mark_correct") is not None else 4),"mark_wrong":float(q.get("mark_wrong",-1) if q.get("mark_wrong") is not None else -1),"shuffle":str(q.get("shuffle","none")),"mode":str(q.get("mode","live")),"schedule_time":str(q.get("schedule_time","Off") or "Off"),"auto_delete":int(q.get("auto_delete",0) or 0),"question_tags":[str(x.get("tag","") or "") for x in q.get("questions",[])],**state})
             self._json(200,{"quizzes":items}); return
         if path in ("/api/mock/tests","/api/admin/mock-tests"):
             admin_path=path.startswith("/api/admin/")
@@ -10469,7 +10469,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     mark_wrong=float(body.get("mark_wrong",quiz.get("mark_wrong",-1)))
                     shuffle=str(body.get("shuffle",quiz.get("shuffle","none")))
                     mode=str(body.get("mode",quiz.get("mode","live")))
-                    schedule=str(body.get("schedule_time",quiz.get("schedule_time","Off"))).strip()[:100]
+                    schedule=format_schedule_time(str(body.get("schedule_time",quiz.get("schedule_time","Off"))).strip()[:100])
                     auto_delete=max(0,min(86400,int(body.get("auto_delete",quiz.get("auto_delete",0)))))
                     if shuffle not in ("none","questions","answers","all") or mode not in ("live","direct"): raise ValueError()
                     if not (-100<=mark_correct<=100 and -100<=mark_wrong<=100): raise ValueError()
