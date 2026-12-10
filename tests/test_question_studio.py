@@ -45,6 +45,39 @@ Correct Answer: C
         self.assertEqual(q["correct"], 2)
         self.assertIn("inferior many-seeded berry", q["explanation"])
 
+    def test_separate_answer_key_table_is_joined_by_question_number(self):
+        raw = """Q.1
+Seed crops of coriander should be harvested when
+A. 10% turn yellow
+B. 30% turn yellow
+C. 50% turn yellow
+D. 70% turn yellow
+
+Q.2
+Pithiness is the physiological disorder of which vegetable?
+A. Radish
+B. Tomato
+C. Cucumber
+D. Sweet potato
+
+ANSWER KEY
+Correct option for each question (A = Option 1, B = Option 2, C = Option 3, D = Option 4).
+Q.No
+Ans
+Q.No
+Ans
+1
+C
+2
+A
+"""
+        result = parse_question_text(raw)
+        self.assertEqual(result["parsed"], 2)
+        self.assertEqual(result["answer_key_entries"], 2)
+        self.assertEqual(result["questions"][0]["correct"], 2)
+        self.assertEqual(result["questions"][1]["correct"], 0)
+        self.assertEqual(result["missing_answers"], 0)
+
     def test_matching_list_entries_are_not_mistaken_for_answer_options(self):
         raw = """Q.9
 Match List I with List II
