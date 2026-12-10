@@ -129,6 +129,41 @@ Answer: C
         self.assertEqual(q["correct"], 2)
         self.assertIn("Statement four", q["question"])
 
+    def test_prime_statement_questions_without_choose_line_keep_a_to_d_options(self):
+        raw = """Q4. Statement 1: Guava is predominantly self-pollinated.
+Statement 2: Seedless cultivars are autotriploids.
+A) Both statements are correct
+B) Both statements are incorrect
+C) Statement 1 is correct, but 2 is incorrect
+D) Statement 1 is incorrect, but 2 is correct
+Explanation: The source explanation follows.
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(len(q["options"]), 4)
+        self.assertEqual(q["options"][0], "Both statements are correct")
+        self.assertIn("Statement 2:", q["question"])
+        self.assertIn("source explanation", q["explanation"])
+
+    def test_prime_matching_questions_without_choose_line_parse_four_choices(self):
+        raw = """Q8. Match the ICAR-IIHR Guava Variety/Hybrid with its Parentage:
+List I. List II
+A. Arka Mridula 1. Kamsari x Purple Local
+B. Arka Amulya 2. Purple Local x Allahabad Safeda
+C. Arka Kiran 3. Open-pollinated selection
+D. Arka Poorna 4. Allahabad Safeda x Triploid
+A) A-1, B-2, C-3, D-4
+B) A-3, B-4, C-1, D-2
+C) A-4, B-3, C-2, D-1
+D) A-2, B-1, C-4, D-3
+Explanation: Matching rationale.
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(len(q["options"]), 4)
+        self.assertEqual(q["options"][0], "A-1, B-2, C-3, D-4")
+        self.assertIn("Arka Mridula", q["question"])
+        self.assertIn("Kamsari", q["question"])
+        self.assertIn("Matching rationale", q["explanation"])
+
     def test_missing_answer_never_defaults_to_option_a(self):
         raw = """Q2. Which crop?
 A) Apple
