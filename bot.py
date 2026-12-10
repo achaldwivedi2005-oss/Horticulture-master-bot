@@ -10929,6 +10929,11 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             book_edition=str(body.get("book_edition","")).strip()[:80]
             chapter_tag=str(body.get("chapter_tag","")).strip()[:120]
             source_tag=str(body.get("source_tag","")).strip()[:160]
+            allowed_usage={"quiz","mini_quiz","mock_test","test_series","pyq"}
+            usage_categories=body.get("usage_categories",["pyq"] if exam else ["quiz","mini_quiz","mock_test","test_series","pyq"])
+            if not isinstance(usage_categories,list): usage_categories=[]
+            usage_categories=sorted({str(x).strip().lower() for x in usage_categories if str(x).strip().lower() in allowed_usage})
+            if not usage_categories: usage_categories=["question_bank"]
             with self._db() as db:
                 existing=[]
                 for existing_row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
@@ -10953,6 +10958,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     if book_edition: q["book_edition"]=book_edition
                     if chapter_tag: q["chapter_tag"]=chapter_tag
                     if source_tag: q["source_tag"]=source_tag
+                    q["usage_categories"]=usage_categories
                     duplicate, duplicate_ref, duplicate_score = is_duplicate(q, existing, threshold=0.90)
                     if duplicate:
                         duplicate_skipped+=1
@@ -10961,7 +10967,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     db.execute("INSERT INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,topic,exam or None,int(year) if year not in (None,"") else None,qtype,json.dumps(q,ensure_ascii=False),now,tier,mark_golden))
                     saved+=1
                     existing.append(q)
-            self._json(201,{"saved":saved,"topic":topic,"question_type":qtype,"access_tier":tier,"is_golden":bool(mark_golden),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"parsed_count":len(qs),"book_tag":book_tag,"chapter_tag":chapter_tag}); return
+            self._json(201,{"saved":saved,"topic":topic,"question_type":qtype,"access_tier":tier,"is_golden":bool(mark_golden),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"parsed_count":len(qs),"book_tag":book_tag,"chapter_tag":chapter_tag,"usage_categories":usage_categories}); return
         if path == "/api/practice/complete":
             try:
                 score=int(body.get("score",0)); total=int(body.get("total",0))
