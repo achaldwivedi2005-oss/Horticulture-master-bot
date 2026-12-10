@@ -10123,9 +10123,9 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 self._json(400,{"error":"missing_correct_answers","missing_answers":missing_answers,"message":"Some imported questions have no answer key. Correct them in the source and upload again; no default answer was assigned."}); return
             book_tag=str(body.get("book_tag","")).strip()[:160]; chapter_tag=str(body.get("chapter_tag","")).strip()[:120]
             for q in questions:
-                if isinstance(q,dict):
-                    if book_tag: q["book_tag"]=book_tag
-                    if chapter_tag: q["chapter_tag"]=chapter_tag
+                if not isinstance(q,dict): self._json(400,{"error":"invalid_question"}); return
+                if book_tag: q["book_tag"]=book_tag
+                if chapter_tag: q["chapter_tag"]=chapter_tag
             existing_questions=[]
             with self._db() as db:
                 for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 5000").fetchall():
@@ -10144,7 +10144,9 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             questions=unique_questions
             if not questions: self._json(400,{"error":"all_questions_duplicate","duplicate_skipped":duplicate_skipped}); return
             for q in questions:
-                if not isinstance(q,dict) or not q.get("options") or not isinstance(q.get("correct"),(int,list)): self._json(400,{"error":"invalid_question"}); return
+                if not isinstance(q,dict) or not isinstance(q.get("options"),list) or len(q.get("options",[]))<2 or not isinstance(q.get("correct"),(int,list)): self._json(400,{"error":"invalid_question"}); return
+                if isinstance(q.get("correct"),int) and not 0<=q["correct"]<len(q["options"]): self._json(400,{"error":"invalid_answer_index"}); return
+                if isinstance(q.get("correct"),list) and any(not isinstance(x,int) or x<0 or x>=len(q["options"]) for x in q["correct"]): self._json(400,{"error":"invalid_answer_index"}); return
             now=str(int(time.time())); tid=str(body.get("test_id") or ""); existing_data={}
             if path.endswith("/update"):
                 with self._db() as db:
@@ -10163,7 +10165,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 else:
                     tid=uuid.uuid4().hex; status="draft"
                     db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,'draft',?,?,?)",(tid,json.dumps(data,ensure_ascii=False),now,now))
-            self._json(200 if path.endswith("/update") else 201,{"test_id":tid,"status":status,"questions":len(questions)}); return
+            self._json(200 if path.endswith("/update") else 201,{"test_id":tid,"status":status,"questions":len(questions),"duplicate_skipped":duplicate_skipped,"book_tag":book_tag}); return
         if path == "/api/admin/miniapp-prime/activate":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             target=str(body.get("uid","")).strip()
