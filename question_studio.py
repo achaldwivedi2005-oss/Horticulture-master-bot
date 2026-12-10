@@ -295,7 +295,8 @@ def build_generation_prompt(topic: str, count: int, level: str, formats: list[st
         "The correct value is a zero-based option index. Exactly one correct answer per MCQ. "
         "Never include answer key letters inside the question. Keep all statements, matching lists and options complete. "
         "Do not repeat or paraphrase any existing question supplied below. "
-        f"Existing-question exclusion set (do not reproduce): {json.dumps(custom_prompt[:12000], ensure_ascii=False)}\n"
+        f"Existing-question exclusion set (do not reproduce): {json.dumps([_similarity_text(q)[:220] for q in (existing_questions or [])[:500]], ensure_ascii=False)}\\n"
+        f"Additional admin instructions: {custom_prompt[:4000]}\\n"
         f"Source material (exclusive basis when supplied): {source_text[:60000]}\n"
         "No preamble, no markdown fences, no model/provider names, and no references unless explicitly supported by the source."
     )
