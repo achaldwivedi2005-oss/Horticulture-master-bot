@@ -1601,6 +1601,8 @@ def parse_question(block):
     if timer_match:
         custom_timer = int(timer_match.group(1))
         block = block[:timer_match.start()] + block[timer_match.end():]
+    source_id_match = re.search(r"(?i)question\s*id\s*[:#= -]+([A-Za-z0-9_-]+)", block)
+    source_question_id = source_id_match.group(1) if source_id_match else None
     answer_idx = -1
     explanation = "No explanation provided."
     exp_match = EXP_REGEX.search(block)
@@ -1693,6 +1695,8 @@ def parse_question(block):
         if question_tag_type == "book": result["book_tag"] = question_tag
         elif question_tag_type == "chapter": result["chapter_tag"] = question_tag
         else: result["tag"] = question_tag
+    if source_question_id:
+        result["source_question_id"] = source_question_id
     if answer_missing:
         result["answer_missing"] = True
     if custom_timer:
