@@ -6279,6 +6279,20 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
             "leaderboard": [],
         }
         needs_save = True
+        # Persist the new quiz immediately; the 15-second autosave remains a
+        # fallback for later edits, but a newly generated quiz must not wait.
+        persisted = await save_db_sync()
+        if not persisted:
+            needs_save = True
+            logger.error("AI quiz %s is in memory but immediate database save failed", quiz_id)
+            try:
+                await context.bot.edit_message_text(
+                    chat_id=chat_id, message_id=anim.message_id,
+                    text="⚠️ Quiz was generated, but database saving failed. It is being retried automatically; please do not restart the bot yet."
+                )
+            except Exception:
+                await context.bot.send_message(chat_id, "⚠️ Quiz generated but database save failed; automatic retry is queued.")
+            return
 
         try:
             await context.bot.edit_message_text(
@@ -6526,7 +6540,14 @@ async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global needs_save, system_data
     query = update.callback_query
-    await query.answer()
+    # Telegram may deliver an expired callback after a slow response/redeploy.
+    # A failed acknowledgement must not abort the actual callback action.
+    try:
+        await query.answer()
+    except BadRequest as exc:
+        logger.info("Callback acknowledgement skipped (stale/expired query): %s", exc)
+    except Exception as exc:
+        logger.warning("Callback acknowledgement failed; continuing handler: %s", exc)
     uid = query.from_user.id
     if await is_banned(uid):
         return
