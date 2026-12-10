@@ -9791,6 +9791,10 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 ranked.append(p)
             ranked.sort(key=lambda x:(x["points"],x["correct"],x["attempts"],x["accuracy"]),reverse=True)
             self._json(200,{"participants":ranked,"total":len(ranked),"online_count":len(online_ids),"week_start":week_start.isoformat(),"week_end":(week_end-datetime.timedelta(seconds=1)).isoformat(),"week_start_ts":week_start_ts,"week_end_ts":week_end_ts,"mock_series_counting_from":baseline_ts,"timezone":"Asia/Kolkata","ranking":"weekly_total_points"}); return
+        if path == "/api/admin/export-targets":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            groups=[{"id":str(gid),"title":str(info.get("title") or gid)} for gid,info in saved_groups.items()]
+            self._json(200,{"channel":CHANNEL_USERNAME,"groups":groups}); return
         if path == "/api/admin/practice-sets":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             with self._db() as db:
