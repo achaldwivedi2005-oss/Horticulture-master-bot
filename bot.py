@@ -2469,7 +2469,7 @@ async def tutor_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("Daily tutor limit reached (5 questions). Try again tomorrow.")
         return
     try:
-        answer = await asyncio.to_thread(sync_call_ai_provider, ai_assistant_settings().get("active_provider"), question)
+        answer = await asyncio.to_thread(sync_call_ai_provider, ai_provider_for_category("telegram_assistant"), question)
         usage["count"] = int(usage.get("count", 0)) + 1
         needs_save = True
         await update.effective_message.reply_text(answer)
@@ -6093,12 +6093,9 @@ async def _commons_image_for_question(question_text):
 async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
     """Generate quiz with Gemini + light progress animation."""
     global needs_save
-    if not HAS_GEMINI:
-        await context.bot.send_message(chat_id, "❌ Google Gen AI SDK is unavailable. Install the updated requirements.txt (google-genai>=3.8.0).")
-        return
-    key = ai_provider_key("gemini")
-    if not key:
-        await context.bot.send_message(chat_id, "❌ Gemini API key not set. Go to Admin Control → Set Gemini Key.")
+    active_provider = ai_provider_for_category("quiz")
+    if not active_provider:
+        await context.bot.send_message(chat_id, "❌ No AI provider is configured for Bot Quiz. Set a provider key in Admin → AI Provider Studio and assign the Quiz category.")
         return
 
     # Light animation frames
@@ -6115,10 +6112,6 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
     await asyncio.sleep(0.6)
 
     try:
-        # Use the current Google Gen AI SDK client; model is configurable by admin.
-        model_name = (ai_provider_config("gemini") or {}).get("model") or "gemini-4-hydrogen"
-        client = genai.Client(api_key=key)
-
         config = config or {}
         level = config.get("level", "Moderate")
         formats = config.get("formats") or ["direct"]
@@ -6153,12 +6146,9 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
         except Exception:
             pass
 
-        response = await asyncio.to_thread(
-            client.models.generate_content,
-            model=model_name,
-            contents=prompt,
-        )
-        text = (getattr(response, "text", None) or "").strip()
+        text = (await asyncio.to_thread(
+            sync_call_ai_provider, active_provider, prompt, max_chars=60000
+        )).strip()
 
         try:
             await context.bot.edit_message_text(
@@ -10236,7 +10226,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
         if path == "/api/admin/ai-settings":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             if isinstance(body.get("category_routes"),dict):
-                allowed_categories={"quiz","mini_quiz","mock_test","test_series","pyq","question_bank"}
+                allowed_categories={"quiz","mini_quiz","mock_test","test_series","pyq","question_bank","telegram_assistant"}
                 routes={}
                 settings=ai_assistant_settings()
                 for category,selected in body["category_routes"].items():
