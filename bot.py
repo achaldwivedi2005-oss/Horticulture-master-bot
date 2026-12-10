@@ -484,6 +484,14 @@ def ai_provider_key(provider):
     cfg = ai_provider_config(provider)
     return decrypt_ai_key(cfg.get("encrypted_key", "")) if cfg else ""
 
+def ai_provider_for_category(category):
+    settings = ai_assistant_settings()
+    routes = settings.setdefault("category_providers", {})
+    provider = str(routes.get(str(category or "").strip().lower()) or settings.get("active_provider") or "").strip().lower()
+    if provider not in AI_PROVIDER_PRESETS or not ai_provider_key(provider):
+        provider = str(settings.get("active_provider") or "").strip().lower()
+    return provider if provider in AI_PROVIDER_PRESETS and ai_provider_key(provider) else ""
+
 def seed_bundled_branding_assets():
     """Copy the four supplied originals to persistent storage once, then keep database paths."""
     global needs_save
@@ -9854,7 +9862,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             for key,preset in AI_PROVIDER_PRESETS.items():
                 cfg=ai_provider_config(key) or {}
                 providers.append({"id":key,"label":preset["label"],"model":str(cfg.get("model") or ""),"base_url":str(cfg.get("base_url") or ""),"configured":bool(cfg.get("encrypted_key"))})
-            self._json(200,{"active_provider":settings.get("active_provider") or "","public_enabled":bool(settings.get("public_enabled")),"providers":providers}); return
+            self._json(200,{"active_provider":settings.get("active_provider") or "","public_enabled":bool(settings.get("public_enabled")),"providers":providers,"category_providers":settings.get("category_providers",{})}); return
         if path == "/api/dashboard":
             with self._db() as db:
                 profile_row=db.execute("SELECT data FROM users WHERE uid=?",(uid,)).fetchone()
@@ -10227,6 +10235,21 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
         except Exception: self._json(400,{"error":"invalid_json"}); return
         if path == "/api/admin/ai-settings":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            if isinstance(body.get("category_routes"),dict):
+                allowed_categories={"quiz","mini_quiz","mock_test","test_series","pyq","question_bank"}
+                routes={}
+                settings=ai_assistant_settings()
+                for category,selected in body["category_routes"].items():
+                    category=str(category).strip().lower()
+                    selected=str(selected or "").strip().lower()
+                    if category not in allowed_categories or (selected and selected not in AI_PROVIDER_PRESETS):
+                        self._json(400,{"error":"invalid_category_route","category":category}); return
+                    if selected and not settings["providers"][selected].get("encrypted_key"):
+                        self._json(400,{"error":"provider_key_missing","provider":selected,"message":"Save this provider API key once in Provider Studio before assigning categories."}); return
+                    routes[category]=selected
+                settings["category_providers"]=routes
+                needs_save=True
+                self._json(200,{"saved":True,"category_providers":routes}); return
             provider=str(body.get("provider") or "").strip().lower()
             if provider not in AI_PROVIDER_PRESETS: self._json(400,{"error":"invalid_provider"}); return
             settings=ai_assistant_settings(); cfg=settings["providers"][provider]
@@ -10382,7 +10405,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             if ai_mode in ("extract","generate","book_generate"):
                 if ai_mode in ("extract","book_generate") and not source_text.strip():
                     self._json(400,{"error":"source_file_required","message":"Upload a PDF or Word source first."}); return
-                active_ai_provider=ai_assistant_settings().get("active_provider")
+                active_ai_provider=ai_provider_for_category("pyq" if exam or str(body.get("category","")).lower()=="pyq" else "question_bank")
                 if not active_ai_provider or not ai_provider_key(active_ai_provider):
                     self._json(400,{"error":"generation_unavailable","message":"Choose an AI provider and save its API key in the Admin AI Provider Studio."}); return
                 existing_for_prompt=[]
@@ -10858,7 +10881,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             if ai_mode in ("extract","generate","book_generate"):
                 if ai_mode in ("extract","book_generate") and not source_text.strip():
                     self._json(400,{"error":"source_file_required","message":"Upload a PDF or Word source first."}); return
-                active_ai_provider=ai_assistant_settings().get("active_provider")
+                active_ai_provider=ai_provider_for_category("test_series" if kind=="test_series" else "mock_test")
                 if not active_ai_provider or not ai_provider_key(active_ai_provider):
                     self._json(400,{"error":"generation_unavailable","message":"Choose an AI provider and save its API key in the Admin AI Provider Studio."}); return
                 existing_for_prompt=[]
@@ -10873,9 +10896,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         try: existing_for_prompt.extend(json.loads(test_row["data"] or "{}").get("questions",[]))
                         except Exception: pass
                 try:
-                    provider_cfg=ai_provider_config("gemini") or {}
-                    client=genai.Client(api_key=ai_provider_key("gemini"))
-                    model_name=provider_cfg.get("model") or "gemini-4-hydrogen"
+
                     if ai_mode=="extract":
                         prompt=("Extract every MCQ that is actually present in the supplied PDF/Word text. "
                             "Preserve wording, statements, matching lists, options, Question IDs and explanations. "
@@ -10884,8 +10905,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                             "Return plain text blocks: Q1. question; A) option ...; Answer: A only when source proves it; "
                             "Question ID: ... only if present; Explanation: ... only if present. "
                             "Do not add a preface or any provider/model mention.\\nSOURCE:\\n"+source_text[:60000])
-                        response=client.models.generate_content(model=model_name,contents=prompt)
-                        extracted_text=(getattr(response,"text",None) or "").strip()
+                        extracted_text=sync_call_ai_provider(active_ai_provider,prompt,max_chars=60000).strip()
                         qs=_parse_practice_question_text(extracted_text)
                     else:
                         count=max(1,min(100,int(body.get("question_count",20) or 20)))
@@ -10894,8 +10914,8 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         prompt=build_generation_prompt(topic,count,level,formats,
                             source_text if ai_mode=="book_generate" else "",
                             str(body.get("custom_prompt","")),existing_for_prompt)
-                        response=client.models.generate_content(model=model_name,contents=prompt)
-                        qs=validate_generated_questions(getattr(response,"text",None) or "",count)
+                        generated_text=sync_call_ai_provider(active_ai_provider,prompt,max_chars=60000)
+                        qs=validate_generated_questions(generated_text,count)
                 except Exception as exc:
                     logger.exception("Question Studio processing failed")
                     self._json(400,{"error":"question_processing_failed","message":str(exc)[:220]}); return
@@ -10909,6 +10929,11 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             book_edition=str(body.get("book_edition","")).strip()[:80]
             chapter_tag=str(body.get("chapter_tag","")).strip()[:120]
             source_tag=str(body.get("source_tag","")).strip()[:160]
+            allowed_usage={"quiz","mini_quiz","mock_test","test_series","pyq"}
+            usage_categories=body.get("usage_categories",["pyq"] if exam else ["quiz","mini_quiz","mock_test","test_series","pyq"])
+            if not isinstance(usage_categories,list): usage_categories=[]
+            usage_categories=sorted({str(x).strip().lower() for x in usage_categories if str(x).strip().lower() in allowed_usage})
+            if not usage_categories: usage_categories=["question_bank"]
             with self._db() as db:
                 existing=[]
                 for existing_row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
@@ -10933,6 +10958,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     if book_edition: q["book_edition"]=book_edition
                     if chapter_tag: q["chapter_tag"]=chapter_tag
                     if source_tag: q["source_tag"]=source_tag
+                    q["usage_categories"]=usage_categories
                     duplicate, duplicate_ref, duplicate_score = is_duplicate(q, existing, threshold=0.90)
                     if duplicate:
                         duplicate_skipped+=1
@@ -10941,7 +10967,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     db.execute("INSERT INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,topic,exam or None,int(year) if year not in (None,"") else None,qtype,json.dumps(q,ensure_ascii=False),now,tier,mark_golden))
                     saved+=1
                     existing.append(q)
-            self._json(201,{"saved":saved,"topic":topic,"question_type":qtype,"access_tier":tier,"is_golden":bool(mark_golden),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"parsed_count":len(qs),"book_tag":book_tag,"chapter_tag":chapter_tag}); return
+            self._json(201,{"saved":saved,"topic":topic,"question_type":qtype,"access_tier":tier,"is_golden":bool(mark_golden),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"parsed_count":len(qs),"book_tag":book_tag,"chapter_tag":chapter_tag,"usage_categories":usage_categories}); return
         if path == "/api/practice/complete":
             try:
                 score=int(body.get("score",0)); total=int(body.get("total",0))
@@ -10977,12 +11003,12 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 test=json.loads(row["data"])
                 if test.get("access_tier","premium" if test.get("source_quiz_id") and test.get("prime_only",True) else "public")=="premium" or (test.get("source_quiz_id") and test.get("prime_only",True)):
                     prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
-                    if not prime_row or int(prime_row["expires_at"] or 0)<=int(time.time()): self._json(403,{"error":"prime_membership_required"}); return
+                    if not (self._is_admin(user) or (prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))): self._json(403,{"error":"prime_membership_required"}); return
                 if test.get("is_locked",False): self._json(403,{"error":"quiz_locked"}); return
                 if test.get("access_tier","public")=="public" and test.get("test_type","full_mock")=="full_mock":
                     prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
                     is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
-                    if not is_prime:
+                    if not (is_prime or self._is_admin(user)):
                         prior=db.execute("SELECT COUNT(*) AS n FROM mock_attempts WHERE uid=? AND test_id=?",(uid,test_id)).fetchone()
                         if int(prior["n"] or 0)>=1: self._json(403,{"error":"public_mock_attempt_used"}); return
                 questions=test.get("questions",[]); duration=max(1,min(600,int(test.get("duration_minutes",120))))
