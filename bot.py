@@ -10391,11 +10391,11 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 boundary="----HorticultureMaster"+uuid.uuid4().hex
                 parts=[]
                 def field(name,value):
-                    parts.append(("--"+boundary+"\\r\\nContent-Disposition: form-data; name=\\""+name+"\\"\\r\\n\\r\\n"+str(value)+"\\r\\n").encode())
+                    parts.append(b"--"+boundary.encode()+b"\\r\\nContent-Disposition: form-data; name=\\""+name.encode()+b"\\"\\r\\n\\r\\n"+str(value).encode()+b"\\r\\n")
                 field("chat_id",destination)
                 field("caption","Horticulture Master · "+title+" · "+str(len(questions))+" Questions")
-                parts.append(("--"+boundary+"\\r\\nContent-Disposition: form-data; name=\\"document\\"; filename=\\""+filename+"\\"\\r\\nContent-Type: "+mime+"\\r\\n\\r\\n").encode()+output.getvalue()+b"\\r\\n")
-                parts.append(("--"+boundary+"--\\r\\n").encode())
+                parts.append(b"--"+boundary.encode()+b"\\r\\nContent-Disposition: form-data; name=\\"document\\"; filename=\\""+filename.encode()+b"\\"\\r\\nContent-Type: "+mime.encode()+b"\\r\\n\\r\\n"+output.getvalue()+b"\\r\\n")
+                parts.append(b"--"+boundary.encode()+b"--\\r\\n")
                 request=urllib.request.Request("https://api.telegram.org/bot"+BOT_TOKEN+"/sendDocument",data=b"".join(parts),headers={"Content-Type":"multipart/form-data; boundary="+boundary})
                 with urllib.request.urlopen(request,timeout=35) as response: telegram_result=json.loads(response.read().decode("utf-8"))
                 if not telegram_result.get("ok"): raise ValueError(str(telegram_result.get("description") or "Telegram delivery failed"))
