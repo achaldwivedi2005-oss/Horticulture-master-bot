@@ -6129,7 +6129,8 @@ async def generate_word_doc(quiz, context, chat_id):
     if not HAS_DOCX:
         await context.bot.send_message(chat_id, "❌ DOCX support missing.")
         return
-    m_anim = await context.bot.send_message(chat_id, "⏳ Generating MS Word Document... Please wait.")
+    # Do not post temporary progress/status messages in a destination group or channel.
+    # The generated document is sent as the only visible post in shared destinations.
     downloaded_photos = {}
     for q in quiz.get('questions', []):
         if q.get('photo'):
@@ -6143,12 +6144,8 @@ async def generate_word_doc(quiz, context, chat_id):
     if output:
         topic_clean = re.sub(r'\W+', '_', quiz.get("topic", "Report"))[:20]
         filename = f"HM_Prime_QBank_{topic_clean}.docx"
-        try:
-            await context.bot.delete_message(chat_id=chat_id, message_id=m_anim.message_id)
-        except Exception:
-            pass
-        cat = quiz.get("subject", "General")
-        top = quiz.get("topic", "Quiz")
+        cat = str(quiz.get("subject", "General") or "General")
+        top = str(quiz.get("topic", "Quiz") or "Quiz")
         await send_with_retry(
             context, chat_id, document=output, filename=filename,
             caption=f"📄 *Question Bank*\n\n📚 Category: *{escape_markdown(cat)}*\n📌 Topic: *{escape_markdown(top)}*",
@@ -6170,7 +6167,20 @@ async def generate_pdf_question_bank(quiz, context, chat_id):
         await context.bot.send_message(chat_id, "Could not generate the PDF question bank.")
         return
     topic = re.sub(r"\W+", "_", quiz.get("topic", "Questions"))[:32]
-    await context.bot.send_document(chat_id, document=result, filename=f"HMP_QBank_{topic}.pdf", caption="PDF Question Bank")
+    filename = f"HMP_QBank_{topic}.pdf"
+    cat = str(quiz.get("subject", "General") or "General")
+    top = str(quiz.get("topic", "Quiz") or "Quiz")
+    await context.bot.send_document(
+        chat_id,
+        document=result,
+        filename=filename,
+        caption=f"📕 *PDF Question Bank*\n\n📚 Category: *{escape_markdown(cat)}*\n📌 Topic: *{escape_markdown(top)}*",
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("📢 Forward to Groups", callback_data=f"fw_doc|{filename}")],
+            [InlineKeyboardButton("📢 Forward to Channel", callback_data=f"fw_doc_ch|{filename}")]
+        ])
+    )
 
 # =========================================================
 # AI QUIZ CREATOR (Gemini – Admin only)
