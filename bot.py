@@ -10128,7 +10128,14 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 try:
                     raw=base64.b64decode(body["file_base64"],validate=True); name=str(body.get("file_name","upload.txt")).lower()
                     if len(raw)>5*1024*1024: raise ValueError("file_too_large")
-                    if name.endswith(".pdf"): txt=extract_pdf_text(raw)
+                    if name.endswith(".pdf"):
+                        txt=extract_pdf_text(raw)
+                        if not txt.strip() and HAS_FITZ and HAS_OCR:
+                            pdf=fitz.open(stream=raw,filetype="pdf"); pages=[]
+                            for page in pdf:
+                                pix=page.get_pixmap(matrix=fitz.Matrix(2,2)); img=Image.frombytes("RGB",[pix.width,pix.height],pix.samples)
+                                pages.append(pytesseract.image_to_string(img))
+                            txt="\\n".join(pages)
                     elif name.endswith(".docx"): txt=extract_docx_text(raw)
                     else: txt=raw.decode("utf-8-sig")
                     source_text=txt
