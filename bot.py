@@ -10191,6 +10191,8 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
         self._json(404, {"error":"not_found"})
 
     def do_POST(self):
+        global needs_save
+
         user=self._user()
         if not user: self._json(401,{"error":"invalid_or_expired_init_data"}); return
         uid=str(user["id"]); path=urlparse(self.path).path
@@ -10217,7 +10219,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             settings["active_provider"]=provider
             settings["public_enabled"]=bool(body.get("public_enabled",settings.get("public_enabled",False)))
             if not cfg.get("encrypted_key"): self._json(400,{"error":"api_key_required","message":"Enter an API key before selecting this provider."}); return
-            global needs_save
+
             needs_save=True
             self._json(200,{"saved":True,"provider":provider,"model":model,"configured":True,"active_provider":provider,"public_enabled":settings["public_enabled"]}); return
         if path == "/api/community/flashcards":
@@ -10474,7 +10476,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 except (ValueError,TypeError):
                     self._json(400,{"error":"invalid_quiz_settings","message":"Check timer, marking, shuffle and mode values."}); return
                 quiz.update({"timer":timer,"mark_correct":mark_correct,"mark_wrong":mark_wrong,"shuffle":shuffle,"mode":mode,"schedule_time":schedule,"auto_delete":auto_delete})
-                global needs_save
+
                 needs_save=True
                 self._json(200,{"saved":True,"settings":{"timer":timer,"mark_correct":mark_correct,"mark_wrong":mark_wrong,"shuffle":shuffle,"mode":mode,"schedule_time":schedule,"auto_delete":auto_delete}}); return
             if action=="tag_question":
