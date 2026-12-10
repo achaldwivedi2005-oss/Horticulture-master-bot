@@ -4607,7 +4607,26 @@ async def _message_handler_impl(update: Update, context: ContextTypes.DEFAULT_TY
                     existing_questions.append(candidate)
             qs=unique
         if not qs:
-            m = await message.reply_text("❌ *No new usable questions.* Add clear answers or remove repeated questions and try again.", parse_mode="Markdown")
+            if duplicate_count:
+                notice = (
+                    f"♻️ *Duplicate question detected.*\n"
+                    f"{duplicate_count} question(s) were already present in this quiz/database, "
+                    "so none were added.\n\n"
+                    "If this is a genuinely different question, edit its wording/options and send again."
+                )
+            elif missing_answer_count:
+                notice = (
+                    f"⚠️ *No question added.* {missing_answer_count} question(s) were skipped "
+                    "because the correct answer was missing or unclear.\n\n"
+                    "Please use a clear line such as `Answer: C`."
+                )
+            else:
+                notice = (
+                    "❌ *No valid MCQ detected.*\n\n"
+                    "Use this format:\n`Question text`\n`A) Option`\n`B) Option`\n"
+                    "`C) Option`\n`D) Option`\n`Answer: C`"
+                )
+            m = await message.reply_text(notice, parse_mode="Markdown")
             track_msg(uid, m.message_id)
             return
         if message.photo:
