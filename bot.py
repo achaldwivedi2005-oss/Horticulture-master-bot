@@ -484,6 +484,14 @@ def ai_provider_key(provider):
     cfg = ai_provider_config(provider)
     return decrypt_ai_key(cfg.get("encrypted_key", "")) if cfg else ""
 
+def ai_provider_for_category(category):
+    settings = ai_assistant_settings()
+    routes = settings.setdefault("category_providers", {})
+    provider = str(routes.get(str(category or "").strip().lower()) or settings.get("active_provider") or "").strip().lower()
+    if provider not in AI_PROVIDER_PRESETS or not ai_provider_key(provider):
+        provider = str(settings.get("active_provider") or "").strip().lower()
+    return provider if provider in AI_PROVIDER_PRESETS and ai_provider_key(provider) else ""
+
 def seed_bundled_branding_assets():
     """Copy the four supplied originals to persistent storage once, then keep database paths."""
     global needs_save
@@ -9854,7 +9862,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             for key,preset in AI_PROVIDER_PRESETS.items():
                 cfg=ai_provider_config(key) or {}
                 providers.append({"id":key,"label":preset["label"],"model":str(cfg.get("model") or ""),"base_url":str(cfg.get("base_url") or ""),"configured":bool(cfg.get("encrypted_key"))})
-            self._json(200,{"active_provider":settings.get("active_provider") or "","public_enabled":bool(settings.get("public_enabled")),"providers":providers}); return
+            self._json(200,{"active_provider":settings.get("active_provider") or "","public_enabled":bool(settings.get("public_enabled")),"providers":providers,"category_providers":settings.get("category_providers",{})}); return
         if path == "/api/dashboard":
             with self._db() as db:
                 profile_row=db.execute("SELECT data FROM users WHERE uid=?",(uid,)).fetchone()
@@ -10227,6 +10235,21 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
         except Exception: self._json(400,{"error":"invalid_json"}); return
         if path == "/api/admin/ai-settings":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            if isinstance(body.get("category_routes"),dict):
+                allowed_categories={"quiz","mini_quiz","mock_test","test_series","pyq","question_bank"}
+                routes={}
+                settings=ai_assistant_settings()
+                for category,selected in body["category_routes"].items():
+                    category=str(category).strip().lower()
+                    selected=str(selected or "").strip().lower()
+                    if category not in allowed_categories or (selected and selected not in AI_PROVIDER_PRESETS):
+                        self._json(400,{"error":"invalid_category_route","category":category}); return
+                    if selected and not settings["providers"][selected].get("encrypted_key"):
+                        self._json(400,{"error":"provider_key_missing","provider":selected,"message":"Save this provider API key once in Provider Studio before assigning categories."}); return
+                    routes[category]=selected
+                settings["category_providers"]=routes
+                needs_save=True
+                self._json(200,{"saved":True,"category_providers":routes}); return
             provider=str(body.get("provider") or "").strip().lower()
             if provider not in AI_PROVIDER_PRESETS: self._json(400,{"error":"invalid_provider"}); return
             settings=ai_assistant_settings(); cfg=settings["providers"][provider]
@@ -10382,7 +10405,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             if ai_mode in ("extract","generate","book_generate"):
                 if ai_mode in ("extract","book_generate") and not source_text.strip():
                     self._json(400,{"error":"source_file_required","message":"Upload a PDF or Word source first."}); return
-                active_ai_provider=ai_assistant_settings().get("active_provider")
+                active_ai_provider=ai_provider_for_category("pyq" if exam or str(body.get("category","")).lower()=="pyq" else "question_bank")
                 if not active_ai_provider or not ai_provider_key(active_ai_provider):
                     self._json(400,{"error":"generation_unavailable","message":"Choose an AI provider and save its API key in the Admin AI Provider Studio."}); return
                 existing_for_prompt=[]
@@ -10858,7 +10881,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             if ai_mode in ("extract","generate","book_generate"):
                 if ai_mode in ("extract","book_generate") and not source_text.strip():
                     self._json(400,{"error":"source_file_required","message":"Upload a PDF or Word source first."}); return
-                active_ai_provider=ai_assistant_settings().get("active_provider")
+                active_ai_provider=ai_provider_for_category("test_series" if kind=="test_series" else "mock_test")
                 if not active_ai_provider or not ai_provider_key(active_ai_provider):
                     self._json(400,{"error":"generation_unavailable","message":"Choose an AI provider and save its API key in the Admin AI Provider Studio."}); return
                 existing_for_prompt=[]
@@ -10873,8 +10896,10 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         try: existing_for_prompt.extend(json.loads(test_row["data"] or "{}").get("questions",[]))
                         except Exception: pass
                 try:
-                    provider_cfg=ai_provider_config("gemini") or {}
-                    client=genai.Client(api_key=ai_provider_key("gemini"))
+                    provider_cfg=ai_provider_config(active_ai_provider) or {}
+                    if provider_cfg.get("type") != "gemini":
+                        raise RuntimeError("The selected category provider is not Gemini-compatible in this import path yet. Choose Gemini for Question Bank / PYQ or use the AI-compatible provider in the Test Studio.")
+                    client=genai.Client(api_key=ai_provider_key(active_ai_provider))
                     model_name=provider_cfg.get("model") or "gemini-4-hydrogen"
                     if ai_mode=="extract":
                         prompt=("Extract every MCQ that is actually present in the supplied PDF/Word text. "
