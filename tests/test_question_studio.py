@@ -2,6 +2,7 @@ import unittest
 from io import BytesIO
 
 from docx import Document
+from docx.shared import RGBColor
 from question_studio import parse_question_text, is_duplicate, build_generation_prompt, extract_docx_text
 
 
@@ -139,6 +140,25 @@ D) Banana
         a = {"question": "Which crop is called king of fruits?", "options": ["Apple", "Mango", "Guava", "Banana"]}
         b = {"question": "Which crop is known as the king of fruits?", "options": ["Apple", "Mango", "Guava", "Banana"]}
         self.assertTrue(is_duplicate(b, [a], threshold=0.80)[0])
+
+    def test_prime_docx_green_option_and_source_id_are_recognized(self):
+        document = Document()
+        document.add_paragraph("Q1. Which fruit is a berry?")
+        for text in ("A) Apple", "B) Guava", "C) Mango", "D) Banana"):
+            paragraph = document.add_paragraph()
+            run = paragraph.add_run(text)
+            if text.startswith("B)"):
+                run.font.color.rgb = RGBColor(0, 128, 0)
+        document.add_paragraph("Question ID: HM-G-21")
+        document.add_paragraph("Explanation: Guava is a many-seeded berry.")
+        buffer = BytesIO()
+        document.save(buffer)
+
+        extracted = extract_docx_text(buffer.getvalue())
+        question = parse_question_text(extracted)["questions"][0]
+        self.assertEqual(question["correct"], 1)
+        self.assertEqual(question["source_question_id"], "HM-G-21")
+        self.assertIn("many-seeded berry", question["explanation"])
 
     def test_merged_docx_table_cells_are_extracted_once(self):
         document = Document()
