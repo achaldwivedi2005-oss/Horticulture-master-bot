@@ -34,8 +34,8 @@ def _clean_line(value: str) -> str:
 
 
 def split_question_blocks(raw_text: str) -> list[tuple[int | None, list[str]]]:
-    """Split Q.1, Q1., Question 1 and numbered 1. layouts without treating (1) options as headers."""
-    lines = [line.strip() for line in str(raw_text or "").replace("\r", "\n").split("\n")]
+    """Split question headers while keeping numbered statements inside a question."""
+    lines = [line.strip() for line in str(raw_text or "").replace("\\r", "\\n").split("\\n")]
     blocks: list[tuple[int | None, list[str]]] = []
     current_number: int | None = None
     current: list[str] = []
@@ -43,20 +43,33 @@ def split_question_blocks(raw_text: str) -> list[tuple[int | None, list[str]]]:
         line = _clean_line(raw)
         if not line:
             continue
-        # A parenthesized option such as (1) is never a question boundary.
-        is_option = bool(re.match(r"^\(?[1-5A-E]\)", line, re.I))
-        match = None if is_option else QUESTION_START.match(line)
-        # Bare 1. / 1: question numbering is accepted; bare 1) is accepted too.
-        if match:
+        q_header = re.match(r"^\\s*Q(?:UESTION)?\\s*\\.?\\s*(\\d{1,4})(?:\\s*[).:-]\\s*|\\s+|$)(.*)$", line, re.I)
+        bare_header = re.match(r"^\\s*(\\d{1,4})\\s*[).:-]\\s*(.*)$", line)
+        # Parenthesized numeric options such as (1) are never question headers.
+        if q_header:
             if current:
                 blocks.append((current_number, current))
-            current_number = int(match.group(1))
-            first = _clean_line(match.group(2))
+            current_number = int(q_header.group(1))
+            first = _clean_line(q_header.group(2))
             current = [first] if first else []
-        elif current or current_number is not None:
+            continue
+        if bare_header:
+            # A bare 1. starts a question only at the beginning or after a
+            # completed A-D option set. Inside a statement question it remains content.
+            completed_options = sum(
+                1 for item in current
+                if re.match(r"^\\s*(?:\\([1-5]\\)|[A-E][).:-])", item, re.I)
+            )
+            if not current or completed_options >= 2:
+                if current:
+                    blocks.append((current_number, current))
+                current_number = int(bare_header.group(1))
+                first = _clean_line(bare_header.group(2))
+                current = [first] if first else []
+                continue
+        if current or current_number is not None:
             current.append(line)
         elif line.lower() not in {"section: horticulture", "horticulture", "question bank"}:
-            # Do not silently discard unnumbered first-question text.
             current = [line]
             current_number = None
     if current:
