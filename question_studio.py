@@ -180,12 +180,35 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
     return item
 
 
+def _parse_answer_key(key_text: str) -> dict[int, int]:
+    """Read compact two-column or multi-column Q.No / Ans answer-key tables."""
+    header = re.search(r"(?i)q\\s*\\.?\\s*no", key_text)
+    data = key_text[header.end():] if header else key_text
+    tokens = re.findall(r"(?<![A-Za-z])(?:\\d{1,3}|[A-D])(?![A-Za-z])", data, re.I)
+    answer_map: dict[int, int] = {}
+    for index in range(0, len(tokens) - 1, 2):
+        number, letter = tokens[index], tokens[index + 1].upper()
+        if number.isdigit() and letter in "ABCD":
+            answer_map[int(number)] = ord(letter) - 65
+    return answer_map
+
+
 def parse_question_text(raw_text: str) -> dict[str, Any]:
-    blocks = split_question_blocks(raw_text)
+    raw_text = str(raw_text or "")
+    answer_key: dict[int, int] = {}
+    key_marker = re.search(r"(?im)^\\s*ANSWER\\s+KEY\\s*$", raw_text)
+    question_text = raw_text
+    if key_marker:
+        question_text = raw_text[:key_marker.start()]
+        answer_key = _parse_answer_key(raw_text[key_marker.end():])
+    blocks = split_question_blocks(question_text)
     parsed = []
     for number, lines in blocks:
         item = parse_question_block(lines, number)
         if item:
+            if "correct" not in item and number in answer_key:
+                item["correct"] = answer_key[number]
+                item.pop("answer_missing", None)
             parsed.append(item)
     # Exact duplicate removal while preserving source order and original IDs.
     seen: set[str] = set()
@@ -196,7 +219,8 @@ def parse_question_text(raw_text: str) -> dict[str, Any]:
             seen.add(key)
             unique.append(item)
     return {"questions": unique, "detected_blocks": len(blocks), "parsed": len(unique),
-            "missing_answers": sum(bool(q.get("answer_missing")) for q in unique)}
+            "missing_answers": sum(bool(q.get("answer_missing")) for q in unique),
+            "answer_key_entries": len(answer_key)}
 
 
 def extract_pdf_text(data: bytes) -> str:
