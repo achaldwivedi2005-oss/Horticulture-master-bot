@@ -4496,7 +4496,7 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 logger.exception("Question upload duplicate check failed")
             unique=[]
             for candidate in qs:
-                duplicate,_,_=is_duplicate(candidate,existing_questions,threshold=0.93)
+                duplicate,_,_=is_duplicate(candidate,existing_questions,threshold=0.90)
                 if duplicate:
                     duplicate_count+=1
                 else:
@@ -6135,7 +6135,7 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
             logger.exception("Could not load duplicate-check corpus")
         unique_questions=[]; duplicate_count=0
         for candidate in qs:
-            duplicate,_,_=is_duplicate(candidate,existing_questions,threshold=0.91)
+            duplicate,_,_=is_duplicate(candidate,existing_questions,threshold=0.90)
             if duplicate:
                 duplicate_count+=1
                 continue
@@ -10233,7 +10233,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             for qz in quizzes.values(): existing_questions.extend(qz.get("questions",[]))
             duplicate_skipped=0; unique_questions=[]
             for q in questions:
-                duplicate,_,_=is_duplicate(q,existing_questions,threshold=0.93)
+                duplicate,_,_=is_duplicate(q,existing_questions,threshold=0.90)
                 if duplicate: duplicate_skipped+=1
                 else:
                     unique_questions.append(q); existing_questions.append(q)
@@ -10576,7 +10576,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         continue
                     if book_tag: q["book_tag"]=book_tag
                     if chapter_tag: q["chapter_tag"]=chapter_tag
-                    duplicate, duplicate_ref, duplicate_score = is_duplicate(q, existing, threshold=0.93)
+                    duplicate, duplicate_ref, duplicate_score = is_duplicate(q, existing, threshold=0.90)
                     if duplicate:
                         duplicate_skipped+=1
                         continue
