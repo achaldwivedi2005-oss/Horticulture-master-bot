@@ -9740,7 +9740,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 if item is not None and len(item["questions"])<250:
                     try: q=json.loads(x["question_json"] or "{}")
                     except Exception: q={}
-                    item["questions"].append({"id":x["question_id"],"text":str(q.get("question") or q.get("text") or q.get("front") or "")[:180],"is_golden":bool(x["is_golden"])})
+                    item["questions"].append({"id":x["question_id"],"text":str(q.get("question") or q.get("text") or q.get("front") or "")[:180],"is_golden":bool(x["is_golden"]),"question":q})
             self._json(200,{"sets":list(sets.values())}); return
         if path == "/api/practice/topics":
             with self._db() as db:
@@ -10142,6 +10142,26 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     golden=1 if body.get("is_golden") else 0
                     cur=db.execute("UPDATE practice_questions SET is_golden=? WHERE question_id=?",(golden,qid))
                     self._json(200,{"updated":cur.rowcount,"question_id":qid,"is_golden":bool(golden)}); return
+                if action=="edit":
+                    qid=str(body.get("question_id","")).strip()[:80]
+                    question=str(body.get("question","")).strip()[:5000]
+                    options=body.get("options")
+                    correct=body.get("correct")
+                    if not qid or not question or not isinstance(options,list) or len(options)<2 or not isinstance(correct,int) or not 0<=correct<len(options):
+                        self._json(400,{"error":"invalid_question_edit"}); return
+                    row=db.execute("SELECT question_json FROM practice_questions WHERE question_id=?",(qid,)).fetchone()
+                    if not row: self._json(404,{"error":"question_not_found"}); return
+                    try: q=json.loads(row["question_json"] or "{}")
+                    except Exception: q={}
+                    q.update({"question":question,"options":[str(x).strip() for x in options],"correct":correct,"explanation":str(body.get("explanation","")).strip()[:8000]})
+                    q.pop("answer_missing",None)
+                    cur=db.execute("UPDATE practice_questions SET question_json=? WHERE question_id=?",(json.dumps(q,ensure_ascii=False),qid))
+                    self._json(200,{"updated":cur.rowcount,"question_id":qid}); return
+                if action=="delete":
+                    qid=str(body.get("question_id","")).strip()[:80]
+                    if not qid: self._json(400,{"error":"question_id_required"}); return
+                    cur=db.execute("DELETE FROM practice_questions WHERE question_id=?",(qid,))
+                    self._json(200,{"deleted":cur.rowcount,"question_id":qid}); return
             self._json(400,{"error":"invalid_action"}); return
         if path == "/api/admin/practice-questions":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
