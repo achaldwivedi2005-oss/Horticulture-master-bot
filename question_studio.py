@@ -303,7 +303,18 @@ def extract_docx_text(data: bytes) -> str:
         lines = [paragraph_text(p) for p in doc.paragraphs if p.text.strip()]
         for table in doc.tables:
             for row in table.rows:
-                lines.append(" | ".join(paragraph_text(p) for cell in row.cells for p in cell.paragraphs if p.text.strip()))
+                row_values = []
+                seen_cells = set()
+                for cell in row.cells:
+                    cell_key = id(cell._tc)
+                    if cell_key in seen_cells:
+                        continue
+                    seen_cells.add(cell_key)
+                    values = [paragraph_text(p) for p in cell.paragraphs if p.text.strip()]
+                    if values:
+                        row_values.append(" ".join(values))
+                if row_values:
+                    lines.append(" | ".join(row_values))
         return "\n".join(lines)
     except Exception as exc:
         raise ValueError("Could not read this Word document.") from exc
