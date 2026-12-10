@@ -88,16 +88,16 @@ def split_question_blocks(raw_text: str) -> list[tuple[int | None, list[str]]]:
 
 def _is_matching_answer_choice(value: str) -> bool:
     """Recognize answer choices such as A) A-1, B-3, C-2, D-4."""
-    pairs = re.findall(r"\\b[A-D]\\s*[-–:=]\\s*[1-4]\\b", value, re.I)
+    pairs = re.findall(r"\b[A-D]\s*[-–:=]\s*[1-4]\b", value, re.I)
     return len(pairs) >= 2
 
 
 def _is_statement_answer_choice(line: str, option_text: str) -> bool:
     """Distinguish A-D answer choices from lettered List-I entries."""
     # Prime DOCX uses A) for choices and A. for List-I labels.
-    if re.match(r"^\\s*[A-D]\\)\\s*", line, re.I):
+    if re.match(r"^\s*[A-D]\)\s*", line, re.I):
         return True
-    return bool(re.match(r"^\\s*(?:both statements|only\\s+[1-4]|all\\s+(?:the\\s+)?(?:four|above)|statement\\s+[1-4])\\b", option_text, re.I))
+    return bool(re.match(r"^\s*(?:both statements|only\s+[1-4]|all\s+(?:the\s+)?(?:four|above)|statement\s+[1-4])\b", option_text, re.I))
 
 
 def parse_question_block(lines: list[str], question_number: int | None = None) -> dict[str, Any] | None:
