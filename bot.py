@@ -10595,7 +10595,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 category_by_group={"Basic Horticulture":"General Horticulture","Pomology":"Fruit Science","Olericulture":"Vegetable Science"}
                 if group not in category_by_group or category!=category_by_group[group] or kind!="test_series":
                     self._json(400,{"error":"invalid_handbook_series_group"}); return
-                max_set=6 if group=="Basic Horticulture" else 8
+                max_set=6 if group=="Basic Horticulture" else (9 if group=="Pomology" else 8)
                 if series_no<1 or series_no>max_set:
                     self._json(400,{"error":"invalid_handbook_set_number","group":group,"set_number":series_no}); return
                 required_tier="public" if group=="Pomology" and series_no==1 else "premium"
