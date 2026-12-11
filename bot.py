@@ -4910,7 +4910,7 @@ async def send_group_question(sid, context):
         if correct < 0 or correct >= len(options):
             correct = 0
 
-        qtext = str(q.get("question", "Question")).strip()
+        qtext = re.sub(r"(?:\n\s*)+Options:\s*$", "", str(q.get("question", "Question")), flags=re.IGNORECASE).strip()
         tag_line = f"✨ 🏷 ❰ {q['tag']} ❱ ✨\n" if q.get("tag") else ""
         tagged_text = tag_line + qtext
         # Telegram poll question max ~300 chars
@@ -6519,10 +6519,10 @@ async def send_direct_polls_task(chat_id, quiz_id, context):
             break
         session["question_start"] = time.time()
         tag_line = f"✨ 🏷 ❰ {q['tag']} ❱ ✨\n" if q.get("tag") else ""
-        tagged_question = tag_line + q["question"]
-        poll_question = f"Q{idx + 1}/{len(questions)}: {tagged_question}"
+        question_display = re.sub(r"(?:\n\s*)+Options:\s*$", "", str(q.get("question", "")), flags=re.IGNORECASE).strip()
+        tagged_question = tag_line + question_display
         needs_separate_msg = q.get("photo") or len(poll_question) > 250 or '\n' in q['question'] or len(q['question']) > 200
-        if needs_separate_msg:
+        needs_separate_msg = q.get("photo") or len(poll_question) > 250 or '\n' in question_display or len(question_display) > 200
             if q.get("photo"):
                 try:
                     m1 = await context.bot.send_photo(chat_id, q["photo"], caption=f"📝 *Q{idx + 1}/{len(questions)}*\n{escape_markdown(tagged_question)[:1000]}", parse_mode="Markdown")
