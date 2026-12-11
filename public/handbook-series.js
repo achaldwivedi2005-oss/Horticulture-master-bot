@@ -154,8 +154,13 @@
     const s=window.hmEditingTest,q=s?.questions?.[Number(index)];if(!q)return;
     const book=prompt("Book reference",q.book_reference||q.book_tag||"ICAR, Handbook of Horticulture, Volume I");if(book===null)return;
     const page=prompt("Printed page reference",q.page_reference||"");if(page===null)return;
-    const source=prompt("Official statistics/source reference (leave blank for Handbook question)",q.source_reference||"");if(source===null)return;
-    q.book_reference=book;q.page_reference=page;if(source)q.source_reference=source;else delete q.source_reference;
+    const sourceTitle=prompt("Official statistics source title (leave blank for Handbook question)",q.source_title||"");if(sourceTitle===null)return;
+    const sourceDate=prompt("Official release/publication date",q.source_date||"");if(sourceDate===null)return;
+    const source=prompt("Official statistics/source URL or reference",q.source_reference||"");if(source===null)return;
+    q.book_reference=book;q.page_reference=page;
+    if(sourceTitle)q.source_title=sourceTitle;else delete q.source_title;
+    if(sourceDate)q.source_date=sourceDate;else delete q.source_date;
+    if(source)q.source_reference=source;else delete q.source_reference;
     editTestQuestionsRender();
   };
   const oldCard=window.renderTestCard;
