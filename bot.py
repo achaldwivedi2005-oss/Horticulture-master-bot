@@ -10773,10 +10773,10 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 cur=db.execute("UPDATE mock_tests SET status=?,updated_at=? WHERE test_id=? AND status IN ('draft','published','upcoming','active')",(status,now,test_id))
                 if cur.rowcount!=1: self._json(404,{"error":"test_not_found"}); return
             self._json(200,{"test_id":test_id,"status":status}); return
-        if path == "/api/admin/question-export":
+        if path in ("/api/admin/question-export","/api/admin/mock-tests/download"):
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             fmt=str(body.get("format","pdf")).lower(); target=str(body.get("target","private")); targets=body.get("targets"); topic=str(body.get("topic","")).strip()[:80]; test_id=str(body.get("test_id","")).strip(); quiz_id=str(body.get("quiz_id","")).strip()
-            if fmt not in ("pdf","word") or not BOT_TOKEN: self._json(400,{"error":"export_unavailable"}); return
+            if fmt not in ("pdf","word") or (path=="/api/admin/question-export" and not BOT_TOKEN): self._json(400,{"error":"export_unavailable"}); return
             title="Question Bank"; questions=[]
             if test_id:
                 with self._db() as db:
@@ -10798,18 +10798,19 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 self._json(400,{"error":"select_question_set"}); return
             if not questions: self._json(400,{"error":"no_questions"}); return
             questions.sort(key=lambda q:q.get("order_index",1000000000))
-            requested_targets=targets if isinstance(targets,list) and targets else [target]
             destinations=[]
-            for selected_target in requested_targets:
-                selected_target=str(selected_target)
-                if selected_target=="private": destination=str(uid)
-                elif selected_target=="channel":
-                    if not CHANNEL_USERNAME: self._json(400,{"error":"channel_not_configured"}); return
-                    destination=CHANNEL_USERNAME
-                else:
-                    if selected_target not in saved_groups: self._json(404,{"error":"group_not_found","target":selected_target}); return
-                    destination=str(selected_target)
-                if destination not in destinations: destinations.append(destination)
+            if path=="/api/admin/question-export":
+                requested_targets=targets if isinstance(targets,list) and targets else [target]
+                for selected_target in requested_targets:
+                    selected_target=str(selected_target)
+                    if selected_target=="private": destination=str(uid)
+                    elif selected_target=="channel":
+                        if not CHANNEL_USERNAME: self._json(400,{"error":"channel_not_configured"}); return
+                        destination=CHANNEL_USERNAME
+                    else:
+                        if selected_target not in saved_groups: self._json(404,{"error":"group_not_found","target":selected_target}); return
+                        destination=str(selected_target)
+                    if destination not in destinations: destinations.append(destination)
             try:
                 output=BytesIO()
                 safe_title=re.sub(r"[^A-Za-z0-9_-]+","_",title)[:50] or "Questions"
@@ -10871,6 +10872,16 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                             if q.get(meta_key): block.append(Paragraph("<i>"+meta_label+":</i> "+escape(str(q[meta_key])),styles["Italic"]))
                         story.append(KeepTogether(block))
                     SimpleDocTemplate(output,pagesize=A4,title=title).build(story); filename=safe_title+"_Question_Bank.pdf"; mime="application/pdf"
+                if path=="/api/admin/mock-tests/download":
+                    payload=output.getvalue()
+                    self.send_response(200)
+                    self.send_header("Content-Type",mime)
+                    self.send_header("Content-Disposition",'attachment; filename="'+filename+'"')
+                    self.send_header("Content-Length",str(len(payload)))
+                    self.send_header("Cache-Control","no-store")
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
                 delivered=[]
                 for destination in destinations:
                     boundary="----HorticultureMaster"+uuid.uuid4().hex
