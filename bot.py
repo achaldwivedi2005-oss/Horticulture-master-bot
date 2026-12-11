@@ -10821,6 +10821,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     mapped.append(item)
                 if families!=expected_families:
                     self._json(400,{"error":"invalid_question_mix","message":group+" Set "+str(set_number)+" format counts must be 30 statement, 9 case-based, 9 integrated, 5 assertion-reason, 3 matching, 1 sequence and 3 direct."}); return
+                default_difficulty={1:"Hard · ICAR JRF/SRF",2:"Harder · ICAR JRF/SRF",3:"Very Hard · ICAR JRF/SRF",4:"Very Hard · ICAR JRF/SRF",5:"Advanced JRF/SRF",6:"Advanced JRF/SRF",7:"SRF Level",8:"Expert SRF"}
                 duration=set_data.get("duration_minutes",120)
                 try: duration=max(1,min(600,int(duration)))
                 except (TypeError,ValueError): duration=120
@@ -10830,7 +10831,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 data={"title":str(set_data.get("title") or (group+" · Set "+str(set_number).zfill(2)))[:160],
                     "questions":mapped,"duration_minutes":duration,"test_type":"test_series",
                     "series_category":categories[group],"series_group":group,"series_subject":group,
-                    "set_number":set_number,"difficulty_label":str(set_data.get("difficulty_label") or "Hard · ICAR JRF/SRF")[:80],
+                    "set_number":set_number,"difficulty_label":str(set_data.get("difficulty_label") or default_difficulty.get(set_number,"Expert SRF"))[:80],
                     "coverage":str(set_data.get("coverage") or "")[:300],"series_name":series_name,
                     "book_title":set_book_title,"source_title":str(set_data.get("source_title") or body.get("source_title") or "")[:240],"source_date":str(set_data.get("source_date") or body.get("source_date") or "")[:80],"source_reference":str(set_data.get("source_reference") or body.get("source_reference") or "")[:500],"source_file":str(set_data.get("source_file") or body.get("source_file") or "")[:200],
                     "is_handbook_series":True,"question_count":60,"marking":{"correct":float(marking.get("correct",4)),"incorrect":max(0,float(marking.get("incorrect",1)))},
