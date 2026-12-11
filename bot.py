@@ -10780,6 +10780,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 if identity in seen:
                     self._json(400,{"error":"duplicate_handbook_set","message":"A group contains the same set number more than once."}); return
                 seen.add(identity)
+                set_book_title=str(set_data.get("book_title") or book_title).strip()[:200]
                 wanted_tier="public" if group=="Pomology" and set_number==1 else "premium"
                 tier=str(set_data.get("access_tier") or wanted_tier).strip().lower()
                 if tier=="free": tier="public"
@@ -10808,7 +10809,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     source_ref=(q.get("book_reference") or q.get("page_reference") or q.get("source_url") or q.get("source_title"))
                     if not explanation or not source_ref:
                         self._json(400,{"error":"missing_handbook_explanation_or_reference","message":"Question "+str(qi+1)+" needs an explanation and a book/government source reference."}); return
-                    if "Handbook" in book_title and not (q.get("page_reference") or q.get("reference_pages")):
+                    if "Handbook" in set_book_title and not (q.get("page_reference") or q.get("reference_pages")):
                         self._json(400,{"error":"missing_printed_page_reference","message":"Handbook question "+str(qi+1)+" needs its printed page reference."}); return
                     family=str(q.get("format_family") or "").strip()
                     if family not in expected_families:
@@ -10831,7 +10832,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     "series_category":categories[group],"series_group":group,"series_subject":group,
                     "set_number":set_number,"difficulty_label":str(set_data.get("difficulty_label") or "Hard · ICAR JRF/SRF")[:80],
                     "coverage":str(set_data.get("coverage") or "")[:300],"series_name":series_name,
-                    "book_title":book_title,"source_file":str(set_data.get("source_file") or body.get("source_file") or "")[:200],
+                    "book_title":set_book_title,"source_title":str(set_data.get("source_title") or body.get("source_title") or "")[:240],"source_date":str(set_data.get("source_date") or body.get("source_date") or "")[:80],"source_reference":str(set_data.get("source_reference") or body.get("source_reference") or "")[:500],"source_file":str(set_data.get("source_file") or body.get("source_file") or "")[:200],
                     "is_handbook_series":True,"question_count":60,"marking":{"correct":float(marking.get("correct",4)),"incorrect":max(0,float(marking.get("incorrect",1)))},
                     "access_tier":tier,"prime_only":tier=="premium","source_tag":"Handbook of Horticulture"}
                 prepared.append((test_id,data))
