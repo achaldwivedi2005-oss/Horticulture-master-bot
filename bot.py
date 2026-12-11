@@ -6521,6 +6521,7 @@ async def send_direct_polls_task(chat_id, quiz_id, context):
         tag_line = f"✨ 🏷 ❰ {q['tag']} ❱ ✨\n" if q.get("tag") else ""
         question_display = re.sub(r"(?:\n\s*)+Options:\s*$", "", str(q.get("question", "")), flags=re.IGNORECASE).strip()
         tagged_question = tag_line + question_display
+        poll_question = f"Q{idx + 1}/{len(questions)}: {tagged_question}"
         needs_separate_msg = q.get("photo") or len(poll_question) > 250 or '\n' in question_display or len(question_display) > 200
             if q.get("photo"):
                 try:
