@@ -244,6 +244,27 @@ Answer: B
         self.assertEqual(result["parsed"], 2)
         self.assertEqual(len(result["questions"]), 2)
 
+
+    def test_preformatted_matching_table_is_recovered_for_older_saved_questions(self):
+        raw = """Q6. Match the fruit crops in List I with fruit types in List II.
+List I | List II
+A. Apple | 1. Hesperidium
+B. Orange | 2. Pome
+C. Pineapple | 3. Sorosis
+D. Strawberry | 4. Aggregate accessory fruit
+Select the correct answer:
+A) A-2, B-1, C-3, D-4
+B) A-1, B-2, C-4, D-3
+C) A-3, B-4, C-1, D-2
+D) A-4, B-3, C-2, D-1
+Answer: A
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(len(q["options"]), 4)
+        self.assertEqual(q["matching_rows"][0]["left"], "Apple")
+        self.assertEqual(q["matching_rows"][0]["right"], "Hesperidium")
+        self.assertEqual(q["matching_rows"][3]["right"], "Aggregate accessory fruit")
+
     def test_missing_answer_never_defaults_to_option_a(self):
         raw = """Q2. Which crop?
 A) Apple
