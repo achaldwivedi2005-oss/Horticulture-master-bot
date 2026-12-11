@@ -216,10 +216,40 @@
 "use strict";
 const E=function(v){return typeof esc==="function"?esc(String(v==null?"":v)):String(v==null?"":v).replace(/[&<>"']/g,function(c){return({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]);});};
 const isBook=function(t){return !!(t&&(t.is_handbook_series||String(t.series_badge||"").toUpperCase().includes("HANDBOOK")||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE")));};
+function hmReferenceHtml(q){
+ const sourceType=String(q&& (q.source_type||q.source_mode)||"").toLowerCase();
+ const official=sourceType==="official_statistics"||!!(q&&q.source_title&&q.source_date);
+ if(official){
+  let html='<p><b>Official source:</b> '+E(q.source_title||"Government publication")+'</p>';
+  if(q.source_date)html+='<p><b>Publication date:</b> '+E(q.source_date)+'</p>';
+  if(q.page_reference)html+='<p><b>Source locator:</b> '+E(q.page_reference)+'</p>';
+  const url=q.source_reference||q.source_url||"";
+  if(url)html+='<p><a target="_blank" rel="noopener" href="'+E(url)+'">Open official source</a></p>';
+  return html;
+ }
+ let pages=Array.isArray(q&&q.reference_pages)?q.reference_pages.map(Number).filter(n=>Number.isInteger(n)&&n>0):[];
+ if(!pages.length){
+  const raw=String(q&&(q.page_reference||q.book_reference)||"");
+  const found=[...raw.matchAll(/(?:printed\s*)?p{1,2}\.??\s*(\d+)/gi)].map(m=>Number(m[1])).filter(n=>Number.isInteger(n)&&n>0);
+  pages=[...new Set(found)];
+ }
+ if(pages.length){
+  const label=pages.length===1?"printed page":"printed pages";
+  return '<p class="hm-reference-line"><b>Reference:</b> Handbook of Horticulture, Volume I · '+label+' '+E(pages.join(", "))+'.</p>';
+ }
+ const fallback=String(q&&(q.book_reference||q.page_reference||q.book_tag||q.book_title)||"").trim();
+ return fallback?'<p class="hm-reference-line"><b>Reference:</b> '+E(fallback)+'</p>':'<p class="hm-reference-line"><b>Reference:</b> Printed page number not recorded.</p>';
+}
 const priorCard=window.renderTestCard;
 if(typeof priorCard==="function")window.renderTestCard=function(t){
- const h=priorCard(t);if(!isBook(t))return h;
+ let h=priorCard(t);if(!isBook(t))return h;
  window.hmHandbookTests=window.hmHandbookTests||{};window.hmHandbookTests[t.id]=t;
+ // Admins may preview Prime sets without being granted Prime membership.
+ if(isAdmin&&t.access_tier==="premium"&&t.status!=="upcoming"){
+  const locked='<button class="btn secondary" style="width:100%;margin-top:14px" onclick="primeInterest()">⭐ Unlock with Prime</button>';
+  const preview='<button class="btn" style="width:100%;margin-top:14px" onclick="configureHandbookTest(this.dataset.id)" data-id="'+E(t.id)+'">Preview as Admin →</button>';
+  h=h.replace(locked,preview);
+ }
  return h.replace('onclick="startTest(this.dataset.id)"','onclick="configureHandbookTest(this.dataset.id)"');
 };
 const priorShow=window.showTests;
@@ -278,10 +308,7 @@ window.renderQuestion=function(){
  }).join("");
  let feedback="";
  if(practice&&fb)feedback='<div class="panel" style="margin-top:12px;border-color:'+(fb.correct?'#75d69b':'#e58f80')+'"><b>'+(fb.correct?'Correct answer ✓':'Incorrect answer')+'</b><p>Correct option: '+E(fb.correct_answer||"")+'</p>'+
-  (fb.explanation?'<p><b>Explanation:</b> '+E(fb.explanation)+'</p>':'')+(fb.book_reference?'<p><b>Book reference:</b> '+E(fb.book_reference)+'</p>':'')+
-  (fb.page_reference?'<p><b>Printed page:</b> '+E(fb.page_reference)+'</p>':'')+(fb.reference_pages&&fb.reference_pages.length?'<p><b>Pages:</b> '+E(fb.reference_pages.join(", "))+'</p>':'')+
-  (fb.source_title?'<p><b>Official source:</b> '+E(fb.source_title)+'</p>':'')+(fb.source_date?'<p><b>Source date:</b> '+E(fb.source_date)+'</p>':'')+
-  (fb.source_reference?'<p><a target="_blank" rel="noopener" href="'+E(fb.source_reference)+'">Open source reference</a></p>':'')+'</div>';
+  (fb.explanation?'<p><b>Explanation:</b> '+E(fb.explanation)+'</p>':'')+hmReferenceHtml(fb)+'</div>';
  setPage('<button class="back" onclick="showTests(&quot;test_series&quot;)">← Test Series</button><div class="testrow"><span class="pill">'+(practice?'PRACTICE MODE':'EXAM MODE')+'</span><b id="clock" style="color:var(--gold);font-size:19px">--:--</b></div>'+
   '<div class="hm-series-head"><span class="hm-book-ribbon">✦ HANDBOOK OF HORTICULTURE ✦</span></div><div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div>'+
   '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+'</div>'+stem+opts+feedback+
@@ -307,9 +334,7 @@ window.submitTest=async function(confirmIt){
    const opts=(q.options||[]).map(function(o,j){return '<div style="padding:5px 8px;border-radius:7px;'+(Number(q.correct_index)===j?'background:#173b27;border:1px solid #78d99c':'')+'">'+String.fromCharCode(65+j)+'. '+E(o)+'</div>';}).join("");
    return '<div class="panel" style="margin:10px 0"><b>Q'+(i+1)+(q.is_correct?' · Correct ✓':(q.user_answer==null?' · Unattempted':' · Review'))+'</b>'+(q.question?'<p>'+E(q.question)+'</p>':'')+opts+
     '<p><b>Correct answer:</b> '+E(q.correct_answer||"")+'</p>'+(q.explanation?'<p><b>Explanation:</b> '+E(q.explanation)+'</p>':'')+
-    (q.book_reference?'<p><b>Book reference:</b> '+E(q.book_reference)+'</p>':'')+(q.page_reference?'<p><b>Printed page:</b> '+E(q.page_reference)+'</p>':'')+
-    (q.reference_pages&&q.reference_pages.length?'<p><b>Pages:</b> '+E(q.reference_pages.join(", "))+'</p>':'')+(q.source_title?'<p><b>Official source:</b> '+E(q.source_title)+'</p>':'')+
-    (q.source_date?'<p><b>Source date:</b> '+E(q.source_date)+'</p>':'')+(q.source_reference?'<p><a target="_blank" rel="noopener" href="'+E(q.source_reference)+'">Open source reference</a></p>':'')+'</div>';
+    hmReferenceHtml(q)+'</div>';
   }).join("");
   const mode=window.hmCurrentMode;
   setPage('<button class="back" onclick="showTests(&quot;test_series&quot;)">← Test Series</button><div class="hm-series-head"><span class="hm-book-ribbon">✦ HANDBOOK OF HORTICULTURE ✦</span><span class="pill">'+(mode==="practice"?"PRACTICE MODE":"EXAM MODE")+'</span></div>'+
@@ -379,7 +404,7 @@ window.editTestQuestionsRender=function(){
  const s=window.hmEditingTest;if(!s)return;
  const panels=Array.from(app.querySelectorAll(".panel")).filter(function(p){return !!p.querySelector('button[onclick*="editTestQuestion"]');});
  panels.forEach(function(p,i){if(p.querySelector("input[data-hm-image]"))return;const q=s.questions[i]||{},wrap=document.createElement("div");wrap.style.margin="8px 0";const src=q.photo_url||q.photo||"";
-  wrap.innerHTML='<label class="sub">Question image · optional<input data-hm-image type="file" accept="image/*" class="field" onchange="hmSetBookImage('+i+',this)"></label>'+(src?'<img src="'+E(src)+'" alt="Question image" style="display:block;max-width:100%;max-height:180px;object-fit:contain;border-radius:8px;margin:6px 0">':'<p class="muted">No image attached.</p>');
+  wrap.innerHTML='<p class="muted"><b>Question tag:</b> '+E(q.tag||q.brand_tag||"HANDBOOK OF HORTICULTURE")+'</p>'+hmReferenceHtml(q)+'<label class="sub">Question image · optional<input data-hm-image type="file" accept="image/*" class="field" onchange="hmSetBookImage('+i+',this)"></label>'+(src?'<img src="'+E(src)+'" alt="Question image" style="display:block;max-width:100%;max-height:180px;object-fit:contain;border-radius:8px;margin:6px 0">':'<p class="muted">No image attached.</p>');
   const btn=p.querySelector('button[onclick*="editTestQuestion"]');if(btn)p.insertBefore(wrap,btn);
  });
 };
@@ -407,6 +432,7 @@ window.hmSetBookImage=function(i,input){
  style.textContent=[
  ".hm-mode-note{margin-top:10px;padding:11px 13px;border:1px solid #d5b45b66;border-radius:12px;background:linear-gradient(120deg,#342b12,#15261a);color:#ffe7a0;font-size:12px;line-height:1.5}",
  ".hm-mode-note.practice{border-color:#64d69b77;background:linear-gradient(120deg,#123b2a,#14261b);color:#baf4cd}",
+ ".hm-reference-line{padding:9px 11px;border-left:3px solid #d6b55d;background:#d6b55d10;border-radius:7px;line-height:1.5;overflow-wrap:anywhere}",
  ".hm-test-toolbar{position:sticky;top:5px;z-index:8;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 13px;margin:7px 0 16px;border:1px solid #d6b55d75;border-radius:17px;background:linear-gradient(115deg,rgba(29,48,31,.97),rgba(50,38,15,.97));box-shadow:0 9px 24px #0007,inset 0 0 14px #f6d77712;backdrop-filter:blur(15px)}",
  ".hm-test-state{display:flex;align-items:center;gap:9px;min-width:0;color:#ffedb1;font-size:11px;font-weight:950;letter-spacing:.09em}",
  ".hm-test-state-dot{width:9px;height:9px;flex:0 0 9px;border-radius:50%;background:#a8f078;box-shadow:0 0 11px #a8f078aa}",
