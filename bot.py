@@ -34,6 +34,7 @@ import copy
 import socket
 import struct
 import hashlib
+import hmac
 import logging
 import datetime
 import unicodedata
@@ -6384,7 +6385,7 @@ async def send_direct_polls_task(chat_id, quiz_id, context):
             break
         session["question_start"] = time.time()
         tag_line = f"✨ 🏷 ❰ {q['tag']} ❱ ✨\n" if q.get("tag") else ""
-        tagged_question = tag_line + q["question"]
+        tagged_question = tag_line + format_quiz_prompt_text(q["question"])
         poll_question = f"Q{idx + 1}/{len(questions)}: {tagged_question}"
         needs_separate_msg = q.get("photo") or len(poll_question) > 250 or '\n' in q['question'] or len(q['question']) > 200
         if needs_separate_msg:
@@ -9654,7 +9655,71 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if row: db.execute("UPDATE users SET data=? WHERE uid=?",(json.dumps(profile,ensure_ascii=False),uid))
             else: db.execute("INSERT INTO users(uid,data) VALUES(?,?)",(uid,json.dumps(profile,ensure_ascii=False)))
 
+    def _with_question_photo_urls(self, questions, uid):
+        """Expose Telegram photo file_ids to the Mini App through short-lived signed URLs."""
+        result = []
+        for question in questions:
+            item = dict(question)
+            photo = str(item.get("photo") or "").strip()
+            if photo:
+                if photo.startswith(("https://", "http://", "data:image/")):
+                    item["photo_url"] = photo
+                else:
+                    expires = int(time.time()) + 1800
+                    payload = f"{uid}|{photo}|{expires}"
+                    signature = hmac.new(self.bot_token.encode(), payload.encode(), hashlib.sha256).hexdigest()
+                    item["photo_url"] = (
+                        f"/api/question-image/{urllib.parse.quote(photo, safe='')}"
+                        f"?uid={urllib.parse.quote(str(uid))}&exp={expires}&sig={signature}"
+                    )
+            result.append(item)
+        return result
+
+
     def do_GET(self):
+        if path.startswith("/api/question-image/"):
+            file_id = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+            params = urllib.parse.parse_qs(urlparse(self.path).query)
+            uid = str((params.get("uid") or [""])[0])
+            signature = str((params.get("sig") or [""])[0])
+            try:
+                expires = int((params.get("exp") or ["0"])[0])
+            except Exception:
+                expires = 0
+            payload = f"{uid}|{file_id}|{expires}"
+            expected = hmac.new(self.bot_token.encode(), payload.encode(), hashlib.sha256).hexdigest()
+            if not uid.isdigit() or expires < int(time.time()) or expires > int(time.time()) + 1900 or not hmac.compare_digest(signature, expected):
+                self.send_error(403)
+                return
+            try:
+                api_url = f"https://api.telegram.org/bot{self.bot_token}/getFile?file_id={urllib.parse.quote(file_id, safe='')}"
+                with urllib.request.urlopen(api_url, timeout=12) as response:
+                    file_info = json.loads(response.read().decode("utf-8"))
+                file_path = str((file_info.get("result") or {}).get("file_path") or "")
+                if not file_info.get("ok") or not file_path:
+                    self.send_error(404)
+                    return
+                image_url = f"https://api.telegram.org/file/bot{self.bot_token}/{file_path}"
+                with urllib.request.urlopen(image_url, timeout=15) as response:
+                    image_data = response.read(5 * 1024 * 1024 + 1)
+                    content_type = response.headers.get("Content-Type", "image/jpeg")
+                if len(image_data) > 5 * 1024 * 1024:
+                    self.send_error(413)
+                    return
+                if not content_type.startswith("image/"):
+                    content_type = "image/jpeg"
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Cache-Control", "private, max-age=900")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Length", str(len(image_data)))
+                self.end_headers()
+                self.wfile.write(image_data)
+            except Exception:
+                logger.exception("Mini App question image proxy failed")
+                self.send_error(502)
+            return
+
         path = urlparse(self.path).path
         if path in ("/", "/app"):
             page = r'''<!doctype html>
@@ -9730,7 +9795,8 @@ async function aiProviderStudio(){if(!isAdmin)return;setPage('<button class="bac
 
 async function startTest(id){try{let d=await api("/api/mock/start",{test_id:id});attemptId=d.attempt_id;questions=d.questions||[];answers={};current=0;deadline=d.deadline;renderQuestion();clearInterval(timer);timer=setInterval(updateTimer,1000);updateTimer()}catch(e){alert(e.message==="public_mock_attempt_used"?"You have already used your one attempt for this public mock test. Join Prime for unlimited premium mock tests.":e.message)}}
 function updateTimer(){let sec=Math.max(0,deadline-Math.floor(Date.now()/1000));let el=document.getElementById("clock");if(el)el.textContent=String(Math.floor(sec/60)).padStart(2,"0")+":"+String(sec%60).padStart(2,"0");if(sec<=0){clearInterval(timer);submitTest(false)}}
-function renderQuestion(){let q=questions[current];if(!q)return;let key=String(q.id??current),chosen=answers[key];setPage('<div class="testrow"><span class="pill">MOCK TEST</span><b id="clock" style="color:var(--gold);font-size:19px">120:00</b></div><div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div><div class="sub">QUESTION '+(current+1)+' OF '+questions.length+'</div><div class="qtext">'+esc(q.question||q.text||"")+'</div>'+(q.options||[]).map((o,i)=>'<button class="option '+(String(chosen)===String(i)?"selected":"")+'" onclick="chooseAnswer('+current+','+i+')">'+String.fromCharCode(65+i)+'. '+esc(o)+'</button>').join("")+'<div class="testrow" style="margin-top:18px"><button class="btn secondary" onclick="moveQuestion(-1)" '+(current===0?"disabled":"")+'>← Previous</button><button class="btn" onclick="moveQuestion(1)">'+(current===questions.length-1?"Review":"Next →")+'</button></div><div class="section"><div class="sectionhead"><h2>Question palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map((x,i)=>'<button class="pal '+(answers[String(x.id??i)]!==undefined?"done ":"")+(i===current?"current":"")+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>').join("")+'</div></div><button class="btn" style="width:100%" onclick="submitTest(true)">Submit test</button>');}
+function renderQuestionStem(q){let raw=String(q.question||q.text||"").replace(/\r/g,""),parts=raw.split("\n").map(x=>x.trim()).filter(Boolean),isMatch=/List\s*I/i.test(raw)&&/List\s*II/i.test(raw),rows=[];if(isMatch){for(const line of parts){if(!line.includes("|"))continue;let pair=line.split("|");if(pair.length>=2&&/^[A-D][.)]/i.test(pair[0].trim())&&/^\s*[1-4][.)]/.test(pair[1]))rows.push([pair[0].trim(),pair.slice(1).join("|").trim()])}}if(isMatch&&rows.length){let intro=parts.filter(x=>!x.includes("|")&&!/^List\s*I/i.test(x)).join("\n");return (intro?'<div class="qtext" style="white-space:pre-line">'+esc(intro)+'</div>':"")+'<div style="overflow-x:auto;margin:12px 0"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:9px;border:1pxpx solid #477a4f">List I</th><th style="text-align:left;padding:9px;border:1px solid #477a4f">List II</th></tr></thead><tbody>'+rows.map(r=>'<tr><td style="padding:9px;border:1px solid #345842;vertical-align:top">'+esc(r[0])+'</td><td style="padding:9px;border:1px solid #345842;vertical-align:top">'+esc(r[1])+'</td></tr>').join("")+'</tbody></table></div>'}return '<div class="qtext" style="white-space:pre-line">'+esc(raw)+'</div>';}
+function renderQuestion(){let q=questions[current];if(!q)return;let key=String(q.id??current),chosen=answers[key];setPage('<div class="testrow"><span class="pill">MOCK TEST</span><b id="clock" style="color:var(--gold);font-size:19px">120:00</b></div><div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div><div class="sub">QUESTION '+(current+1)+' OF '+questions.length+'</div>'+(q.photo_url?'<img src="'+esc(q.photo_url)+'" alt="Question image" style="display:block;width:100%;max-height:300px;object-fit:contain;border-radius:13px;margin:12px 0;background:#0a1a12">':'')+'<div class="question-stem">'+renderQuestionStem(q)+'</div>'+(q.options||[]).map((o,i)=>'<button class="option '+(String(chosen)===String(i)?"selected":"")+'" onclick="chooseAnswer('+current+','+i+')">'+String.fromCharCode(65+i)+'. '+esc(o)+'</button>').join("")+'<div class="testrow" style="margin-top:18px"><button class="btn secondary" onclick="moveQuestion(-1)" '+(current===0?"disabled":"")+'>← Previous</button><button class="btn" onclick="moveQuestion(1)">'+(current===questions.length-1?"Review":"Next →")+'</button></div><div class="section"><div class="sectionhead"><h2>Question palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map((x,i)=>'<button class="pal '+(answers[String(x.id??i)]!==undefined?"done ":"")+(i===current?"current":"")+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>').join("")+'</div></div><button class="btn" style="width:100%" onclick="submitTest(true)">Submit test</button>');}
 async function chooseAnswer(i,a){let q=questions[i],key=String(q.id??i);answers[key]=a;try{await api("/api/mock/answer",{attempt_id:attemptId,question_id:key,answer:a})}catch(e){alert(e.message)}renderQuestion()}
 function moveQuestion(n){current=Math.max(0,Math.min(questions.length-1,current+n));renderQuestion()}
 async function submitTest(confirmIt){if(confirmIt&&!confirm("Are you sure you want to submit this test?"))return;clearInterval(timer);try{let d=await api("/api/mock/submit",{attempt_id:attemptId}),r=d.result;setPage('<button class="back" onclick="home()">← Home</button><div class="hero"><div class="eyebrow">Test completed</div><h1>Your result is ready 🎉</h1><div style="font-size:38px;color:var(--gold);font-weight:900;margin:15px 0">'+Number(r.percentage).toFixed(1)+'%</div><p>Score '+r.score+' / '+r.maximum+'</p></div><div class="stats"><div class="stat"><b>'+r.correct+'</b><span>Correct</span></div><div class="stat"><b>'+r.incorrect+'</b><span>Incorrect</span></div><div class="stat"><b>'+r.unattempted+'</b><span>Skipped</span></div></div><button class="btn" style="width:100%;margin-top:20px" onclick="showTests()">Back to tests</button>')}catch(e){alert(e.message)}}
@@ -10263,7 +10329,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=? AND status='running'",(aid,uid)).fetchone()
                 if not row: self._json(404,{"error":"attempt_unavailable"}); return
                 testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-            test=json.loads(testrow["data"]); safe=[{k:v for k,v in q.items() if k not in ("correct","answer","answer_key")} for q in test.get("questions",[])]
+            test=json.loads(testrow["data"]); safe=self._with_question_photo_urls([{k:v for k,v in q.items() if k not in ("correct","answer","answer_key")} for q in test.get("questions",[])], uid)
             self._json(200,{"attempt_id":aid,"deadline":int(row["deadline_at"]),"answers":json.loads(row["answers_json"] or "{}"),"questions":safe}); return
         self._json(404, {"error":"not_found"})
 
@@ -11055,7 +11121,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 questions=test.get("questions",[]); duration=max(1,min(600,int(test.get("duration_minutes",120))))
                 now=int(time.time()); attempt=uuid.uuid4().hex
                 db.execute("INSERT INTO mock_attempts(attempt_id,test_id,uid,started_at,deadline_at,status,answers_json) VALUES(?,?,?,?,?,'running','{}')",(attempt,test_id,uid,str(now),str(now+duration*60)))
-            safe=[{k:v for k,v in q.items() if k not in ("correct","answer","answer_key")} for q in questions]
+            safe=self._with_question_photo_urls([{k:v for k,v in q.items() if k not in ("correct","answer","answer_key")} for q in questions], uid)
             self._json(201,{"attempt_id":attempt,"deadline":now+duration*60,"questions":safe}); return
         if path in ("/api/mock/answer","/api/mock/submit"):
             aid=str(body.get("attempt_id",""))
