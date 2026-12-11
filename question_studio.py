@@ -100,6 +100,45 @@ def _is_statement_answer_choice(line: str, option_text: str) -> bool:
     return bool(re.match(r"^\s*(?:both statements|only\s+[1-4]|all\s+(?:the\s+)?(?:four|above)|statement\s+[1-4])\b", option_text, re.I))
 
 
+def _format_matching_stem(question: str) -> str:
+    """Normalize manual List-I/List-II text into explicit side-by-side rows."""
+    if not re.search(r"\bmatch\b", question, re.I) or not re.search(r"List\s*I\b", question, re.I):
+        return question
+    rows = []
+    for line in question.splitlines():
+        inline = re.match(r"^\s*([A-D])[.)]\s*(.*?)\s+([1-4])[.)]\s*(.*?)\s*$", line, re.I)
+        if inline:
+            rows.append((inline.group(1).upper() + ". " + inline.group(2).strip(),
+                         inline.group(3) + ". " + inline.group(4).strip()))
+    if rows:
+        intro = re.split(r"List\s*I\b", question, maxsplit=1, flags=re.I)[0].rstrip(" :|")
+        table = ["List I | List II"] + [left + " | " + right for left, right in rows]
+        return (intro + "\n\n" if intro else "") + "\n".join(table)
+
+    lines = [line.strip() for line in question.splitlines() if line.strip()]
+    list_i = next((i for i, line in enumerate(lines) if re.search(r"List\s*I\b", line, re.I)), None)
+    list_ii = next((i for i, line in enumerate(lines) if re.search(r"List\s*II\b", line, re.I)), None)
+    if list_i is None or list_ii is None or list_ii <= list_i:
+        return question
+    left = []
+    right = []
+    for line in lines[list_i + 1:list_ii]:
+        match = re.match(r"^([A-D])[.)]\s*(.+)$", line, re.I)
+        if match:
+            left.append(match.group(1).upper() + ". " + match.group(2).strip())
+    for line in lines[list_ii + 1:]:
+        match = re.match(r"^([1-4])[.)]\s*(.+)$", line)
+        if match:
+            right.append(match.group(1) + ". " + match.group(2).strip())
+    if not left or not right:
+        return question
+    intro = lines[:list_i]
+    header = ["List I | List II"]
+    header.extend((left[i] + " | " + right[i]) for i in range(min(len(left), len(right))))
+    return ("\n".join(intro) + "\n\n" if intro else "") + "\n".join(header)
+
+
+
 def parse_question_block(lines: list[str], question_number: int | None = None) -> dict[str, Any] | None:
     question_lines: list[str] = []
     options: list[str] = []
@@ -222,6 +261,7 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
     question = re.sub(r"(?<!\n)\s+([1-9][.)]\s+)", r"\n\1", question)
     question = re.sub(r"(?i)(?<!\n)\s+(List\s*I\s*(?:\||/|and|&)\s*List\s*II)", r"\n\1", question)
     question = re.sub(r"\n{3,}", "\n\n", question).strip()
+    question = _format_matching_stem(question)
     options = [_clean_line(re.sub(r"[✓✔☑✅]", "", item)) for item in options]
     options = [item for item in options if item]
 
