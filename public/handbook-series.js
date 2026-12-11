@@ -1,9 +1,9 @@
-/* Handbook of Horticulture 22-set Test Series UI + strict bulk importer. */
+/* Handbook of Horticulture 23-set Test Series UI + strict bulk importer. */
 (function () {
   "use strict";
   const EXPECTED = [
     { group: "Basic Horticulture", category: "General Horticulture", count: 6 },
-    { group: "Pomology", category: "Fruit Science", count: 8 },
+    { group: "Pomology", category: "Fruit Science", count: 9 },
     { group: "Olericulture", category: "Vegetable Science", count: 8 }
   ];
   const FAMILY_COUNTS = {statement_combination:30,case_based:9,integrated_analysis:9,assertion_reason:5,matching:3,sequence:1,direct:3};
@@ -27,12 +27,12 @@
   function difficultyFor(g,n){if(g==="Pomology"||g==="Olericulture")return["","Hard","Harder","Very Hard","Very Hard+","Advanced JRF","Advanced JRF+","SRF Level","Expert SRF"][n]||"Expert SRF";return["","Hard","Hard","Very Hard","Very Hard","Advanced JRF","Advanced SRF"][n]||"Advanced JRF";}
   function validateSeries(root){
     const sets=Array.isArray(root)?root:root.sets,errors=[];
-    if(!Array.isArray(sets)||sets.length!==22)return{errors:["JSON must contain exactly 22 sets (6 Basic Horticulture, 8 Pomology, 8 Olericulture)."],sets:[]};
+    if(!Array.isArray(sets)||sets.length!==23)return{errors:["JSON must contain exactly 23 sets (6 Basic Horticulture, 9 Pomology, 8 Olericulture)."],sets:[]};
     const seen=new Set(),ids=new Set(),counts={"Basic Horticulture":0,"Pomology":0,"Olericulture":0};let total=0,freeCount=0;
     for(let i=0;i<sets.length;i++){
       const s=sets[i]||{},g=groupFor(s),n=setNo(s),key=g+"#"+n;
       if(!g){errors.push("Set "+(i+1)+": subject must be Basic Horticulture, Pomology or Olericulture.");continue;}
-      counts[g]++;if(n<1||n>(g==="Basic Horticulture"?6:8))errors.push(g+" set "+n+": invalid set number.");
+      counts[g]++;if(n<1||n>(g==="Basic Horticulture"?6:(g==="Pomology"?9:8)))errors.push(g+" set "+n+": invalid set number.");
       if(seen.has(key))errors.push(g+" set "+n+": duplicate set number.");seen.add(key);
       const qs=s.questions;if(!Array.isArray(qs)||qs.length!==60){errors.push(g+" set "+n+": expected 60 questions; found "+(Array.isArray(qs)?qs.length:0)+".");continue;}
       const fam={};
@@ -60,7 +60,7 @@
       if(shouldFree)freeCount++;total+=60;
     }
     for(const x of EXPECTED)if(counts[x.group]!==x.count)errors.push(x.group+": expected "+x.count+" sets, found "+counts[x.group]+".");
-    if(total!==1320)errors.push("Total must be 1,320 questions; current total is "+total+".");
+    if(total!==1380)errors.push("Total must be 1,380 questions; current total is "+total+".");
     if(freeCount!==1)errors.push("Exactly one Free set is allowed: Pomology Set 1.");
     return{errors,sets,stats:{sets:sets.length,questions:total,free:freeCount}};
   }
@@ -69,12 +69,12 @@
     const anchor=document.getElementById("testadminlist");if(!anchor)return;
     anchor.insertAdjacentHTML("beforebegin",`
       <div class="panel" id="hmHandbookImport" style="border:1px solid #c49b43">
-        <div class="hm-series-head"><span class="hm-book-ribbon">✦ ${BRAND} ✦</span><span class="pill">22 SETS · 1,320 QUESTIONS</span></div>
+        <div class="hm-series-head"><span class="hm-book-ribbon">✦ ${BRAND} ✦</span><span class="pill">23 SETS · 1,380 QUESTIONS</span></div>
         <h3>Bulk import complete JRF/SRF series</h3>
-        <p class="muted">Upload the final JSON. The importer checks all 22 sets, 60 questions per set, the required question-format mix, references and exactly one Free set before publishing.</p>
+        <p class="muted">Upload the final JSON. The importer checks all 23 sets, 60 questions per set, the required question-format mix, references and exactly one Free set before publishing.</p>
         <input id="hmSeriesJson" class="field" type="file" accept=".json,application/json">
         <button class="btn secondary" style="width:100%;margin-top:8px" onclick="hmValidateHandbookFile()">Validate JSON</button>
-        <button class="btn" id="hmImportButton" style="width:100%;margin-top:8px" disabled onclick="hmImportHandbookSeries()">Import & publish 22 sets</button>
+        <button class="btn" id="hmImportButton" style="width:100%;margin-top:8px" disabled onclick="hmImportHandbookSeries()">Import & publish 23 sets</button>
         <div class="hm-import-meter"><i id="hmImportProgress"></i></div>
         <div id="hmSeriesStatus" class="muted" aria-live="polite">No file selected.</div>
       </div>`);
@@ -83,22 +83,22 @@
   let validated=null;
   window.hmValidateHandbookFile=async function(){
     const el=document.getElementById("hmSeriesJson"),status=document.getElementById("hmSeriesStatus"),btn=document.getElementById("hmImportButton");
-    validated=null;if(btn)btn.disabled=true;if(!el?.files?.[0]){status.textContent="Select the completed 22-set JSON first.";return;}
+    validated=null;if(btn)btn.disabled=true;if(!el?.files?.[0]){status.textContent="Select the completed 23-set JSON first.";return;}
     try{const root=JSON.parse(await el.files[0].text()),r=validateSeries(root);
       if(r.errors.length){status.innerHTML="<b>Validation failed ("+r.errors.length+"):</b><br>"+r.errors.slice(0,30).map(safe).join("<br>")+(r.errors.length>30?"<br>…and "+(r.errors.length-30)+" more.":"");return;}
-      validated={sets:r.sets,stats:r.stats};status.innerHTML="<b style='color:#9bea9a'>Validation passed.</b><br>22 sets · 1,320 questions · one Free set · "+safe(el.files[0].name);if(btn)btn.disabled=false;
+      validated={sets:r.sets,stats:r.stats};status.innerHTML="<b style='color:#9bea9a'>Validation passed.</b><br>23 sets · 1,380 questions · one Free set · "+safe(el.files[0].name);if(btn)btn.disabled=false;
     }catch(e){status.textContent="Could not read JSON: "+e.message;}
   };
   window.hmImportHandbookSeries=async function(){
     if(!validated){alert("Validate the JSON before importing.");return;}if(!isAdmin){alert("Admin access required.");return;}
-    if(!confirm("Create/update all 22 sets and publish them? Pomology Set 1 will be Free; the other 21 sets will be Prime-only."))return;
+    if(!confirm("Create/update all 23 sets and publish them? Pomology Set 1 will be Free; the other 22 sets will be Prime-only."))return;
     const btn=document.getElementById("hmImportButton"),status=document.getElementById("hmSeriesStatus"),bar=document.getElementById("hmImportProgress");
     btn.disabled=true;const all=validated.sets,created=[],failures=[];
     for(let i=0;i<all.length;i++){
       const s=all[i],g=groupFor(s),n=setNo(s),free=g==="Pomology"&&n===1;
       const order=g==="Pomology"?n:g==="Basic Horticulture"?8+n:16+n;
       const title=BRAND+" · "+g+" · Set "+String(n).padStart(2,"0");
-      status.textContent="Saving "+(i+1)+"/22: "+g+" Set "+n+"…";
+      status.textContent="Saving "+(i+1)+"/23: "+g+" Set "+n+"…";
       try{
         const payload={test_id:"hm_handbook_2026_"+g.toLowerCase().replace(/[^a-z]+/g,"_")+"_set_"+String(n).padStart(2,"0"),
           title,questions:s.questions,test_type:"test_series",series_category:categoryFor(g),access_tier:free?"public":"premium",
@@ -109,19 +109,19 @@
           difficulty_label:s.difficulty_label||difficultyFor(g,n),series_badge:BRAND,brand_tag:BRAND,is_handbook_series:true,
           source_mode:g==="Basic Horticulture"?"Handbook + current official statistics":"Handbook of Horticulture"};
         const saved=await api("/api/admin/mock-tests",payload);if(Number(saved.questions)!==60)throw new Error("Server saved "+saved.questions+" questions; expected 60.");
-        created.push(saved.test_id);if(bar)bar.style.width=((i+1)/44*100)+"%";
+        created.push(saved.test_id);if(bar)bar.style.width=((i+1)/46*100)+"%";
       }catch(e){failures.push(g+" Set "+n+": "+e.message);break;}
     }
     if(!failures.length){
-      status.textContent="All 22 sets saved. Publishing…";
+      status.textContent="All 23 sets saved. Publishing…";
       for(let i=0;i<created.length;i++){
         try{await api("/api/admin/mock-tests/publish",{test_id:created[i],status:"published"});}
         catch(e){failures.push("Publish "+(i+1)+": "+e.message);}
-        if(bar)bar.style.width=((22+i+1)/44*100)+"%";
+        if(bar)bar.style.width=((23+i+1)/46*100)+"%";
       }
     }
     if(failures.length){status.innerHTML="<b style='color:#ffb6a9'>Import stopped:</b><br>"+failures.map(safe).join("<br>")+"<br>Saved sets may remain in Draft/previous status. Fix the JSON and retry.";btn.disabled=false;}
-    else{status.innerHTML="<b style='color:#9bea9a'>Published successfully.</b><br>22 sets · 1,320 questions · Pomology Set 1 Free · 21 Prime sets.";alert("Handbook of Horticulture: 22-set series published.");window.showTests("test_series");}
+    else{status.innerHTML="<b style='color:#9bea9a'>Published successfully.</b><br>23 sets · 1,380 questions · Pomology Set 1 Free · 22 Prime sets.";alert("Handbook of Horticulture: 23-set series published.");window.showTests("test_series");}
   };
   function addMetadataButtons(){
     const root=document.getElementById("testadminlist");if(!root)return;
@@ -174,7 +174,7 @@
   window.showTests=function(kind="full_mock"){
     if(kind!=="test_series")return oldShowTests(kind);
     navActive(1);
-    setPage('<button class="back" onclick="home()">← Home</button><div class="hero-actions"><button class="btn secondary" onclick="showTests(\'full_mock\')">Full Mock Tests</button><button class="btn" onclick="showTests(\'test_series\')">Test Series</button></div><div class="sectionhead"><h2>📚 Handbook of Horticulture · Test Series</h2><span class="pill">ICAR JRF / SRF</span></div><div class="hm-series-head"><span class="hm-book-ribbon">✦ '+BRAND+' ✦</span><span class="pill">22 SETS · 1,320 QUESTIONS</span></div><p class="muted">Progressive difficulty · 60 questions in every set · Explanations with printed source references.</p><div id="testlist"><div class="panel">Loading test series…</div></div>'+(isAdmin?'<div class="panel"><b>Admin controls</b><button class="btn" style="width:100%;margin-top:8px" onclick="adminPanel()">Manage and upload series</button><button class="btn secondary" style="width:100%;margin-top:8px" onclick="manageSeriesLocks()">Category access locks</button></div>':""));
+    setPage('<button class="back" onclick="home()">← Home</button><div class="hero-actions"><button class="btn secondary" onclick="showTests(\'full_mock\')">Full Mock Tests</button><button class="btn" onclick="showTests(\'test_series\')">Test Series</button></div><div class="sectionhead"><h2>📚 Handbook of Horticulture · Test Series</h2><span class="pill">ICAR JRF / SRF</span></div><div class="hm-series-head"><span class="hm-book-ribbon">✦ '+BRAND+' ✦</span><span class="pill">23 SETS · 1,380 QUESTIONS</span></div><p class="muted">Progressive difficulty · 60 questions in every set · Explanations with printed source references.</p><div id="testlist"><div class="panel">Loading test series…</div></div>'+(isAdmin?'<div class="panel"><b>Admin controls</b><button class="btn" style="width:100%;margin-top:8px" onclick="adminPanel()">Manage and upload series</button><button class="btn secondary" style="width:100%;margin-top:8px" onclick="manageSeriesLocks()">Category access locks</button></div>':""));
     api("/api/test-series").then(d=>{
       const el=document.getElementById("testlist");if(!el)return;
       const source=d.tests||[];
@@ -187,7 +187,7 @@
         const rows=all.filter(t=>t.series_category===cat&&!(t.series_group==="Pomology"&&Number(t.set_number)===1)).sort((a,b)=>Number(a.series_order||999)-Number(b.series_order||999)||Number(a.set_number||999)-Number(b.set_number||999));
         if(rows.length)out+='<h3 class="sectionhead">'+name+'</h3>'+rows.map(renderTestCard).join("");
       }
-      if(!out)out='<div class="panel"><b>No published Handbook sets yet.</b><p class="muted">The series will appear here after the admin imports the validated 22-set JSON.</p></div>';
+      if(!out)out='<div class="panel"><b>No published Handbook sets yet.</b><p class="muted">The series will appear here after the admin imports the validated 23-set JSON.</p></div>';
       if(legacy.length){
         const legacyGroups=[["Fruit Science","Fruit Science"],["Vegetable Science","Vegetable Science"],["General Horticulture","General Horticulture"]];
         let legacyHtml='<h3 class="sectionhead">Other Published Test Series</h3>';
