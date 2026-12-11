@@ -60,7 +60,7 @@ from telegram.ext import (
 from telegram.request import HTTPXRequest
 
 from question_studio import (
-    parse_question_text, extract_pdf_text, extract_docx_text,
+    parse_question_text, extract_pdf_text, extract_docx_text, extract_matching_structure,
     build_generation_prompt, validate_generated_questions, is_duplicate,
     BulkQuestionEditError, prepare_bulk_question_updates,
 )
@@ -1667,6 +1667,32 @@ def format_quiz_prompt_text(value):
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
+
+def format_telegram_question_text(question):
+    """Show matching entries in two columns with bold markers and a row divider."""
+    text = str(question.get("question") or question.get("text") or "Question").strip()
+    rows = question.get("matching_rows") or []
+    if not rows:
+        matching = extract_matching_structure(text)
+        if matching:
+            text = matching["question"]
+            rows = matching["matching_rows"]
+            question = {**question, **matching}
+    if not isinstance(rows, list) or not rows:
+        return format_quiz_prompt_text(text)
+    left_title = escape_markdown(question.get("list1_title") or "List I")
+    right_title = escape_markdown(question.get("list2_title") or "List II")
+    lines = [f"*{left_title}*  |  *{right_title}*"]
+    for index, row in enumerate(rows):
+        left_marker = escape_markdown(row.get("left_marker") or chr(65 + index))
+        right_marker = escape_markdown(row.get("right_marker") or (index + 1))
+        left_value = escape_markdown(row.get("left") or "")
+        right_value = escape_markdown(row.get("right") or "")
+        lines.append(f"*{left_marker}.* {left_value}  |  *{right_marker}.* {right_value}")
+        lines.append("────────────────────────")
+    return format_quiz_prompt_text(text) + "\n\n" + "\n".join(lines)
+
+
 def parse_question(block):
     block = normalize(block)
     if not block:
@@ -1765,6 +1791,9 @@ def parse_question(block):
                         options[-1] += " " + line
     question = "\n".join(q_lines).strip()
     question = re.sub(r"^(?:q|question|que)?\.?\s*\d+\s*[\.\:\-\)]?\s*", "", question, flags=re.I).strip()
+    matching_data = extract_matching_structure(question)
+    if matching_data:
+        question = matching_data["question"]
     question, options, answer_idx = normalize_matching_question(question, options, answer_idx)
     if len(options) > 10:
         options = options[:10]
@@ -1774,6 +1803,8 @@ def parse_question(block):
     if answer_idx == -1 or answer_idx >= len(options):
         answer_idx = 0
     result = {"question": question, "options": options, "correct": answer_idx, "explanation": explanation}
+    if matching_data:
+        result.update({key: matching_data[key] for key in ("matching_rows", "list1_title", "list2_title")})
     if question_tag:
         if question_tag_type == "book": result["book_tag"] = question_tag
         elif question_tag_type == "chapter": result["chapter_tag"] = question_tag
@@ -1856,20 +1887,13 @@ def parse_many(text):
         if len(cand) > len(best):
             best = cand
 
-    # Deduplicate consecutive identical questions
-    deduped = []
-    seen = set()
-    for q in best:
-        key = (q["question"][:80].lower(), tuple(o[:40].lower() for o in q["options"][:4]))
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(q)
+    # Keep every source question during upload, including repeated entries.
+    deduped = best
 
     # Prefer the source-aware parser when it finds at least as many questions and
     # resolves more answers (including separate answer-key tables and colored DOCX options).
     try:
-        structured = parse_question_text(text)
+        structured = parse_question_text(text, deduplicate=False)
         structured_questions = structured.get("questions", [])
         structured_answered = sum(1 for q in structured_questions if "correct" in q and not q.get("answer_missing"))
         legacy_answered = sum(1 for q in deduped if "correct" in q and not q.get("answer_missing"))
@@ -4583,28 +4607,8 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         qs=[q for q in qs if not q.get("answer_missing") and isinstance(q.get("correct"),int)]
         if missing_answer_count:
             await message.reply_text(f"⚠️ {missing_answer_count} question(s) were skipped because the correct answer was missing or unclear. No default option was assigned.")
+        # Bulk uploads skip cross-library duplicate checks for faster imports.
         duplicate_count=0
-        if st["mode"] in ("questions","append_q"):
-            existing_questions=[]
-            for existing_quiz in quizzes.values(): existing_questions.extend(existing_quiz.get("questions",[]))
-            try:
-                with connect_database() as db:
-                    for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
-                        try: existing_questions.append(json.loads(row[0] or "{}"))
-                        except Exception: pass
-                    for row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC").fetchall():
-                        try: existing_questions.extend(json.loads(row[0] or "{}").get("questions",[]))
-                        except Exception: pass
-            except Exception:
-                logger.exception("Question upload duplicate check failed")
-            unique=[]
-            for candidate in qs:
-                duplicate,_,_=is_duplicate(candidate,existing_questions,threshold=0.90)
-                if duplicate:
-                    duplicate_count+=1
-                else:
-                    unique.append(candidate); existing_questions.append(candidate)
-            qs=unique
         if not qs:
             m = await message.reply_text("❌ *No new usable questions.* Add clear answers or remove repeated questions and try again.", parse_mode="Markdown")
             track_msg(uid, m.message_id)
@@ -4824,7 +4828,7 @@ async def send_group_question(sid, context):
         if correct < 0 or correct >= len(options):
             correct = 0
 
-        qtext = format_quiz_prompt_text(q.get("question", "Question"))
+        qtext = format_telegram_question_text(q)
         tag_line = f"✨ 🏷 ❰ {q['tag']} ❱ ✨\n" if q.get("tag") else ""
         tagged_text = tag_line + qtext
         # Telegram poll question max ~300 chars
@@ -4833,6 +4837,7 @@ async def send_group_question(sid, context):
             q.get("photo") or
             len(poll_question) > 280 or
             "\n" in qtext or
+            bool(q.get("matching_rows")) or
             len(qtext) > 180
         )
         if needs_separate:
@@ -9571,7 +9576,7 @@ def validate_init_data(raw, bot_token, max_age=86400):
 
 def _parse_practice_question_text(raw_text):
     """Shared robust parser for numbered PDF, Word and manual question layouts."""
-    return parse_question_text(raw_text).get("questions", [])
+    return parse_question_text(raw_text, deduplicate=False).get("questions", [])
 
 
 
