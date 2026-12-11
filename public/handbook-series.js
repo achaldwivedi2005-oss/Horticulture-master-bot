@@ -174,9 +174,12 @@
   window.showTests=function(kind="full_mock"){
     if(kind!=="test_series")return oldShowTests(kind);
     navActive(1);
-    setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>📚 Handbook of Horticulture · Test Series</h2><span class="pill">ICAR JRF / SRF</span></div><div class="hm-series-head"><span class="hm-book-ribbon">✦ '+BRAND+' ✦</span><span class="pill">22 SETS · 1,320 QUESTIONS</span></div><p class="muted">Progressive difficulty · 60 questions in every set · Explanations with printed source references.</p><div id="testlist"><div class="panel">Loading test series…</div></div>'+(isAdmin?'<div class="panel"><b>Admin controls</b><button class="btn" style="width:100%;margin-top:8px" onclick="adminPanel()">Manage and upload series</button><button class="btn secondary" style="width:100%;margin-top:8px" onclick="manageSeriesLocks()">Category access locks</button></div>':""));
+    setPage('<button class="back" onclick="home()">← Home</button><div class="hero-actions"><button class="btn secondary" onclick="showTests(\'full_mock\')">Full Mock Tests</button><button class="btn" onclick="showTests(\'test_series\')">Test Series</button></div><div class="sectionhead"><h2>📚 Handbook of Horticulture · Test Series</h2><span class="pill">ICAR JRF / SRF</span></div><div class="hm-series-head"><span class="hm-book-ribbon">✦ '+BRAND+' ✦</span><span class="pill">22 SETS · 1,320 QUESTIONS</span></div><p class="muted">Progressive difficulty · 60 questions in every set · Explanations with printed source references.</p><div id="testlist"><div class="panel">Loading test series…</div></div>'+(isAdmin?'<div class="panel"><b>Admin controls</b><button class="btn" style="width:100%;margin-top:8px" onclick="adminPanel()">Manage and upload series</button><button class="btn secondary" style="width:100%;margin-top:8px" onclick="manageSeriesLocks()">Category access locks</button></div>':""));
     api("/api/test-series").then(d=>{
-      const el=document.getElementById("testlist");if(!el)return;const all=(d.tests||[]).filter(t=>t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE"));
+      const el=document.getElementById("testlist");if(!el)return;
+      const source=d.tests||[];
+      const all=source.filter(t=>t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE"));
+      const legacy=source.filter(t=>!(t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE")));
       const free=all.filter(t=>t.access_tier==="public"&&t.series_group==="Pomology"&&Number(t.set_number)===1);
       const groups=[["Basic Horticulture","General Horticulture"],["Pomology","Fruit Science"],["Olericulture","Vegetable Science"]];
       let out=free.map(renderTestCard).join("");
@@ -185,6 +188,17 @@
         if(rows.length)out+='<h3 class="sectionhead">'+name+'</h3>'+rows.map(renderTestCard).join("");
       }
       if(!out)out='<div class="panel"><b>No published Handbook sets yet.</b><p class="muted">The series will appear here after the admin imports the validated 22-set JSON.</p></div>';
+      if(legacy.length){
+        const legacyGroups=[["Fruit Science","Fruit Science"],["Vegetable Science","Vegetable Science"],["General Horticulture","General Horticulture"]];
+        let legacyHtml='<h3 class="sectionhead">Other Published Test Series</h3>';
+        for(const [label,cat] of legacyGroups){
+          const rows=legacy.filter(t=>t.series_category===cat);
+          if(rows.length)legacyHtml+='<h3>'+safe(label)+'</h3>'+rows.map(renderTestCard).join("");
+        }
+        const uncategorised=legacy.filter(t=>!["Fruit Science","Vegetable Science","General Horticulture"].includes(t.series_category||""));
+        if(uncategorised.length)legacyHtml+='<h3>Other categories</h3>'+uncategorised.map(renderTestCard).join("");
+        out+=legacyHtml;
+      }
       el.innerHTML=out;
     }).catch(e=>{const el=document.getElementById("testlist");if(el)el.textContent=e.message;});
   };
