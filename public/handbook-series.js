@@ -183,4 +183,23 @@
       el.innerHTML=out;
     }).catch(e=>{const el=document.getElementById("testlist");if(el)el.textContent=e.message;});
   };
+  window.exportTestSet=async function(id,format){
+    try{
+      const response=await fetch(API_BASE+"/api/admin/mock-tests/download",{
+        method:"POST",cache:"no-store",
+        headers:{"Content-Type":"application/json","X-Telegram-Init-Data":tg.initData||""},
+        body:JSON.stringify({test_id:id,format:format})
+      });
+      if(!response.ok){
+        let data={};try{data=await response.json()}catch(_){}
+        throw new Error(data.message||data.detail||data.error||"Download failed (HTTP "+response.status+").");
+      }
+      const blob=await response.blob(),disposition=response.headers.get("Content-Disposition")||"";
+      const match=disposition.match(/filename="?([^";]+)"?/i);
+      const filename=match?match[1]:("Horticulture_Master_Test_Set."+(format==="word"?"docx":"pdf"));
+      const url=URL.createObjectURL(blob),link=document.createElement("a");
+      link.href=url;link.download=filename;document.body.appendChild(link);link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),2000);
+    }catch(e){alert(e.message||"Could not download the question set.");}
+  };
 })();
