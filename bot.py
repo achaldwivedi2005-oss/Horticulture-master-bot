@@ -10301,6 +10301,11 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 if item.get("test_type")!="test_series" or locks.get(item.get("series_category",""),False): continue
                 if item.get("source_quiz_id") and item.get("is_locked",False): continue
                 item["id"]=row["test_id"]; item["status"]=row["status"]; item["access_tier"]=item.get("access_tier","premium" if item.get("source_quiz_id") and item.get("prime_only",True) else "public"); item["questions_count"]=len(item.get("questions",[])); item.pop("questions",None); items.append(item)
+            category_order={"Fruit Science":0,"General Horticulture":1,"Vegetable Science":2}
+            items.sort(key=lambda x:(category_order.get(str(x.get("series_category","")),9),
+                                     int(x.get("series_order",999999) or 999999),
+                                     int(x.get("set_number",999999) or 999999),
+                                     str(x.get("title",""))))
             self._json(200,{"tests":items}); return
         if path == "/api/mock/history":
             with self._db() as db:
@@ -10568,14 +10573,38 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             if duration is None: duration=120
             data=existing_data
             data.update({"title":title,"questions":questions,"duration_minutes":duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
+            # Optional Handbook-series metadata is stored with the test so the admin can
+            # reorder/edit sets without encoding metadata into learner-facing question text.
+            for meta_key in ("series_name","series_code","series_group","series_order","set_number",
+                             "difficulty_label","series_badge","brand_tag","source_mode",
+                             "source_title","source_date","source_reference","is_handbook_series"):
+                if meta_key in body:
+                    data[meta_key]=body.get(meta_key)
+            data["question_count"]=len(questions)
+            expected_count=body.get("strict_question_count")
+            if expected_count is not None:
+                try: expected_count=int(expected_count)
+                except (TypeError,ValueError): self._json(400,{"error":"invalid_strict_question_count"}); return
+                if expected_count<1 or len(questions)!=expected_count:
+                    self._json(400,{"error":"question_count_mismatch","expected":expected_count,"received":len(questions)}); return
             data["marking"]={"correct":float(marking.get("correct",data.get("marking",{}).get("correct",4))),"incorrect":max(0,float(marking.get("incorrect",data.get("marking",{}).get("incorrect",1))))}
             with self._db() as db:
                 if path.endswith("/update"):
                     db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),now,tid))
                     status="updated"
                 else:
-                    tid=uuid.uuid4().hex; status="draft"
-                    db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,'draft',?,?,?)",(tid,json.dumps(data,ensure_ascii=False),now,now))
+                    # A stable test_id makes bulk series imports retry-safe. Existing rows
+                    # are updated in place while preserving their current publish status.
+                    tid=str(body.get("test_id") or uuid.uuid4().hex)[:80]
+                    prior=db.execute("SELECT status FROM mock_tests WHERE test_id=?",(tid,)).fetchone()
+                    if prior:
+                        status=str(prior["status"] or "draft")
+                        db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",
+                                   (json.dumps(data,ensure_ascii=False),now,tid))
+                    else:
+                        status="draft"
+                        db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,'draft',?,?,?)",
+                                   (tid,json.dumps(data,ensure_ascii=False),now,now))
             self._json(200 if path.endswith("/update") else 201,{"test_id":tid,"status":status,"questions":len(questions),"duplicate_skipped":duplicate_skipped,"book_tag":book_tag}); return
         if path == "/api/admin/miniapp-prime/activate":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
@@ -10804,6 +10833,12 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         p=document.add_paragraph(); p.add_run("Correct Answer: ").bold=True; p.add_run(answer)
                         if q.get("explanation"):
                             p=document.add_paragraph(); p.add_run("Explanation: ").bold=True; p.add_run(str(q["explanation"]))
+                        if q.get("book_reference") or q.get("page_reference"):
+                            document.add_paragraph("Book reference: "+str(q.get("book_reference") or q.get("book_tag") or ""))
+                            document.add_paragraph("Printed page: "+str(q.get("page_reference") or "Not supplied"))
+                        if q.get("source_reference") or q.get("source_date"):
+                            document.add_paragraph("Official data source: "+str(q.get("source_title") or q.get("source_tag") or "")+
+                                                   " · "+str(q.get("source_date") or "")+" · "+str(q.get("source_reference") or ""))
                         for meta_key,meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
                             if q.get(meta_key): document.add_paragraph(meta_label+": "+str(q[meta_key]))
                     document.save(output); filename=safe_title+"_Question_Bank.docx"; mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -10827,6 +10862,11 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         else: answer=str(correct or "Not set")
                         block.append(Paragraph("<b>Correct Answer:</b> "+escape(answer),styles["HMAnswer"]))
                         if q.get("explanation"): block.append(Paragraph("<b>Explanation:</b> "+escape(str(q["explanation"])),styles["BodyText"]))
+                        if q.get("book_reference") or q.get("page_reference"):
+                            block.append(Paragraph("<b>Book reference:</b> "+escape(str(q.get("book_reference") or q.get("book_tag") or "")),styles["BodyText"]))
+                            block.append(Paragraph("<b>Printed page:</b> "+escape(str(q.get("page_reference") or "Not supplied")),styles["BodyText"]))
+                        if q.get("source_reference") or q.get("source_date"):
+                            block.append(Paragraph("<b>Official data source:</b> "+escape(str(q.get("source_title") or q.get("source_tag") or "")+" · "+str(q.get("source_date") or "")+" · "+str(q.get("source_reference") or "")),styles["BodyText"]))
                         for meta_key,meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
                             if q.get(meta_key): block.append(Paragraph("<i>"+meta_label+":</i> "+escape(str(q[meta_key])),styles["Italic"]))
                         story.append(KeepTogether(block))
