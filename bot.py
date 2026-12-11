@@ -10249,7 +10249,8 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 profile_row=db.execute("SELECT data FROM users WHERE uid=?",(uid,)).fetchone()
                 prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
                 snow_row=db.execute("SELECT data FROM system WHERE key='miniapp_snow'").fetchone(); stars_row=db.execute("SELECT data FROM system WHERE key='miniapp_stars'").fetchone()
-            miniapp_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
+            # Admin receives Prime entitlements in the Mini App without a paid membership row.
+            miniapp_prime=self._is_admin(user) or bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
             try: profile=json.loads(profile_row["data"] or "{}") if profile_row else {}
             except Exception: profile={}
             phone = str(profile.get("phone_number") or "")
