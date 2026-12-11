@@ -1220,7 +1220,7 @@ def track_msg(uid, msg_id):
 
 TIMER_REGEX = re.compile(r"(?im)^(?:timer|time|duration)\s*[:\-]\s*(\d+)")
 EXP_REGEX = re.compile(r"(?im)^(?:explanation|exp|solution)\s*[:\-]?\s*(.*)", re.DOTALL)
-ANS_REGEX = re.compile(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*[:\-]?\s*(?:option\s*|choice\s*)?[\(]?([a-e1-5])[\)]?(?:\s|$)")
+ANS_REGEX = re.compile(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*(?:is\s*)?(?:[:=\-]\s*)?(?:option\s*|choice\s*)?[\(]?([a-e1-5])[\)]?(?:\s|$)")
 OPT_MARKER_REGEX = re.compile(r"(?im)^options\s*[:\-]?\s*")
 OPT_MATCH_REGEX = re.compile(r"(?im)^([^a-zA-Z0-9\(\)]*)[\(]?([a-e1-5])[\)\.\-:]+\s+")
 
@@ -1687,7 +1687,7 @@ def parse_question(block):
         ans_str = ans_match.group(1).lower().strip()
         mapping = {"a": 0, "b": 1, "c": 2, "d": 3, "e": 4, "1": 0, "2": 1, "3": 2, "4": 3, "5": 4}
         answer_idx = mapping.get(ans_str, -1)
-        block = re.sub(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*[:\-]?\s*[\(]?[a-e1-5][\)]?(?:\s|$)", "", block).strip()
+        block = re.sub(r"(?i)(?:\b|^\s*)(?:correct\s*answer|answer|ans|correct\s*option)\s*(?:is\s*)?(?:[:=\-]\s*)?(?:option\s*|choice\s*)?[\(]?[a-e1-5][\)]?(?:\s|$)", "", block).strip()
     lines = block.split('\n')
     block = '\n'.join([l for l in lines if not re.match(r"(?im)^(?:question\s*id.*)$", l.strip())])
     options = []
