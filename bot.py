@@ -6542,7 +6542,8 @@ async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE, _data_override=None):
     global needs_save, system_data
     query = update.callback_query
-    await query.answer()
+    if _data_override is None:
+        await query.answer()
     uid = query.from_user.id
     if await is_banned(uid):
         return
