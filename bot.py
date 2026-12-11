@@ -10757,6 +10757,91 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 db.execute("UPDATE gallery_entries SET visibility=?,status=?,updated_at=? WHERE entry_id=?",(visibility,status,time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),eid))
                 db.execute("INSERT INTO gallery_audit(entry_id,actor_uid,action,details,created_at) VALUES(?,?,?,?,?)",(eid,uid,"visibility_change",visibility,time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())))
             self._json(200,{"entry_id":eid,"visibility":visibility,"status":status}); return
+        if path == "/api/admin/test-series/import":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            incoming=body.get("sets")
+            if not isinstance(incoming,list) or not 1<=len(incoming)<=22:
+                self._json(400,{"error":"invalid_handbook_series","message":"Upload between 1 and 22 sets in one JSON file."}); return
+            book_title=str(body.get("book_title") or "ICAR, Handbook of Horticulture, Volume I").strip()[:200]
+            series_name=str(body.get("series_name") or "HANDBOOK OF HORTICULTURE").strip()[:100]
+            limits={"Basic Horticulture":6,"Pomology":8,"Olericulture":8}
+            categories={"Basic Horticulture":"General Horticulture","Pomology":"Fruit Science","Olericulture":"Vegetable Science"}
+            expected_families={"statement_combination":30,"case_based":9,"integrated_analysis":9,"assertion_reason":5,"matching":3,"sequence":1,"direct":3}
+            now=str(int(time.time())); prepared=[]; seen=set()
+            for set_data in incoming:
+                if not isinstance(set_data,dict):
+                    self._json(400,{"error":"invalid_handbook_set","message":"Each set must be a JSON object."}); return
+                group=str(set_data.get("series_group") or "").strip()
+                try: set_number=int(set_data.get("set_number"))
+                except (TypeError,ValueError): set_number=0
+                if group not in limits or not 1<=set_number<=limits.get(group,0):
+                    self._json(400,{"error":"invalid_handbook_set_identity","message":"Each set needs a valid series_group and set_number."}); return
+                identity=(group,set_number)
+                if identity in seen:
+                    self._json(400,{"error":"duplicate_handbook_set","message":"A group contains the same set number more than once."}); return
+                seen.add(identity)
+                wanted_tier="public" if group=="Pomology" and set_number==1 else "premium"
+                tier=str(set_data.get("access_tier") or wanted_tier).strip().lower()
+                if tier=="free": tier="public"
+                if tier=="prime": tier="premium"
+                if tier!=wanted_tier:
+                    self._json(400,{"error":"invalid_handbook_access_tier","message":group+" Set "+str(set_number)+" must be "+wanted_tier+"."}); return
+                questions=set_data.get("questions")
+                if not isinstance(questions,list) or len(questions)!=60:
+                    self._json(400,{"error":"invalid_handbook_question_count","message":group+" Set "+str(set_number)+" must contain exactly 60 questions."}); return
+                families={}
+                mapped=[]
+                for qi,q in enumerate(questions):
+                    if not isinstance(q,dict):
+                        self._json(400,{"error":"invalid_handbook_question","message":"Question "+str(qi+1)+" is not an object."}); return
+                    question=str(q.get("question") or q.get("text") or "").strip()
+                    options=q.get("options")
+                    if not question or not isinstance(options,list) or len(options)!=4:
+                        self._json(400,{"error":"invalid_handbook_question_options","message":"Question "+str(qi+1)+" must have question text and exactly four options."}); return
+                    options=[str(x).strip() for x in options]
+                    correct=q.get("correct",q.get("answer",q.get("answer_key")))
+                    if isinstance(correct,str) and len(correct.strip())==1 and correct.strip().upper() in "ABCD":
+                        correct=ord(correct.strip().upper())-65
+                    if not isinstance(correct,int) or not 0<=correct<4:
+                        self._json(400,{"error":"invalid_handbook_answer","message":"Question "+str(qi+1)+" needs one valid correct answer."}); return
+                    explanation=str(q.get("explanation") or "").strip()
+                    source_ref=(q.get("book_reference") or q.get("page_reference") or q.get("source_url") or q.get("source_title"))
+                    if not explanation or not source_ref:
+                        self._json(400,{"error":"missing_handbook_explanation_or_reference","message":"Question "+str(qi+1)+" needs an explanation and a book/government source reference."}); return
+                    if "Handbook" in book_title and not (q.get("page_reference") or q.get("reference_pages")):
+                        self._json(400,{"error":"missing_printed_page_reference","message":"Handbook question "+str(qi+1)+" needs its printed page reference."}); return
+                    family=str(q.get("format_family") or "").strip()
+                    if family not in expected_families:
+                        self._json(400,{"error":"invalid_question_format_family","message":"Question "+str(qi+1)+" has an unsupported format_family."}); return
+                    families[family]=families.get(family,0)+1
+                    item={"id":str(q.get("id",qi)),"question":question,"options":options,"correct":correct,"explanation":explanation}
+                    for field in ("question_id","source_question_id","book_title","book_reference","page_reference","reference_pages","source_url","source_title","source_release_date","source_note","exam_level","format_family","topic","book_tag","book_author","book_edition","chapter_tag","source_tag","difficulty_label"):
+                        if field in q: item[field]=q[field]
+                    mapped.append(item)
+                if families!=expected_families:
+                    self._json(400,{"error":"invalid_question_mix","message":group+" Set "+str(set_number)+" format counts must be 30 statement, 9 case-based, 9 integrated, 5 assertion-reason, 3 matching, 1 sequence and 3 direct."}); return
+                duration=set_data.get("duration_minutes",120)
+                try: duration=max(1,min(600,int(duration)))
+                except (TypeError,ValueError): duration=120
+                marking=set_data.get("marking") if isinstance(set_data.get("marking"),dict) else {"correct":4,"incorrect":1}
+                slug=re.sub(r"[^a-z0-9]+","_",group.lower()).strip("_")
+                test_id="handbook22_"+slug+"_s"+str(set_number).zfill(2)
+                data={"title":str(set_data.get("title") or (group+" · Set "+str(set_number).zfill(2)))[:160],
+                    "questions":mapped,"duration_minutes":duration,"test_type":"test_series",
+                    "series_category":categories[group],"series_group":group,"series_subject":group,
+                    "set_number":set_number,"difficulty_label":str(set_data.get("difficulty_label") or "Hard · ICAR JRF/SRF")[:80],
+                    "coverage":str(set_data.get("coverage") or "")[:300],"series_name":series_name,
+                    "book_title":book_title,"source_file":str(set_data.get("source_file") or body.get("source_file") or "")[:200],
+                    "is_handbook_series":True,"question_count":60,"marking":{"correct":float(marking.get("correct",4)),"incorrect":max(0,float(marking.get("incorrect",1)))},
+                    "access_tier":tier,"prime_only":tier=="premium","source_tag":"Handbook of Horticulture"}
+                prepared.append((test_id,data))
+            with self._db() as db:
+                for test_id,data in prepared:
+                    db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(test_id) DO UPDATE SET status='draft',data=excluded.data,updated_at=excluded.updated_at",
+                        (test_id,"draft",json.dumps(data,ensure_ascii=False),now,now))
+            self._json(201,{"imported_sets":len(prepared),"questions":sum(len(x[1]["questions"]) for x in prepared),
+                "status":"draft","sets":[{"test_id":tid,"title":data["title"],"series_group":data["series_group"],"set_number":data["set_number"],"access_tier":data["access_tier"],"questions":len(data["questions"])} for tid,data in prepared]}); return
+
         if path in ("/api/admin/mock-tests","/api/admin/mock-tests/update"):
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             title=str(body.get("title", "")).strip()[:120]; questions=body.get("questions"); duration=body.get("duration_minutes"); marking=body.get("marking",{}); kind=str(body.get("test_type","full_mock")); category=str(body.get("series_category","")); access_tier=str(body.get("access_tier","public"))
@@ -10867,6 +10952,8 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             if duration is None: duration=120
             data=existing_data
             data.update({"title":title,"questions":questions,"duration_minutes":duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
+            for meta_key in ("series_group","series_subject","set_number","difficulty_label","coverage","series_name","book_title","source_file","is_handbook_series"):
+                if meta_key in body: data[meta_key]=body[meta_key]
             data["marking"]={"correct":float(marking.get("correct",data.get("marking",{}).get("correct",4))),"incorrect":max(0,float(marking.get("incorrect",data.get("marking",{}).get("incorrect",1))))}
             with self._db() as db:
                 if path.endswith("/update"):
@@ -10959,7 +11046,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                                 item={"question":str(q.get("question") or q.get("text") or ""),"options":opts,"correct":correct,"explanation":str(q.get("explanation") or ""),"source_question_id":q.get("source_question_id") or q.get("question_id")}
                                 db.execute("INSERT OR REPLACE INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",(section_prefix+str(i+1),topic,exam,year,"mcq",json.dumps(item,ensure_ascii=False),now,"premium",1 if q.get("is_golden") else 0))
                         else:
-                            chunks=[raw_questions[i:i+50] for i in range(0,len(raw_questions),50)]
+                            chunks=[raw_questions[i:i+60] for i in range(0,len(raw_questions),60)]
                             for n,chunk in enumerate(chunks,1):
                                 tid=section_prefix+"s"+str(n); mapped=[]
                                 for i,q in enumerate(chunk):
@@ -10969,6 +11056,8 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                                     if isinstance(correct,str) and len(correct)==1 and correct.upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ": correct=ord(correct.upper())-65
                                     if not isinstance(correct,(int,list)): continue
                                     mapped.append({"id":str(q.get("id",i)),"question":str(q.get("question") or q.get("text") or ""),"options":opts,"correct":correct,"explanation":str(q.get("explanation") or "")})
+                                    for meta_key in ("question_id","source_question_id","book_title","book_reference","page_reference","reference_pages","source_url","source_title","source_release_date","source_note","exam_level","format_family","topic","book_tag","book_author","book_edition","chapter_tag","source_tag"):
+                                        if meta_key in q: mapped[-1][meta_key]=q[meta_key]
                                 if not mapped: continue
                                 category=str(quiz.get("subject") or "General Horticulture")
                                 if category not in ("Fruit Science","Vegetable Science","General Horticulture"): category="General Horticulture"
