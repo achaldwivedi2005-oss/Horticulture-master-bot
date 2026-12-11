@@ -10815,7 +10815,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         self._json(400,{"error":"invalid_question_format_family","message":"Question "+str(qi+1)+" has an unsupported format_family."}); return
                     families[family]=families.get(family,0)+1
                     item={"id":str(q.get("id",qi)),"question":question,"options":options,"correct":correct,"explanation":explanation}
-                    for field in ("question_id","source_question_id","book_title","book_reference","page_reference","reference_pages","source_url","source_title","source_release_date","source_note","exam_level","format_family","topic","book_tag","book_author","book_edition","chapter_tag","source_tag","difficulty_label"):
+                    for field in ("question_id","source_question_id","book_title","book_reference","page_reference","reference_pages","source_url","source_title","source_release_date","source_date","source_reference","source_type","source_mode","source_note","exam_level","format_family","topic","book_tag","book_author","book_edition","chapter_tag","source_tag","difficulty_label"):
                         if field in q: item[field]=q[field]
                     mapped.append(item)
                 if families!=expected_families:
@@ -11537,15 +11537,15 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 db.execute("UPDATE mock_attempts SET status='submitted',submitted_at=?,result_json=? WHERE attempt_id=? AND status='running'",(str(now),json.dumps(result),aid))
             self._record_study(uid,user,points=max(0,correct*10-(attempted-correct)*2),played=1)
             review=[]
-                for i,q in enumerate(qs):
-                    qid=str(q.get("id",i)); expected=q.get("correct",0); user_answer=answers.get(qid); opts=q.get("options",[])
-                    expected_items=expected if isinstance(expected,list) else [expected]
-                    answer_text=", ".join((chr(65+x)+". "+str(opts[x])) for x in expected_items if isinstance(x,int) and 0<=x<len(opts))
-                    user_items=user_answer if isinstance(user_answer,list) else ([] if user_answer is None else [user_answer])
-                    user_text=", ".join((chr(65+x)+". "+str(opts[x])) for x in user_items if isinstance(x,int) and 0<=x<len(opts)) or "Not attempted"
-                    is_correct=(set(user_items)==set(expected_items)) if user_answer is not None and isinstance(expected,list) else (user_answer==expected if user_answer is not None else False)
-                    review.append({"question":str(q.get("question") or q.get("text") or ""),"options":opts,"correct_answer":answer_text,"user_answer":user_text,"is_correct":is_correct,"explanation":str(q.get("explanation") or ""),"book_reference":str(q.get("book_reference") or ""),"page_reference":str(q.get("page_reference") or ""),"reference_pages":q.get("reference_pages",[]),"question_id":q.get("question_id") or q.get("source_question_id"),"format_family":q.get("format_family","")})
-                self._json(200,{"result":result,"review":review}); return
+            for i,q in enumerate(qs):
+                qid=str(q.get("id",i)); expected=q.get("correct",0); user_answer=answers.get(qid); opts=q.get("options",[])
+                expected_items=expected if isinstance(expected,list) else [expected]
+                answer_text=", ".join((chr(65+x)+". "+str(opts[x])) for x in expected_items if isinstance(x,int) and 0<=x<len(opts))
+                user_items=user_answer if isinstance(user_answer,list) else ([] if user_answer is None else [user_answer])
+                user_text=", ".join((chr(65+x)+". "+str(opts[x])) for x in user_items if isinstance(x,int) and 0<=x<len(opts)) or "Not attempted"
+                is_correct=(set(user_items)==set(expected_items)) if user_answer is not None and isinstance(expected,list) else (user_answer==expected if user_answer is not None else False)
+                review.append({"question":str(q.get("question") or q.get("text") or ""),"options":opts,"correct_answer":answer_text,"user_answer":user_text,"is_correct":is_correct,"explanation":str(q.get("explanation") or ""),"book_reference":str(q.get("book_reference") or ""),"page_reference":str(q.get("page_reference") or ""),"reference_pages":q.get("reference_pages",[]),"question_id":q.get("question_id") or q.get("source_question_id"),"format_family":q.get("format_family","")})
+            self._json(200,{"result":result,"review":review}); return
         self._json(404,{"error":"not_found"})
 
 
