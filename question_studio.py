@@ -69,7 +69,13 @@ def split_question_blocks(raw_text: str) -> list[tuple[int | None, list[str]]]:
                 1 for item in current
                 if re.match(r"^\s*(?:\([1-5]\)|[A-E][).:-])", item, re.I)
             )
-            if not current or completed_options >= 2:
+            current_text = " ".join(current)
+            matching_layout = (
+                bool(re.search(r"\\bmatch\\b", current_text, re.I))
+                and bool(re.search(r"\\bList\\s*I\\b", current_text, re.I))
+                and bool(re.search(r"\\bList\\s*II\\b", current_text, re.I))
+            )
+            if not current or (completed_options >= 2 and not matching_layout):
                 if current:
                     blocks.append((current_number, current))
                 current_number = int(bare_header.group(1))
