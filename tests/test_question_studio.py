@@ -109,8 +109,8 @@ Answer: D
         self.assertEqual(len(q["options"]), 4)
         self.assertEqual(q["correct"], 3)
         self.assertEqual(q["matching_rows"][0]["left"], "Gladiolus")
-        self.assertEqual(q["matching_rows"][0]["right"], "Iridaceae")
-        self.assertEqual(q["matching_rows"][1]["right"], "Asteraceae")
+        self.assertEqual(q["matching_rows"][0]["right"], "Caryophyllaceae")
+        self.assertEqual(q["matching_rows"][1]["right"], "Asparagaceae")
 
     def test_four_statement_lines_remain_in_question_stem(self):
         raw = """Q2. Consider the following statements:
