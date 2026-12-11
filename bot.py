@@ -10511,7 +10511,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     source_text=txt
                     if name.endswith(".json"):
                         parsed=json.loads(txt); questions=parsed if isinstance(parsed,list) else parsed.get("questions",[])
-                    else: questions=parse_question_text(txt).get("questions",[])
+                    else: questions=parse_question_text(txt, deduplicate=False).get("questions",[])
                 except Exception as exc: self._json(400,{"error":"file_parse_failed","detail":str(exc)[:160]}); return
             ai_mode=str(body.get("ai_mode","")).strip().lower()
             if ai_mode in ("extract","generate","book_generate"):
@@ -10541,7 +10541,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                             body.get("formats") if isinstance(body.get("formats"),list) else ["direct"],
                             source_text if ai_mode=="book_generate" else "",str(body.get("custom_prompt","")),existing_for_prompt)
                     ai_text=sync_call_ai_provider(active_ai_provider,prompt,max_chars=60000)
-                    if ai_mode=="extract": questions=parse_question_text(ai_text).get("questions",[])
+                    if ai_mode=="extract": questions=parse_question_text(ai_text, deduplicate=False).get("questions",[])
                     else: questions=validate_generated_questions(ai_text,count)
                 except Exception as exc:
                     logger.exception("Test question processing failed")
