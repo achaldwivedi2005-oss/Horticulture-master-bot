@@ -6546,7 +6546,16 @@ async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global needs_save, system_data
     query = update.callback_query
-    await query.answer()
+    # Acknowledge immediately so Telegram's short callback deadline is not
+    # consumed by database checks, network requests, or concurrent handlers.
+    try:
+        await query.answer()
+    except BadRequest as exc:
+        if "Query is too old" in str(exc) or "query id is invalid" in str(exc):
+            logger.warning("Ignoring expired callback query: %s", exc)
+            return
+        raise
+
     uid = query.from_user.id
     if await is_banned(uid):
         return
