@@ -71,9 +71,9 @@ def split_question_blocks(raw_text: str) -> list[tuple[int | None, list[str]]]:
             )
             current_text = " ".join(current)
             matching_layout = (
-                bool(re.search(r"\\bmatch\\b", current_text, re.I))
-                and bool(re.search(r"\\bList\\s*I\\b", current_text, re.I))
-                and bool(re.search(r"\\bList\\s*II\\b", current_text, re.I))
+                bool(re.search(r"\bmatch\b", current_text, re.I))
+                and bool(re.search(r"\bList\s*I\b", current_text, re.I))
+                and bool(re.search(r"\bList\s*II\b", current_text, re.I))
             )
             if not current or (completed_options >= 2 and not matching_layout):
                 if current:
