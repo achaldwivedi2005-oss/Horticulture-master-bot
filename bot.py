@@ -11159,12 +11159,30 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         p=document.add_paragraph(); p.add_run("Correct Answer: ").bold=True; p.add_run(answer)
                         if q.get("explanation"):
                             p=document.add_paragraph(); p.add_run("Explanation: ").bold=True; p.add_run(str(q["explanation"]))
-                        if q.get("book_reference"): document.add_paragraph("Book reference: "+str(q["book_reference"]))
-                        if q.get("page_reference"): document.add_paragraph("Printed page reference: "+str(q["page_reference"]))
-                        if q.get("reference_pages"): document.add_paragraph("Printed pages: "+", ".join(str(x) for x in q.get("reference_pages",[])))
-                        if q.get("source_title"): document.add_paragraph("Official source: "+str(q["source_title"]))
-                        if q.get("source_date"): document.add_paragraph("Source release date: "+str(q["source_date"]))
-                        if q.get("source_reference") or q.get("source_url"): document.add_paragraph("Official source URL: "+str(q.get("source_reference") or q.get("source_url")))
+                        if data.get("is_handbook_series"):
+                            source_type=str(q.get("source_type") or q.get("source_mode") or "").lower()
+                            is_official=source_type=="official_statistics" or bool(q.get("source_title") and q.get("source_date"))
+                            if is_official:
+                                if q.get("source_title"): document.add_paragraph("Official source: "+str(q["source_title"]))
+                                if q.get("source_date"): document.add_paragraph("Publication date: "+str(q["source_date"]))
+                                if q.get("page_reference"): document.add_paragraph("Source locator: "+str(q["page_reference"]))
+                                if q.get("source_reference") or q.get("source_url"): document.add_paragraph("Official source URL: "+str(q.get("source_reference") or q.get("source_url")))
+                            else:
+                                pages=q.get("reference_pages") if isinstance(q.get("reference_pages"),list) else []
+                                if pages:
+                                    label="printed page" if len(pages)==1 else "printed pages"
+                                    document.add_paragraph("Reference: Handbook of Horticulture, Volume I — "+label+" "+", ".join(str(x) for x in pages)+".")
+                                elif q.get("page_reference"):
+                                    document.add_paragraph("Reference: Handbook of Horticulture, Volume I — "+str(q["page_reference"]))
+                                elif q.get("book_reference"):
+                                    document.add_paragraph("Reference: "+str(q["book_reference"]))
+                        else:
+                            if q.get("book_reference"): document.add_paragraph("Book reference: "+str(q["book_reference"]))
+                            if q.get("page_reference"): document.add_paragraph("Printed page reference: "+str(q["page_reference"]))
+                            if q.get("reference_pages"): document.add_paragraph("Printed pages: "+", ".join(str(x) for x in q.get("reference_pages",[])))
+                            if q.get("source_title"): document.add_paragraph("Official source: "+str(q["source_title"]))
+                            if q.get("source_date"): document.add_paragraph("Source release date: "+str(q["source_date"]))
+                            if q.get("source_reference") or q.get("source_url"): document.add_paragraph("Official source URL: "+str(q.get("source_reference") or q.get("source_url")))
                         if q.get("source_note"): document.add_paragraph("Source note: "+str(q["source_note"]))
                         photo=str(q.get("photo") or "").strip()
                         if photo.startswith("data:image/") and "," in photo:
