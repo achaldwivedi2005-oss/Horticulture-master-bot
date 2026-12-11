@@ -11300,7 +11300,7 @@ def main():
         Application.builder()
         .token(token)
         .request(t_request)
-        .concurrent_updates(8)
+        .concurrent_updates(16)
         .post_init(post_init)
         .build()
     )
