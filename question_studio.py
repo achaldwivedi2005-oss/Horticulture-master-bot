@@ -212,8 +212,16 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
         else:
             question_lines.append(line)
 
-    question = _clean_line(" ".join(question_lines))
+    # Preserve structural lines in statement, assertion-reason and matching stems.
+    # Joining with spaces used to collapse all numbered statements into one paragraph.
+    question_parts = [_clean_line(line) for line in question_lines if _clean_line(line)]
+    question = "\n".join(question_parts)
     question = re.sub(r"^(?:Q(?:uestion)?\s*\.?\s*)?\d{1,4}\s*[).:-]\s*", "", question, flags=re.I)
+    question = re.sub(r"(?i)(?<!\n)\s+(Assertion\s*\(A\)\s*:)", r"\n\1", question)
+    question = re.sub(r"(?i)(?<!\n)\s+(Reason\s*\(R\)\s*:)", r"\n\1", question)
+    question = re.sub(r"(?<!\n)\s+([1-9][.)]\s+)", r"\n\1", question)
+    question = re.sub(r"(?i)(?<!\n)\s+(List\s*I\s*(?:\||/|and|&)\s*List\s*II)", r"\n\1", question)
+    question = re.sub(r"\n{3,}", "\n\n", question).strip()
     options = [_clean_line(re.sub(r"[✓✔☑✅]", "", item)) for item in options]
     options = [item for item in options if item]
 
