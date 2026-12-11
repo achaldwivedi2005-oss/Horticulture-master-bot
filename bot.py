@@ -10879,6 +10879,8 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     self.send_header("Content-Disposition",'attachment; filename="'+filename+'"')
                     self.send_header("Content-Length",str(len(payload)))
                     self.send_header("Cache-Control","no-store")
+                    self._cors_headers()
+                    self.send_header("X-Content-Type-Options","nosniff")
                     self.end_headers()
                     self.wfile.write(payload)
                     return
