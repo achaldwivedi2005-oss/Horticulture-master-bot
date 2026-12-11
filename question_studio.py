@@ -105,9 +105,9 @@ def _format_matching_stem(question: str) -> str:
     if not re.search(r"\bmatch\b", question, re.I) or not re.search(r"List\s*I\b", question, re.I):
         return question
     rows = []
+    pair_pattern = re.compile(r"(?:^|\\s)([A-D])[.)]\\s*(.*?)\\s+([1-4])[.)]\\s*(.*?)(?=\\s+[A-D][.)]\\s|$)", re.I)
     for line in question.splitlines():
-        inline = re.match(r"^\s*([A-D])[.)]\s*(.*?)\s+([1-4])[.)]\s*(.*?)\s*$", line, re.I)
-        if inline:
+        for inline in pair_pattern.finditer(line):
             rows.append((inline.group(1).upper() + ". " + inline.group(2).strip(),
                          inline.group(3) + ". " + inline.group(4).strip()))
     if rows:
