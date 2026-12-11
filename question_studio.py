@@ -163,6 +163,8 @@ def extract_matching_structure(question: str | list[str]) -> dict[str, Any] | No
         line = _clean_line(raw_line)
         if not line:
             continue
+        if re.match(r"^List\s*[- ]?I\s*\|\s*List\s*[- ]?II$", line, re.I):
+            continue
         both_titles = re.match(r"^List\s*[- ]?I\s*[:.\-]?\s*(.*?)\s+List\s*[- ]?II\s*[:.\-]?\s*(.*?)$", line, re.I)
         if both_titles:
             if both_titles.group(1).strip():
@@ -182,7 +184,7 @@ def extract_matching_structure(question: str | list[str]) -> dict[str, Any] | No
             continue
         combined = re.match(r"^([A-D])[.)]\s*(.+?)\s+((?:IV|III|II|I|V|[1-5]))[.)]\s*(.+)$", line, re.I)
         if combined:
-            left_rows.append((combined.group(1).upper(), combined.group(2).strip()))
+            left_rows.append((combined.group(1).upper(), combined.group(2).strip().rstrip(" |").rstrip()))
             right_rows.append((combined.group(3).upper(), combined.group(4).strip()))
             continue
         left = re.match(r"^([A-D])[.)]\s*(.+)$", line, re.I)
