@@ -11536,7 +11536,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 result={"total":len(qs),"attempted":attempted,"correct":correct,"incorrect":attempted-correct,"unattempted":len(qs)-attempted,"score":score,"maximum":len(qs)*positive,"percentage":(100*score/(len(qs)*positive)) if qs and positive else 0,"time_taken":max(0,now-int(row["started_at"]))}
                 db.execute("UPDATE mock_attempts SET status='submitted',submitted_at=?,result_json=? WHERE attempt_id=? AND status='running'",(str(now),json.dumps(result),aid))
             self._record_study(uid,user,points=max(0,correct*10-(attempted-correct)*2),played=1)
-                        review=[]
+            review=[]
                 for i,q in enumerate(qs):
                     qid=str(q.get("id",i)); expected=q.get("correct",0); user_answer=answers.get(qid); opts=q.get("options",[])
                     expected_items=expected if isinstance(expected,list) else [expected]
