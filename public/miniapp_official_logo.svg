@@ -1,13 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 <defs>
- <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff4b5"/><stop offset=".28" stop-color="#f8d36b"/><stop offset=".62" stop-color="#b97918"/><stop offset="1" stop-color="#ffe9a0"/></linearGradient>
- <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#9bf36e"/><stop offset=".32" stop-color="#159447"/><stop offset=".72" stop-color="#075a31"/><stop offset="1" stop-color="#c0f58c"/></linearGradient>
- <filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="7" result="b"/><feColorMatrix in="b" type="matrix" values="0 0 0 0 0.96 0 0 0 0 0.75 0 0 0 0 0.28 0 0 0 .45 0"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+ <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#4b9a58"/><stop offset=".48" stop-color="#176b3e"/><stop offset="1" stop-color="#0b432c"/></linearGradient>
+ <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f0d99a"/><stop offset=".42" stop-color="#c49a4b"/><stop offset="1" stop-color="#80602e"/></linearGradient>
 </defs>
-<g filter="url(#glow)" stroke="url(#gold)" stroke-width="7" stroke-linejoin="round">
- <path fill="url(#leaf)" d="M250 410C165 385 86 316 99 211c9-71 62-116 121-138-10 58 12 90 37 110 8-73 37-121 88-153-7 70 9 117 47 145 38-26 68-42 105-47-29 44-45 83-42 123 4 74-43 141-122 169-35 12-61 13-83-10z"/>
- <path fill="none" stroke="#d9ffb4" stroke-width="5" d="M250 410C240 319 242 224 257 74M251 304C195 266 151 224 117 172M254 256C307 222 360 185 421 140M251 352C311 320 360 284 425 235"/>
- <path fill="url(#gold)" stroke-width="5" d="M245 232l28-88 23 13-11 34 42-13-71 105-3-43-31 13z"/>
- <path fill="url(#gold)" stroke-width="6" d="M170 82l20 35 27-27 25 33 27-34 24 33 27-31 22 37-29 24H195z"/>
- <path fill="none" stroke="#fff0b0" stroke-width="5" d="M185 117h138"/>
+<g stroke="url(#gold)" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+ <path fill="url(#leaf)" d="M247 428C165 394 80 325 91 222c7-66 49-117 118-151-9 59 5 99 39 126 3-73 34-137 92-178-10 72 1 122 36 154 33-25 65-42 106-49-31 47-42 85-38 132 5 77-44 139-118 166-34 12-59 12-79 6z"/>
+ <path fill="none" stroke="#b6c88a" stroke-width="5" d="M248 426C245 331 247 231 258 70M246 322C196 291 149 250 111 192M250 276C310 242 361 204 426 151M248 365C310 333 367 292 431 242"/>
+ <path fill="url(#gold)" stroke-width="5" d="M235 244l35-101 24 16-13 38 43-16-77 119-1-47-32 15z"/>
+ <path fill="url(#gold)" stroke-width="7" d="M260 91l-20 73h181l-22-73-35 40-35-48-32 49z"/>
+ <path fill="none" stroke="#ead9ad" stroke-width="5" d="M250 166h180"/>
 </g></svg>
