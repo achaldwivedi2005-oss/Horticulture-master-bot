@@ -1878,6 +1878,12 @@ def format_telegram_question_text(question):
     text = str(question.get("question") or question.get("text") or "Question").strip()
     rows = question.get("matching_rows") or []
     if not isinstance(rows, list) or not rows:
+        matching = extract_matching_structure(text)
+        if matching:
+            text = matching["question"]
+            rows = matching["matching_rows"]
+            question = {**question, **matching}
+    if not isinstance(rows, list) or not rows:
         return text
     left_title = escape_markdown(question.get("list1_title") or "List I")
     right_title = escape_markdown(question.get("list2_title") or "List II")
