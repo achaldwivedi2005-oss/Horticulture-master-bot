@@ -10204,14 +10204,14 @@ function showProfile(){navActive(3);let avatar=userPhoto?'<span class="prime-ava
 function createEffects(){let root=document.getElementById("snow");if(!root)return;root.innerHTML="";let fx=window.hmEffects||{stars:true};let reduceMotion=!!(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches);for(let i=0;i<26;i++){let f=document.createElement("i");f.className="flake";let size=3+Math.random()*4;f.style.width=size+"px";f.style.height=size+"px";f.style.left=Math.random()*100+"%";f.style.animationDuration=(7+Math.random()*10)+"s";f.style.animationDelay=(-Math.random()*15)+"s";f.style.opacity=reduceMotion?"0.45":String(.35+Math.random()*.55);if(reduceMotion){f.style.top=(Math.random()*95)+"%";f.style.animation="none";f.style.position="absolute"}root.appendChild(f)}if(!reduceMotion){for(let i=0;i<4;i++){let f=document.createElement("i");f.className="starflake";f.textContent="✦";f.style.left=Math.random()*100+"%";f.style.animationDuration=(9+Math.random()*10)+"s";f.style.animationDelay=(-Math.random()*14)+"s";f.style.opacity=String(.3+Math.random()*.6);root.appendChild(f)}for(let i=0;i<6;i++){let leaf=document.createElement("i");leaf.className="leaf-fall";leaf.textContent=["❧","🍃","❦"][i%3];leaf.style.left=Math.random()*100+"%";leaf.style.animationDuration=(13+Math.random()*12)+"s";leaf.style.animationDelay=(-Math.random()*18)+"s";leaf.style.fontSize=(12+Math.random()*9)+"px";root.appendChild(leaf)}}}
 async function loadAnnouncements(){try{let d=await api("/api/announcements"),a=d.announcements||[];let old=document.getElementById("announcementTicker");if(old)old.remove();if(!a.length)return;let el=document.createElement("div");el.id="announcementTicker";el.className="ticker";let msgs=a.map(x=>'<span>'+esc(x.message)+'</span>').join("");el.innerHTML='<span class="ticker-label">📢 NOTICE</span><div class="ticker-window"><div class="ticker-track">'+msgs+msgs+'</div></div>';document.querySelector(".top")?.after(el)}catch(e){}}
 setTimeout(hideSplash,12000);createEffects();loadHome();
-</script></body></html>'''
+</script><script src="/assets/handbook-series.js?v=20261212"></script></body></html>'''
 
             page_bytes = page.encode("utf-8")
             self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0"); self.send_header("Pragma", "no-cache"); self.send_header("Expires", "0"); self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https:; font-src 'self' data: https:"); self.send_header("Content-Length", str(len(page_bytes))); self.end_headers(); self.wfile.write(page_bytes)
             return
-        if path in ("/assets/miniapp_leaf_crown.png", "/assets/chess.js"):
+        if path in ("/assets/miniapp_leaf_crown.png", "/assets/chess.js", "/assets/handbook-series.js"):
             asset_name = path.rsplit("/", 1)[-1]
-            asset_filename = "miniapp_chess.js" if asset_name == "chess.js" else asset_name
+            asset_filename = "miniapp_chess.js" if asset_name == "chess.js" else ("miniapp_handbook_series.js" if asset_name == "handbook-series.js" else asset_name)
             asset_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), asset_filename)
             try:
                 if asset_name == "miniapp_leaf_crown.png":
@@ -10603,8 +10603,9 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=? AND status='running'",(aid,uid)).fetchone()
                 if not row: self._json(404,{"error":"attempt_unavailable"}); return
                 testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-            test=json.loads(testrow["data"]); safe=self._with_question_photo_urls([{k:v for k,v in q.items() if k not in ("correct","answer","answer_key")} for q in test.get("questions",[])], uid)
-            self._json(200,{"attempt_id":aid,"deadline":int(row["deadline_at"]),"answers":json.loads(row["answers_json"] or "{}"),"questions":safe}); return
+            test=json.loads(testrow["data"]); safe=self._with_question_photo_urls([{k:v for k,v in q.items() if k not in ("correct","answer","answer_key","explanation","book_reference","page_reference","reference_pages","source_title","source_date","source_reference","source_url")} for q in test.get("questions",[])], uid)
+            stored=json.loads(row["answers_json"] or "{}"); settings=stored.pop("__settings__",{}) if isinstance(stored.get("__settings__"),dict) else {}
+            self._json(200,{"attempt_id":aid,"deadline":int(row["deadline_at"]),"answers":stored,"questions":safe,"mode":settings.get("mode","exam"),"settings":settings}); return
         self._json(404, {"error":"not_found"})
 
     def do_POST(self):
@@ -10822,6 +10823,8 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(tid,)).fetchone()
                     if not row: self._json(404,{"error":"test_not_found"}); return
                     data=json.loads(row["data"] or "{}"); effective_duration=duration if duration is not None else int(data.get("duration_minutes",120) or 120); data.update({"title":title,"duration_minutes":effective_duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
+                    for meta_key in ("series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
+                        if meta_key in body: data[meta_key]=body.get(meta_key)
                     db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),str(int(time.time())),tid))
                 self._json(200,{"test_id":tid,"status":row["status"],"questions":len(data.get("questions",[]))}); return
             if not isinstance(questions,list) or not 1<=len(questions)<=500: self._json(400,{"error":"invalid_test_questions"}); return
@@ -10836,6 +10839,44 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 if book_edition: q["book_edition"]=book_edition
                 if chapter_tag: q["chapter_tag"]=chapter_tag
                 if source_tag: q["source_tag"]=source_tag
+            handbook_import=bool(body.get("is_handbook_series"))
+            handbook_group=str(body.get("series_group") or "")
+            handbook_set=body.get("set_number")
+            if handbook_import:
+                category_map={"Basic Horticulture":"General Horticulture","Pomology":"Fruit Science","Olericulture":"Vegetable Science"}
+                try: handbook_set=int(handbook_set)
+                except (TypeError,ValueError): self._json(400,{"error":"invalid_handbook_set_number"}); return
+                maximum={"Basic Horticulture":6,"Pomology":9,"Olericulture":8}.get(handbook_group,0)
+                expected_category=category_map.get(handbook_group)
+                if not expected_category or category!=expected_category or kind!="test_series" or handbook_set<1 or handbook_set>maximum:
+                    self._json(400,{"error":"invalid_handbook_series_group_or_set"}); return
+                should_be_public=(handbook_group=="Basic Horticulture" and handbook_set==1) or (handbook_group=="Pomology" and handbook_set==1)
+                expected_tier="public" if should_be_public else "premium"
+                if access_tier!=expected_tier:
+                    self._json(400,{"error":"invalid_handbook_access_tier","expected":expected_tier,"received":access_tier}); return
+                if body.get("strict_question_count") is not None:
+                    try: strict_count=int(body.get("strict_question_count"))
+                    except (TypeError,ValueError): self._json(400,{"error":"invalid_strict_question_count"}); return
+                    if strict_count!=len(questions) or strict_count!=60:
+                        self._json(400,{"error":"handbook_question_count_mismatch","expected":60,"received":len(questions)}); return
+                expected_families={"statement_combination":30,"case_based":9,"integrated_analysis":9,"assertion_reason":5,"matching":3,"sequence":1,"direct":3}
+                family_counts={}; seen_question_ids=set()
+                for qi,q in enumerate(questions):
+                    if not isinstance(q,dict) or not str(q.get("question") or q.get("text") or "").strip() or not isinstance(q.get("options"),list) or len(q.get("options",[]))!=4 or not isinstance(q.get("correct"),int) or isinstance(q.get("correct"),bool) or not 0<=q.get("correct",-1)<4 or not str(q.get("explanation") or "").strip():
+                        self._json(400,{"error":"invalid_handbook_question","question":qi+1}); return
+                    qid=str(q.get("question_id") or q.get("source_question_id") or q.get("id") or (handbook_group+"_S"+str(handbook_set)+"_Q"+str(qi+1)))
+                    if qid in seen_question_ids: self._json(400,{"error":"duplicate_handbook_question_id","question_id":qid}); return
+                    seen_question_ids.add(qid); q["id"]=qid; q["question_id"]=qid
+                    family=str(q.get("format_family") or "").strip()
+                    family_counts[family]=family_counts.get(family,0)+1
+                    official=q.get("source_type")=="official_statistics" or q.get("source_mode")=="official_statistics"
+                    if official:
+                        if not (q.get("source_reference") or q.get("source_url")) or not q.get("source_date"):
+                            self._json(400,{"error":"missing_official_source_reference","question":qi+1}); return
+                    elif not (q.get("book_reference") or q.get("book_tag")) or not (q.get("page_reference") or (isinstance(q.get("reference_pages"),list) and q.get("reference_pages"))):
+                        self._json(400,{"error":"missing_handbook_page_reference","question":qi+1}); return
+                if len(questions)==60 and family_counts!=expected_families:
+                    self._json(400,{"error":"invalid_handbook_question_mix","expected":expected_families,"received":family_counts}); return
             existing_questions=[]
             with self._db() as db:
                 for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
@@ -10846,11 +10887,14 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     except Exception: pass
             for qz in quizzes.values(): existing_questions.extend(qz.get("questions",[]))
             duplicate_skipped=0; unique_questions=[]
-            for q in questions:
-                duplicate,_,_=is_duplicate(q,existing_questions,threshold=0.90)
-                if duplicate: duplicate_skipped+=1
-                else:
-                    unique_questions.append(q); existing_questions.append(q)
+            if handbook_import:
+                unique_questions=list(questions)
+            else:
+                for q in questions:
+                    duplicate,_,_=is_duplicate(q,existing_questions,threshold=0.90)
+                    if duplicate: duplicate_skipped+=1
+                    else:
+                        unique_questions.append(q); existing_questions.append(q)
             questions=unique_questions
             if not questions: self._json(400,{"error":"all_questions_duplicate","duplicate_skipped":duplicate_skipped}); return
             for q in questions:
@@ -10868,13 +10912,22 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             data=existing_data
             data.update({"title":title,"questions":questions,"duration_minutes":duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
             data["marking"]={"correct":float(marking.get("correct",data.get("marking",{}).get("correct",4))),"incorrect":max(0,float(marking.get("incorrect",data.get("marking",{}).get("incorrect",1))))}
+            for meta_key in ("series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
+                if meta_key in body: data[meta_key]=body.get(meta_key)
+            data["question_count"]=len(questions)
             with self._db() as db:
                 if path.endswith("/update"):
                     db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),now,tid))
                     status="updated"
                 else:
-                    tid=uuid.uuid4().hex; status="draft"
-                    db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,'draft',?,?,?)",(tid,json.dumps(data,ensure_ascii=False),now,now))
+                    tid=str(body.get("test_id") or uuid.uuid4().hex)[:80]
+                    prior=db.execute("SELECT status FROM mock_tests WHERE test_id=?",(tid,)).fetchone()
+                    if prior:
+                        status=str(prior["status"] or "draft")
+                        db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),now,tid))
+                    else:
+                        status="draft"
+                        db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,'draft',?,?,?)",(tid,json.dumps(data,ensure_ascii=False),now,now))
             self._json(200 if path.endswith("/update") else 201,{"test_id":tid,"status":status,"questions":len(questions),"duplicate_skipped":duplicate_skipped,"book_tag":book_tag}); return
         if path == "/api/admin/miniapp-prime/activate":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
@@ -11100,6 +11153,9 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         if q.get("explanation"):
                             p=document.add_paragraph(); p.add_run("Explanation: ").bold=True; p.add_run(str(q["explanation"]))
                         if q.get("book_reference") or q.get("page_reference"): document.add_paragraph("Book reference: "+str(q.get("book_reference") or q.get("page_reference")))
+                        if q.get("reference_pages"): document.add_paragraph("Printed pages: "+", ".join(str(x) for x in q.get("reference_pages",[])))
+                        for meta_key,meta_label in (("topic","Topic"),("tag","Question tag"),("format_family","Question format"),("exam_level","Exam level"),("source_title","Official source"),("source_date","Source date"),("source_reference","Official source URL"),("source_note","Source note"),("photo","Question image reference")):
+                            if q.get(meta_key): document.add_paragraph(meta_label+": "+str(q[meta_key]))
                         for meta_key,meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
                             if q.get(meta_key): document.add_paragraph(meta_label+": "+str(q[meta_key]))
                     document.save(output); filename=safe_title+"_Question_Bank.docx"; mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -11407,43 +11463,87 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     if not (is_prime or self._is_admin(user)):
                         prior=db.execute("SELECT COUNT(*) AS n FROM mock_attempts WHERE uid=? AND test_id=?",(uid,test_id)).fetchone()
                         if int(prior["n"] or 0)>=1: self._json(403,{"error":"public_mock_attempt_used"}); return
-                questions=test.get("questions",[]); duration=max(1,min(600,int(test.get("duration_minutes",120))))
+                mode=str(body.get("mode","exam")).strip().lower()
+                if mode not in ("exam","practice"): self._json(400,{"error":"invalid_test_mode"}); return
+                all_questions=test.get("questions",[])
+                if not isinstance(all_questions,list) or not all_questions: self._json(400,{"error":"test_has_no_questions"}); return
+                handbook=bool(test.get("is_handbook_series"))
+                if handbook:
+                    try: requested_count=int(body.get("question_count",len(all_questions)))
+                    except (TypeError,ValueError): self._json(400,{"error":"invalid_question_count"}); return
+                    if requested_count not in (30,60) or requested_count>len(all_questions): self._json(400,{"error":"invalid_question_count","allowed":[30,60]}); return
+                    selected=list(all_questions) if requested_count==60 else random.sample(list(all_questions),30)
+                else:
+                    selected=list(all_questions)
+                for qi,q in enumerate(selected):
+                    if not q.get("id"): q["id"]=str(q.get("question_id") or q.get("source_question_id") or qi+1)
+                try:
+                    duration=int(body.get("duration_minutes",test.get("duration_minutes",120)))
+                    if duration<1 or duration>600: raise ValueError()
+                    base_marking=test.get("marking",{}) if isinstance(test.get("marking"),dict) else {}
+                    default_positive=4 if handbook else 1
+                    default_negative=1 if handbook else 0
+                    marking=body.get("marking") if isinstance(body.get("marking"),dict) else base_marking
+                    positive=float(marking.get("correct",base_marking.get("correct",default_positive)))
+                    negative=float(marking.get("incorrect",base_marking.get("incorrect",default_negative)))
+                    if not (0<=positive<=100 and 0<=negative<=100): raise ValueError()
+                except (TypeError,ValueError):
+                    self._json(400,{"error":"invalid_duration_or_marking"}); return
+                settings={"mode":mode,"marking":{"correct":positive,"incorrect":negative},"question_ids":[str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i) for i,q in enumerate(selected)],"question_count":len(selected),"handbook":handbook}
                 now=int(time.time()); attempt=uuid.uuid4().hex
-                db.execute("INSERT INTO mock_attempts(attempt_id,test_id,uid,started_at,deadline_at,status,answers_json) VALUES(?,?,?,?,?,'running','{}')",(attempt,test_id,uid,str(now),str(now+duration*60)))
-            safe=self._with_question_photo_urls([{k:v for k,v in q.items() if k not in ("correct","answer","answer_key")} for q in questions], uid)
-            self._json(201,{"attempt_id":attempt,"deadline":now+duration*60,"questions":safe}); return
+                db.execute("INSERT INTO mock_attempts(attempt_id,test_id,uid,started_at,deadline_at,status,answers_json) VALUES(?,?,?,?,?,'running',?)",(attempt,test_id,uid,str(now),str(now+duration*60),json.dumps({"__settings__":settings},ensure_ascii=False)))
+            private_fields=("correct","answer","answer_key","explanation","book_reference","page_reference","reference_pages","source_title","source_date","source_reference","source_url","source_type","source_mode","source_note")
+            safe_questions=[{k:v for k,v in q.items() if k not in private_fields} for q in selected]
+            safe=self._with_question_photo_urls(safe_questions, uid)
+            self._json(201,{"attempt_id":attempt,"deadline":now+duration*60,"questions":safe,"mode":mode,"question_count":len(selected)}); return
         if path in ("/api/mock/answer","/api/mock/submit"):
             aid=str(body.get("attempt_id",""))
             with self._db() as db:
                 row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=?",(aid,uid)).fetchone()
                 if not row or row["status"]!="running": self._json(404,{"error":"attempt_unavailable"}); return
-                answers=json.loads(row["answers_json"] or "{}")
+                saved=json.loads(row["answers_json"] or "{}")
+                settings=saved.get("__settings__",{}) if isinstance(saved.get("__settings__"),dict) else {}
+                answers={k:v for k,v in saved.items() if k!="__settings__"}
                 if path.endswith("answer"):
                     if int(time.time())>=int(row["deadline_at"]): path="/api/mock/submit"
                     else:
                         qid=str(body.get("question_id","")); answer=body.get("answer")
-                        testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone(); live_questions=json.loads(testrow["data"]).get("questions",[])
-                        valid_ids={str(q.get("id",i)):q for i,q in enumerate(live_questions)}
-                        if qid not in valid_ids or (answer is not None and not isinstance(answer,(int,list))): self._json(400,{"error":"invalid_answer"}); return
-                        options=valid_ids[qid].get("options",[]); choices=answer if isinstance(answer,list) else ([] if answer is None else [answer])
+                        testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
+                        live_questions=json.loads(testrow["data"]).get("questions",[])
+                        selected_ids=set(str(x) for x in settings.get("question_ids",[]))
+                        valid_ids={str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i):q for i,q in enumerate(live_questions)}
+                        if qid not in valid_ids or (selected_ids and qid not in selected_ids) or (answer is not None and not isinstance(answer,(int,list))): self._json(400,{"error":"invalid_answer"}); return
+                        q=valid_ids[qid]; options=q.get("options",[]); choices=answer if isinstance(answer,list) else ([] if answer is None else [answer])
                         if any(not isinstance(choice,int) or choice<0 or choice>=len(options) for choice in choices): self._json(400,{"error":"invalid_answer_option"}); return
                         answers[qid]=answer
-                        db.execute("UPDATE mock_attempts SET answers_json=? WHERE attempt_id=?",(json.dumps(answers),aid))
-                        self._json(200,{"saved":True,"deadline":int(row["deadline_at"])}); return
-                testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone(); test=json.loads(testrow["data"]); qs=test.get("questions",[]); marking=test.get("marking",{}); positive=float(marking.get("correct",1)); negative=float(marking.get("incorrect",0)); correct=attempted=0
+                        saved["__settings__"]=settings; saved.update(answers)
+                        db.execute("UPDATE mock_attempts SET answers_json=? WHERE attempt_id=?",(json.dumps(saved,ensure_ascii=False),aid))
+                        response={"saved":True,"deadline":int(row["deadline_at"])}
+                        if settings.get("mode")=="practice":
+                            expected=q.get("correct",0); expected_list=expected if isinstance(expected,list) else [expected]
+                            chosen=answer if isinstance(answer,list) else [answer]; correct=(set(chosen)==set(expected_list))
+                            answer_label=", ".join(chr(65+x) for x in expected if isinstance(x,int) and 0<=x<len(options)) if isinstance(expected,list) else (chr(65+expected) if isinstance(expected,int) and 0<=expected<len(options) else str(expected))
+                            response.update({"correct":correct,"correct_index":expected if isinstance(expected,int) else None,"correct_answer":answer_label,"explanation":q.get("explanation",""),"book_reference":q.get("book_reference",""),"page_reference":q.get("page_reference",""),"reference_pages":q.get("reference_pages",[]),"source_title":q.get("source_title",""),"source_date":q.get("source_date",""),"source_reference":q.get("source_reference") or q.get("source_url","")})
+                        self._json(200,response); return
+                testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
+                test=json.loads(testrow["data"]); all_qs=test.get("questions",[])
+                selected_ids=set(str(x) for x in settings.get("question_ids",[]))
+                qs=[q for i,q in enumerate(all_qs) if not selected_ids or str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i) in selected_ids]
+                marking=settings.get("marking") if isinstance(settings.get("marking"),dict) else test.get("marking",{})
+                positive=float(marking.get("correct",1)); negative=float(marking.get("incorrect",0)); correct=attempted=0; answer_review=[]
                 for i,q in enumerate(qs):
-                    qid=str(q.get("id",i)); ans=answers.get(qid)
-                    if ans is None: continue
-                    attempted+=1
-                    expected=q.get("correct",0)
-                    if isinstance(expected,list): ok=set(ans if isinstance(ans,list) else [ans])==set(expected)
-                    else: ok=ans==expected
-                    correct+=int(ok)
-                    if not ok:
-                        db.execute("INSERT INTO mock_error_bank(error_id,uid,test_id,attempt_id,question_id,question_json,user_answer,correct_answer,created_at) VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,uid,row["test_id"],aid,qid,json.dumps(q,ensure_ascii=False),json.dumps(ans,ensure_ascii=False),json.dumps(expected,ensure_ascii=False),str(int(time.time()))))
+                    qid=str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i); ans=answers.get(qid); expected=q.get("correct",0)
+                    expected_list=expected if isinstance(expected,list) else [expected]; chosen=ans if isinstance(ans,list) else ([] if ans is None else [ans])
+                    ok=(set(chosen)==set(expected_list)) if ans is not None else False
+                    if ans is not None:
+                        attempted+=1; correct+=int(ok)
+                        if not ok:
+                            db.execute("INSERT INTO mock_error_bank(error_id,uid,test_id,attempt_id,question_id,question_json,user_answer,correct_answer,created_at) VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,uid,row["test_id"],aid,qid,json.dumps(q,ensure_ascii=False),json.dumps(ans,ensure_ascii=False),json.dumps(expected,ensure_ascii=False),str(int(time.time()))))
+                    answer_label=", ".join(chr(65+x) for x in expected if isinstance(x,int) and 0<=x<len(q.get("options",[]))) if isinstance(expected,list) else (chr(65+expected) if isinstance(expected,int) and 0<=expected<len(q.get("options",[])) else str(expected))
+                    answer_review.append({"question":q.get("question") or q.get("text") or "","options":q.get("options",[]),"user_answer":ans,"is_correct":ok,"correct_index":expected if isinstance(expected,int) else None,"correct_answer":answer_label,"explanation":q.get("explanation",""),"book_reference":q.get("book_reference",""),"page_reference":q.get("page_reference",""),"reference_pages":q.get("reference_pages",[]),"source_title":q.get("source_title",""),"source_date":q.get("source_date",""),"source_reference":q.get("source_reference") or q.get("source_url",""),"source_note":q.get("source_note","")})
                 score=correct*positive-(attempted-correct)*negative; now=int(time.time())
-                result={"total":len(qs),"attempted":attempted,"correct":correct,"incorrect":attempted-correct,"unattempted":len(qs)-attempted,"score":score,"maximum":len(qs)*positive,"percentage":(100*score/(len(qs)*positive)) if qs and positive else 0,"time_taken":max(0,now-int(row["started_at"]))}
-                db.execute("UPDATE mock_attempts SET status='submitted',submitted_at=?,result_json=? WHERE attempt_id=? AND status='running'",(str(now),json.dumps(result),aid))
+                result={"total":len(qs),"attempted":attempted,"correct":correct,"incorrect":attempted-correct,"unattempted":len(qs)-attempted,"score":score,"maximum":len(qs)*positive,"percentage":(100*score/(len(qs)*positive)) if qs and positive else 0,"time_taken":max(0,now-int(row["started_at"])),"mode":settings.get("mode","exam"),"marking":{"correct":positive,"incorrect":negative},"answer_review":answer_review}
+                db.execute("UPDATE mock_attempts SET status='submitted',submitted_at=?,result_json=? WHERE attempt_id=? AND status='running'",(str(now),json.dumps(result,ensure_ascii=False),aid))
             self._record_study(uid,user,points=max(0,correct*10-(attempted-correct)*2),played=1)
             self._json(200,{"result":result}); return
         self._json(404,{"error":"not_found"})
