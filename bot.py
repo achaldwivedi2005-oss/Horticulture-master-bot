@@ -10683,7 +10683,9 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                                     correct=q.get("correct",q.get("answer",q.get("answer_key",0)))
                                     if isinstance(correct,str) and len(correct)==1 and correct.upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ": correct=ord(correct.upper())-65
                                     if not isinstance(correct,(int,list)): continue
-                                    mapped.append({"id":str(q.get("id",i)),"question":str(q.get("question") or q.get("text") or ""),"options":opts,"correct":correct,"explanation":str(q.get("explanation") or "")})
+                                    mapped_question={"id":str(q.get("id",i)),"question":str(q.get("question") or q.get("text") or ""),"options":opts,"correct":correct,"explanation":str(q.get("explanation") or "")}
+                                    mapped_question.update({key:q[key] for key in ("photo","photo_url","image_url","image","matching_rows","list1_title","list2_title","image_index","source_question_id") if key in q})
+                                    mapped.append(mapped_question)
                                 if not mapped: continue
                                 category=str(quiz.get("subject") or "General Horticulture")
                                 if category not in ("Fruit Science","Vegetable Science","General Horticulture"): category="General Horticulture"
@@ -10719,7 +10721,9 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                             correct=q.get("correct",q.get("answer",q.get("answer_key",0)))
                             if isinstance(correct,str) and len(correct)==1 and correct.upper() in "ABCD": correct=ord(correct.upper())-65
                             if not isinstance(correct,(int,list)): correct=0
-                            qs.append({"id":str(q.get("id",i)),"question":str(q.get("question") or q.get("text") or ""),"options":opts,"correct":correct,"explanation":str(q.get("explanation") or "")})
+                            mini_question={"id":str(q.get("id",i)),"question":str(q.get("question") or q.get("text") or ""),"options":opts,"correct":correct,"explanation":str(q.get("explanation") or "")}
+                            mini_question.update({key:q[key] for key in ("photo","photo_url","image_url","image","matching_rows","list1_title","list2_title","image_index","source_question_id") if key in q})
+                            qs.append(mini_question)
                         if not qs: continue
                         tid="botquiz_"+qid+"_s"+str(n)
                         data={"title":str(quiz.get("topic") or quiz.get("subject") or "My Quiz")+" · Set "+str(n),"questions":qs,"duration_minutes":120,"test_type":"test_series","series_category":category,"marking":{"correct":4,"incorrect":1},"source_quiz_id":qid,"is_locked":False,"prime_only":True,"batch_number":n}
