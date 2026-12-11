@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/miniapp-telegram-contact-v1
+      - feature/question-studio-dec2026
   pull_request:
     branches:
       - main
@@ -19,6 +20,8 @@ jobs:
           node-version: "20"
       - name: Check Python syntax
         run: python -m py_compile bot.py
+      - name: Check Handbook series module JavaScript
+        run: node --check public/handbook-series.js
       - name: Check embedded Mini App JavaScript
         run: |
           python - <<'PY'
