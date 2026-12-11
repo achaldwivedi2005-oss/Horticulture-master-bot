@@ -10603,8 +10603,10 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=? AND status='running'",(aid,uid)).fetchone()
                 if not row: self._json(404,{"error":"attempt_unavailable"}); return
                 testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-            test=json.loads(testrow["data"]); safe=self._with_question_photo_urls([{k:v for k,v in q.items() if k not in ("correct","answer","answer_key","explanation","book_reference","page_reference","reference_pages","source_title","source_date","source_reference","source_url")} for q in test.get("questions",[])], uid)
-            stored=json.loads(row["answers_json"] or "{}"); settings=stored.pop("__settings__",{}) if isinstance(stored.get("__settings__"),dict) else {}
+            test=json.loads(testrow["data"]); stored=json.loads(row["answers_json"] or "{}"); settings=stored.pop("__settings__",{}) if isinstance(stored.get("__settings__"),dict) else {}
+            selected_ids=set(str(x) for x in settings.get("question_ids",[]))
+            resume_questions=[q for i,q in enumerate(test.get("questions",[])) if not selected_ids or str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i) in selected_ids]
+            safe=self._with_question_photo_urls([{k:v for k,v in q.items() if k not in ("correct","answer","answer_key","explanation","book_reference","page_reference","reference_pages","source_title","source_date","source_reference","source_url")} for q in resume_questions], uid)
             self._json(200,{"attempt_id":aid,"deadline":int(row["deadline_at"]),"answers":stored,"questions":safe,"mode":settings.get("mode","exam"),"settings":settings}); return
         self._json(404, {"error":"not_found"})
 
