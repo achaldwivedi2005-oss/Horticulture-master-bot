@@ -108,8 +108,9 @@ Answer: D
         q = parse_question_text(raw)["questions"][0]
         self.assertEqual(len(q["options"]), 4)
         self.assertEqual(q["correct"], 3)
-        self.assertIn("Gladiolus", q["question"])
-        self.assertIn("Caryophyllaceae", q["question"])
+        self.assertEqual(q["matching_rows"][0]["left"], "Gladiolus")
+        self.assertEqual(q["matching_rows"][0]["right"], "Iridaceae")
+        self.assertEqual(q["matching_rows"][1]["right"], "Asteraceae")
 
     def test_four_statement_lines_remain_in_question_stem(self):
         raw = """Q2. Consider the following statements:
@@ -192,9 +193,58 @@ Explanation: Matching rationale.
         q = parse_question_text(raw)["questions"][0]
         self.assertEqual(len(q["options"]), 4)
         self.assertEqual(q["options"][0], "A-1, B-2, C-3, D-4")
-        self.assertIn("Arka Mridula", q["question"])
-        self.assertIn("Kamsari", q["question"])
+        self.assertEqual(q["matching_rows"][0]["left"], "Arka Mridula")
+        self.assertEqual(q["matching_rows"][0]["right"], "Kamsari x Purple Local")
         self.assertIn("Matching rationale", q["explanation"])
+
+
+    def test_vertical_matching_fruit_lists_are_structured_side_by_side(self):
+        raw = """Q5. Match the fruit crops in List I with their botanical fruit types in List II.
+List I: Fruit List II: Fruit type
+A. Apple
+B. Orange
+C. Pineapple
+D. Strawberry
+1. Hesperidium
+2. Pome
+3. Sorosis
+4. Aggregate accessory fruit
+Select the correct answer:
+A) A-2, B-1, C-3, D-4
+B) A-1, B-2, C-4, D-3
+C) A-3, B-4, C-1, D-2
+D) A-4, B-3, C-2, D-1
+Answer: A
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(len(q["options"]), 4)
+        self.assertEqual(q["correct"], 0)
+        self.assertEqual(q["matching_rows"][0], {
+            "left_marker": "A", "left": "Apple",
+            "right_marker": "1", "right": "Hesperidium",
+        })
+        self.assertEqual(q["matching_rows"][3]["right"], "Aggregate accessory fruit")
+        self.assertEqual(q["list1_title"], "List I: Fruit")
+        self.assertEqual(q["list2_title"], "List II: Fruit type")
+
+    def test_upload_parser_can_keep_duplicate_questions_from_source(self):
+        raw = """Q1. Which crop is called the king of fruits?
+A) Apple
+B) Mango
+C) Guava
+D) Banana
+Answer: B
+
+Q2. Which crop is called the king of fruits?
+A) Apple
+B) Mango
+C) Guava
+D) Banana
+Answer: B
+"""
+        result = parse_question_text(raw, deduplicate=False)
+        self.assertEqual(result["parsed"], 2)
+        self.assertEqual(len(result["questions"]), 2)
 
     def test_missing_answer_never_defaults_to_option_a(self):
         raw = """Q2. Which crop?

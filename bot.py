@@ -34,6 +34,7 @@ import copy
 import socket
 import struct
 import hashlib
+import hmac
 import logging
 import datetime
 import unicodedata
@@ -60,7 +61,7 @@ from telegram.request import HTTPXRequest
 
 from question_studio import (
     parse_question_text, extract_pdf_text, extract_docx_text,
-    build_generation_prompt, validate_generated_questions, is_duplicate,
+    build_generation_prompt, validate_generated_questions, is_duplicate, extract_matching_structure,
     BulkQuestionEditError, prepare_bulk_question_updates,
 )
 
@@ -1754,6 +1755,9 @@ def parse_question(block):
                         options[-1] += " " + line
     question = "\n".join(q_lines).strip()
     question = re.sub(r"^(?:q|question|que)?\.?\s*\d+\s*[\.\:\-\)]?\s*", "", question, flags=re.I).strip()
+    matching_data = extract_matching_structure(question)
+    if matching_data:
+        question = matching_data["question"]
     question, options, answer_idx = normalize_matching_question(question, options, answer_idx)
     if len(options) > 10:
         options = options[:10]
@@ -1763,6 +1767,8 @@ def parse_question(block):
     if answer_idx == -1 or answer_idx >= len(options):
         answer_idx = 0
     result = {"question": question, "options": options, "correct": answer_idx, "explanation": explanation}
+    if matching_data:
+        result.update({key: matching_data[key] for key in ("matching_rows", "list1_title", "list2_title")})
     if question_tag:
         if question_tag_type == "book": result["book_tag"] = question_tag
         elif question_tag_type == "chapter": result["chapter_tag"] = question_tag
@@ -1845,20 +1851,13 @@ def parse_many(text):
         if len(cand) > len(best):
             best = cand
 
-    # Deduplicate consecutive identical questions
-    deduped = []
-    seen = set()
-    for q in best:
-        key = (q["question"][:80].lower(), tuple(o[:40].lower() for o in q["options"][:4]))
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(q)
+    # Keep every question from the uploaded source, including repeated entries.
+    deduped = best
 
     # Prefer the source-aware parser when it finds at least as many questions and
     # resolves more answers (including separate answer-key tables and colored DOCX options).
     try:
-        structured = parse_question_text(text)
+        structured = parse_question_text(text, deduplicate=False)
         structured_questions = structured.get("questions", [])
         structured_answered = sum(1 for q in structured_questions if "correct" in q and not q.get("answer_missing"))
         legacy_answered = sum(1 for q in deduped if "correct" in q and not q.get("answer_missing"))
@@ -1872,6 +1871,26 @@ def parse_many(text):
     except Exception:
         logger.exception("Source-aware question parser fallback failed")
     return deduped
+
+
+def format_telegram_question_text(question):
+    """Format matching rows with bold list markers and a divider after each row."""
+    text = str(question.get("question") or question.get("text") or "Question").strip()
+    rows = question.get("matching_rows") or []
+    if not isinstance(rows, list) or not rows:
+        return text
+    left_title = escape_markdown(question.get("list1_title") or "List I")
+    right_title = escape_markdown(question.get("list2_title") or "List II")
+    lines = [f"*{left_title}*  |  *{right_title}*"]
+    for index, row in enumerate(rows):
+        left_marker = str(row.get("left_marker") or chr(65 + index))
+        right_marker = str(row.get("right_marker") or (index + 1))
+        left_value = escape_markdown(row.get("left") or row.get("list1") or "")
+        right_value = escape_markdown(row.get("right") or row.get("list2") or "")
+        lines.append(f"*{left_marker}.* {left_value}  |  *{right_marker}.* {right_value}")
+        lines.append("────────────────────────")
+    return text + "\n\n" + "\n".join(lines)
+
 
 def build_question_photo_caption(question, caption):
     """Add readable attribution for web-sourced quiz images without breaking Telegram Markdown."""
@@ -4572,28 +4591,8 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         qs=[q for q in qs if not q.get("answer_missing") and isinstance(q.get("correct"),int)]
         if missing_answer_count:
             await message.reply_text(f"⚠️ {missing_answer_count} question(s) were skipped because the correct answer was missing or unclear. No default option was assigned.")
+        # Bulk uploads skip cross-library duplicate scans for faster imports.
         duplicate_count=0
-        if st["mode"] in ("questions","append_q"):
-            existing_questions=[]
-            for existing_quiz in quizzes.values(): existing_questions.extend(existing_quiz.get("questions",[]))
-            try:
-                with connect_database() as db:
-                    for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
-                        try: existing_questions.append(json.loads(row[0] or "{}"))
-                        except Exception: pass
-                    for row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC").fetchall():
-                        try: existing_questions.extend(json.loads(row[0] or "{}").get("questions",[]))
-                        except Exception: pass
-            except Exception:
-                logger.exception("Question upload duplicate check failed")
-            unique=[]
-            for candidate in qs:
-                duplicate,_,_=is_duplicate(candidate,existing_questions,threshold=0.90)
-                if duplicate:
-                    duplicate_count+=1
-                else:
-                    unique.append(candidate); existing_questions.append(candidate)
-            qs=unique
         if not qs:
             m = await message.reply_text("❌ *No new usable questions.* Add clear answers or remove repeated questions and try again.", parse_mode="Markdown")
             track_msg(uid, m.message_id)
@@ -4813,7 +4812,7 @@ async def send_group_question(sid, context):
         if correct < 0 or correct >= len(options):
             correct = 0
 
-        qtext = str(q.get("question", "Question")).strip()
+        qtext = format_telegram_question_text(q)
         tag_line = f"✨ 🏷 ❰ {q['tag']} ❱ ✨\n" if q.get("tag") else ""
         tagged_text = tag_line + qtext
         # Telegram poll question max ~300 chars
@@ -4822,6 +4821,7 @@ async def send_group_question(sid, context):
             q.get("photo") or
             len(poll_question) > 280 or
             "\n" in qtext or
+            bool(q.get("matching_rows")) or
             len(qtext) > 180
         )
         if needs_separate:
@@ -6374,7 +6374,7 @@ async def send_direct_polls_task(chat_id, quiz_id, context):
             break
         session["question_start"] = time.time()
         tag_line = f"✨ 🏷 ❰ {q['tag']} ❱ ✨\n" if q.get("tag") else ""
-        tagged_question = tag_line + q["question"]
+        tagged_question = tag_line + format_telegram_question_text(q)
         poll_question = f"Q{idx + 1}/{len(questions)}: {tagged_question}"
         needs_separate_msg = q.get("photo") or len(poll_question) > 250 or '\n' in q['question'] or len(q['question']) > 200
         if needs_separate_msg:
@@ -9551,7 +9551,7 @@ def validate_init_data(raw, bot_token, max_age=86400):
 
 def _parse_practice_question_text(raw_text):
     """Shared robust parser for numbered PDF, Word and manual question layouts."""
-    return parse_question_text(raw_text).get("questions", [])
+    return parse_question_text(raw_text, deduplicate=False).get("questions", [])
 
 
 
@@ -9613,6 +9613,83 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             db.row_factory = sqlite3.Row
         return db
 
+    def _question_photo_url(self, photo):
+        value = str(photo or "").strip()
+        if not value:
+            return ""
+        if value.startswith(("https://", "http://")):
+            return value
+        if not self.bot_token:
+            return ""
+        expires = int(time.time()) + 3600
+        signature = hmac.new(self.bot_token.encode(), f"{value}:{expires}".encode(), hashlib.sha256).hexdigest()
+        base = os.getenv("MINIAPP_API_PUBLIC_URL", "").strip().rstrip("/")
+        if not base:
+            host = str(self.headers.get("Host") or "").strip()
+            proto = str(self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip()
+            if not proto:
+                proto = "https" if host.endswith(".onrender.com") else "http"
+            if host:
+                base = f"{proto}://{host}"
+        if not base:
+            return ""
+        query = urllib.parse.urlencode({"file_id": value, "expires": expires, "sig": signature})
+        return base + "/api/question-image?" + query
+
+    def _decorate_question(self, question):
+        if not isinstance(question, dict):
+            return question
+        item = dict(question)
+        if not item.get("matching_rows"):
+            matching = extract_matching_structure(str(item.get("question") or item.get("text") or ""))
+            if matching:
+                item["question"] = matching["question"]
+                item.update({key: matching[key] for key in ("matching_rows", "list1_title", "list2_title")})
+        photo = item.get("photo") or item.get("image_url") or item.get("image")
+        if photo and not item.get("photo_url"):
+            item["photo_url"] = self._question_photo_url(photo)
+        return item
+
+    def _serve_question_image(self):
+        params = urllib.parse.parse_qs(urlparse(self.path).query)
+        file_id = str((params.get("file_id") or [""])[0])
+        expires_text = str((params.get("expires") or [""])[0])
+        supplied = str((params.get("sig") or [""])[0])
+        if not self.bot_token or not file_id or len(file_id) > 1024 or not expires_text.isdigit():
+            self._json(403, {"error": "invalid_image_signature"}); return
+        expires = int(expires_text)
+        now = int(time.time())
+        expected = hmac.new(self.bot_token.encode(), f"{file_id}:{expires}".encode(), hashlib.sha256).hexdigest()
+        if expires < now or expires > now + 3700 or not hmac.compare_digest(supplied, expected):
+            self._json(403, {"error": "invalid_or_expired_image_signature"}); return
+        try:
+            query = urllib.parse.urlencode({"file_id": file_id})
+            get_file_url = f"https://api.telegram.org/bot{self.bot_token}/getFile?{query}"
+            with urllib.request.urlopen(get_file_url, timeout=8) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            if not payload.get("ok"):
+                self._json(404, {"error": "telegram_image_not_found"}); return
+            file_path = str((payload.get("result") or {}).get("file_path") or "")
+            if not file_path or ".." in file_path.split("/"):
+                self._json(404, {"error": "telegram_image_not_found"}); return
+            image_url = f"https://api.telegram.org/file/bot{self.bot_token}/{file_path}"
+            with urllib.request.urlopen(image_url, timeout=10) as response:
+                content_type = str(response.headers.get("Content-Type") or "image/jpeg").split(";")[0].lower()
+                image_data = response.read(8 * 1024 * 1024 + 1)
+            if not content_type.startswith("image/") or len(image_data) > 8 * 1024 * 1024:
+                self._json(415, {"error": "unsupported_or_large_image"}); return
+            self.send_response(200)
+            self._cors_headers()
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "private, max-age=1800")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Length", str(len(image_data)))
+            self.end_headers()
+            self.wfile.write(image_data)
+        except Exception as exc:
+            logger.warning("Question image proxy failed: %s", exc.__class__.__name__)
+            self._json(502, {"error": "question_image_unavailable"})
+
     def _user(self):
         raw = self.headers.get("X-Telegram-Init-Data", "")
         user = validate_init_data(raw, self.bot_token)
@@ -9646,6 +9723,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if path == "/api/question-image":
+            self._serve_question_image()
+            return
         if path in ("/", "/app"):
             page = r'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#07140f"><title>Horticulture Master</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -10152,7 +10232,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 except Exception: q={}
                 q.update({"id":x["question_id"],"topic":x["topic"],"exam":x["exam"],"year":x["year"],"is_golden":bool(x["is_golden"])})
                 if qtype=="origin": q["question"]=q.get("question") or ("What is the centre of origin of "+str(q.get("crop","this crop"))+"?")
-                items.append(q)
+                items.append(self._decorate_question(q))
             self._json(200,{"questions":items,"total":len(items)}); return
         if path == "/api/mock/review":
             with self._db() as db:
@@ -10253,7 +10333,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=? AND status='running'",(aid,uid)).fetchone()
                 if not row: self._json(404,{"error":"attempt_unavailable"}); return
                 testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-            test=json.loads(testrow["data"]); safe=[{k:v for k,v in q.items() if k not in ("correct","answer","answer_key")} for q in test.get("questions",[])]
+            test=json.loads(testrow["data"]); safe=[self._decorate_question({k:v for k,v in q.items() if k not in ("correct","answer","answer_key")}) for q in test.get("questions",[])]
             self._json(200,{"attempt_id":aid,"deadline":int(row["deadline_at"]),"answers":json.loads(row["answers_json"] or "{}"),"questions":safe}); return
         self._json(404, {"error":"not_found"})
 
@@ -10486,23 +10566,8 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 if book_edition: q["book_edition"]=book_edition
                 if chapter_tag: q["chapter_tag"]=chapter_tag
                 if source_tag: q["source_tag"]=source_tag
-            existing_questions=[]
-            with self._db() as db:
-                for row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
-                    try: existing_questions.append(json.loads(row["question_json"] or "{}"))
-                    except Exception: pass
-                for row in db.execute("SELECT test_id,data FROM mock_tests WHERE test_id<>? ORDER BY updated_at DESC",(str(body.get("test_id","")),)).fetchall():
-                    try: existing_questions.extend(json.loads(row["data"] or "{}").get("questions",[]))
-                    except Exception: pass
-            for qz in quizzes.values(): existing_questions.extend(qz.get("questions",[]))
-            duplicate_skipped=0; unique_questions=[]
-            for q in questions:
-                duplicate,_,_=is_duplicate(q,existing_questions,threshold=0.90)
-                if duplicate: duplicate_skipped+=1
-                else:
-                    unique_questions.append(q); existing_questions.append(q)
-            questions=unique_questions
-            if not questions: self._json(400,{"error":"all_questions_duplicate","duplicate_skipped":duplicate_skipped}); return
+            # Uploaded mock-test questions are accepted as supplied; skip the cross-library scan.
+            duplicate_skipped=0
             for q in questions:
                 if not isinstance(q,dict) or not isinstance(q.get("options"),list) or len(q.get("options",[]))<2 or not isinstance(q.get("correct"),(int,list)): self._json(400,{"error":"invalid_question"}); return
                 if isinstance(q.get("correct"),int) and not 0<=q["correct"]<len(q["options"]): self._json(400,{"error":"invalid_answer_index"}); return
@@ -10966,15 +11031,6 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             usage_categories=sorted({str(x).strip().lower() for x in usage_categories if str(x).strip().lower() in allowed_usage})
             if not usage_categories: usage_categories=["question_bank"]
             with self._db() as db:
-                existing=[]
-                for existing_row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
-                    try: existing.append(json.loads(existing_row["question_json"] or "{}"))
-                    except Exception: pass
-                for existing_quiz in quizzes.values():
-                    existing.extend(existing_quiz.get("questions",[]))
-                for test_row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC").fetchall():
-                    try: existing.extend(json.loads(test_row["data"] or "{}").get("questions",[]))
-                    except Exception: pass
                 for q in qs:
                     if not isinstance(q,dict) or not (q.get("question") or q.get("text") or q.get("front") or (qtype=="origin" and q.get("crop") and q.get("origin"))):
                         continue
@@ -10990,14 +11046,9 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     if chapter_tag: q["chapter_tag"]=chapter_tag
                     if source_tag: q["source_tag"]=source_tag
                     q["usage_categories"]=usage_categories
-                    duplicate, duplicate_ref, duplicate_score = is_duplicate(q, existing, threshold=0.90)
-                    if duplicate:
-                        duplicate_skipped+=1
-                        continue
                     if qtype=="origin" and not (q.get("crop") and q.get("origin")): continue
                     db.execute("INSERT INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,topic,exam or None,int(year) if year not in (None,"") else None,qtype,json.dumps(q,ensure_ascii=False),now,tier,mark_golden))
                     saved+=1
-                    existing.append(q)
             self._json(201,{"saved":saved,"topic":topic,"question_type":qtype,"access_tier":tier,"is_golden":bool(mark_golden),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"parsed_count":len(qs),"book_tag":book_tag,"chapter_tag":chapter_tag,"usage_categories":usage_categories}); return
         if path == "/api/practice/complete":
             try:
@@ -11045,7 +11096,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 questions=test.get("questions",[]); duration=max(1,min(600,int(test.get("duration_minutes",120))))
                 now=int(time.time()); attempt=uuid.uuid4().hex
                 db.execute("INSERT INTO mock_attempts(attempt_id,test_id,uid,started_at,deadline_at,status,answers_json) VALUES(?,?,?,?,?,'running','{}')",(attempt,test_id,uid,str(now),str(now+duration*60)))
-            safe=[{k:v for k,v in q.items() if k not in ("correct","answer","answer_key")} for q in questions]
+            safe=[self._decorate_question({k:v for k,v in q.items() if k not in ("correct","answer","answer_key")}) for q in questions]
             self._json(201,{"attempt_id":attempt,"deadline":now+duration*60,"questions":safe}); return
         if path in ("/api/mock/answer","/api/mock/submit"):
             aid=str(body.get("attempt_id",""))

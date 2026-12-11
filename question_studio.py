@@ -100,6 +100,69 @@ def _is_statement_answer_choice(line: str, option_text: str) -> bool:
     return bool(re.match(r"^\s*(?:both statements|only\s+[1-4]|all\s+(?:the\s+)?(?:four|above)|statement\s+[1-4])\b", option_text, re.I))
 
 
+
+def extract_matching_structure(question: str | list[str]) -> dict[str, Any] | None:
+    """Extract parallel List-I/List-II rows from vertical or flattened text."""
+    raw = "\n".join(question) if isinstance(question, list) else str(question or "")
+    if not re.search(r"\bmatch\b", raw, re.I) or not re.search(r"\blist\s*[- ]?i\b", raw, re.I):
+        return None
+    expanded = raw.replace("\r\n", "\n").replace("\r", "\n")
+    if "\n" not in expanded:
+        expanded = re.sub(r"\s+([A-D])[.)]\s+", r"\n\1. ", expanded)
+        expanded = re.sub(r"\s+((?:IV|III|II|I|V|[1-5]))[.)]\s+", r"\n\1. ", expanded)
+    left_rows: list[tuple[str, str]] = []
+    right_rows: list[tuple[str, str]] = []
+    stem_lines: list[str] = []
+    left_title, right_title = "List I", "List II"
+    for raw_line in expanded.splitlines():
+        line = _clean_line(raw_line)
+        if not line:
+            continue
+        both_titles = re.match(r"^List\s*[- ]?I\s*[:.\-]?\s*(.*?)\s+List\s*[- ]?II\s*[:.\-]?\s*(.*?)$", line, re.I)
+        if both_titles:
+            if both_titles.group(1).strip():
+                left_title += ": " + both_titles.group(1).strip()
+            if both_titles.group(2).strip():
+                right_title += ": " + both_titles.group(2).strip()
+            continue
+        left_heading = re.match(r"^List\s*[- ]?I\s*[:.\-]?\s*(.*?)$", line, re.I)
+        if left_heading:
+            if left_heading.group(1).strip():
+                left_title += ": " + left_heading.group(1).strip()
+            continue
+        right_heading = re.match(r"^List\s*[- ]?II\s*[:.\-]?\s*(.*?)$", line, re.I)
+        if right_heading:
+            if right_heading.group(1).strip():
+                right_title += ": " + right_heading.group(1).strip()
+            continue
+        combined = re.match(r"^([A-D])[.)]\s*(.+?)\s+((?:IV|III|II|I|V|[1-5]))[.)]\s*(.+)$", line, re.I)
+        if combined:
+            left_rows.append((combined.group(1).upper(), combined.group(2).strip()))
+            right_rows.append((combined.group(3).upper(), combined.group(4).strip()))
+            continue
+        left = re.match(r"^([A-D])[.)]\s*(.+)$", line, re.I)
+        if left:
+            left_rows.append((left.group(1).upper(), left.group(2).strip()))
+            continue
+        right = re.match(r"^(?:\(([1-5]|IV|III|II|I|V)\)|([1-5]|IV|III|II|I|V)[).])\s*(.+)$", line, re.I)
+        if right:
+            right_rows.append(((right.group(1) or right.group(2)).upper(), right.group(3).strip()))
+            continue
+        stem_lines.append(line)
+    if len(left_rows) < 2 or len(left_rows) != len(right_rows):
+        return None
+    return {
+        "question": _clean_line(" ".join(stem_lines)),
+        "matching_rows": [
+            {"left_marker": left_rows[i][0], "left": left_rows[i][1],
+             "right_marker": right_rows[i][0], "right": right_rows[i][1]}
+            for i in range(len(left_rows))
+        ],
+        "list1_title": left_title,
+        "list2_title": right_title,
+    }
+
+
 def parse_question_block(lines: list[str], question_number: int | None = None) -> dict[str, Any] | None:
     question_lines: list[str] = []
     options: list[str] = []
@@ -109,6 +172,7 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
     in_explanation = False
     section_mode: str | None = None
     section_mode_done = False
+    matching_question = any(re.search(r"\bmatch\b", _clean_line(value), re.I) for value in lines[:3])
 
     # In both ICAR PDF layouts, lettered List-I / statement rows can precede
     # a separate "Choose the correct answer" line. Treat those rows as stem
@@ -169,6 +233,7 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
             head = " ".join(question_lines).lower()
             if re.search(r"\bmatch\b", head):
                 section_mode = "match"
+                matching_question = True
             elif re.search(r"\bstatements?\b|consider the following", head):
                 section_mode = "statements"
         if section_mode and instruction_pattern.search(line):
@@ -212,7 +277,8 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
         else:
             question_lines.append(line)
 
-    question = _clean_line(" ".join(question_lines))
+    matching_data = extract_matching_structure(question_lines) if matching_question else None
+    question = matching_data["question"] if matching_data else _clean_line(" ".join(question_lines))
     question = re.sub(r"^(?:Q(?:uestion)?\s*\.?\s*)?\d{1,4}\s*[).:-]\s*", "", question, flags=re.I)
     options = [_clean_line(re.sub(r"[✓✔☑✅]", "", item)) for item in options]
     options = [item for item in options if item]
@@ -225,6 +291,8 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
         "options": options,
         "explanation": _clean_line(" ".join(explanation_lines)),
     }
+    if matching_data:
+        item.update({key: matching_data[key] for key in ("matching_rows", "list1_title", "list2_title")})
     if question_number is not None:
         item["source_number"] = question_number
     if source_id:
@@ -250,7 +318,7 @@ def _parse_answer_key(key_text: str) -> dict[int, int]:
     return answer_map
 
 
-def parse_question_text(raw_text: str) -> dict[str, Any]:
+def parse_question_text(raw_text: str, deduplicate: bool = True) -> dict[str, Any]:
     raw_text = str(raw_text or "")
     answer_key: dict[int, int] = {}
     key_marker = re.search(r"(?im)^\s*ANSWER\s+KEY\s*$", raw_text)
@@ -267,14 +335,17 @@ def parse_question_text(raw_text: str) -> dict[str, Any]:
                 item["correct"] = answer_key[number]
                 item.pop("answer_missing", None)
             parsed.append(item)
-    # Exact duplicate removal while preserving source order and original IDs.
-    seen: set[str] = set()
-    unique = []
-    for item in parsed:
-        key = question_fingerprint(item)
-        if key not in seen:
-            seen.add(key)
-            unique.append(item)
+    # Upload callers can preserve repeated source items; the default remains cleaned.
+    if deduplicate:
+        seen: set[str] = set()
+        unique = []
+        for item in parsed:
+            key = question_fingerprint(item)
+            if key not in seen:
+                seen.add(key)
+                unique.append(item)
+    else:
+        unique = parsed
     return {"questions": unique, "detected_blocks": len(blocks), "parsed": len(unique),
             "missing_answers": sum(bool(q.get("answer_missing")) for q in unique),
             "answer_key_entries": len(answer_key)}
