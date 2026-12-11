@@ -6539,14 +6539,14 @@ async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = "📂 *BROWSE BY CATEGORY*\n\n👇 Select a Subject/Category:"
     await target.edit_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
 
-async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE, _data_override=None):
     global needs_save, system_data
     query = update.callback_query
     await query.answer()
     uid = query.from_user.id
     if await is_banned(uid):
         return
-    data = query.data or ""
+    data = _data_override if _data_override is not None else (query.data or "")
     guest_prime_keys = {item[0] for _, items in PRIME_FEATURE_GROUPS.values() for item in items}
     guest_free_keys = {"show_profile", "student_report_card", "my_quiz_export", "question_of_day", "qod_profile", "show_invite", "referral_lb"}
     if data in guest_prime_keys and data not in guest_free_keys and uid != ADMIN_ID and uid not in approved_users and not await is_premium(uid):
@@ -7333,8 +7333,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         _, event, key = data.split("|", 2)
         animation_settings()["assignments"][event] = "" if key == "-" else key
         needs_save = True
-        query.data = "anim_assign"
-        await callback_handler(update, context)
+        await callback_handler(update, context, "anim_assign")
         return
 
     if data == "public_menu_manage":
@@ -7369,8 +7368,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             selected.add(key)
         system_data["public_menu_buttons"] = sorted(selected)
         needs_save = True
-        query.data = "public_menu_manage"
-        await callback_handler(update, context)
+        await callback_handler(update, context, "public_menu_manage")
         return
 
     if data == "public_menu_all":
@@ -7378,8 +7376,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         system_data["public_menu_buttons"] = [key for key, _ in PUBLIC_MENU_CHOICES]
         needs_save = True
-        query.data = "public_menu_manage"
-        await callback_handler(update, context)
+        await callback_handler(update, context, "public_menu_manage")
         return
 
     if data == "public_menu_default":
@@ -7391,8 +7388,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "buy_prime_stars", "stars_packages", "public_menu", "channel_link", "group_link",
             "admin_contact", "private_locked", "mainmenu"]
         needs_save = True
-        query.data = "public_menu_manage"
-        await callback_handler(update, context)
+        await callback_handler(update, context, "public_menu_manage")
         return
 
     if data == "admin_menu_manage":
@@ -7425,16 +7421,14 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             selected.add(key)
         system_data["admin_main_menu_buttons"] = [item for item, _ in ADMIN_MENU_CHOICES if item in selected]
         needs_save = True
-        query.data = "admin_menu_manage"
-        await callback_handler(update, context)
+        await callback_handler(update, context, "admin_menu_manage")
         return
 
     if data == "admin_menu_default":
         if uid != ADMIN_ID or query.message.chat.type != "private": return
         system_data["admin_main_menu_buttons"] = [key for key, _ in ADMIN_MENU_CHOICES]
         needs_save = True
-        query.data = "admin_menu_manage"
-        await callback_handler(update, context)
+        await callback_handler(update, context, "admin_menu_manage")
         return
 
     if data == "admin_other_menu":
@@ -7557,15 +7551,13 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parts = cfg.get("part_ids", [])
         try: part_id = parts[int(part_number)]
         except (ValueError, IndexError): return
-        query.data = f"share|{part_id}"
-        await callback_handler(update, context)
+        await callback_handler(update, context, f"share|{part_id}")
         return
 
     if data.startswith("split_start|"):
         if uid != ADMIN_ID: return
         split_id = data.split("|", 1)[1]
-        query.data = f"split_share|{split_id}|0"
-        await callback_handler(update, context)
+        await callback_handler(update, context, f"split_share|{split_id}|0")
         return
 
     if data.startswith("split_toggle_auto|"):
@@ -7575,8 +7567,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if cfg:
             cfg["auto_continue"] = not bool(cfg.get("auto_continue", False))
             needs_save = True
-            query.data = f"split_view|{split_id}"
-            await callback_handler(update, context)
+            await callback_handler(update, context, f"split_view|{split_id}")
         return
 
     if data.startswith("split_countdown|"):
@@ -7595,8 +7586,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         cfg = system_data.get("quiz_splits", {}).get(split_id)
         if cfg:
             cfg["countdown_seconds"] = int(seconds); needs_save = True
-            query.data = f"split_view|{split_id}"
-            await callback_handler(update, context)
+            await callback_handler(update, context, f"split_view|{split_id}")
         return
 
     if data.startswith("split_delete_confirm|"):
@@ -7639,8 +7629,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             values = get_document_settings()["types"][doc_type]
             values[field] = not bool(values.get(field, True))
             needs_save = True
-            query.data = f"doc_type|{doc_type}"
-            await callback_handler(update, context)
+            await callback_handler(update, context, f"doc_type|{doc_type}")
             return
         creation[uid] = {"mode": "wait_document_setting", "document_type": doc_type, "document_field": field}
         await query.edit_message_text(f"Send the new value for {field}. Send '-' to clear optional text fields.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Cancel", callback_data=f"doc_type|{doc_type}")]]))
@@ -7678,8 +7667,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             get_document_settings()["assets"][slot] = ""
         get_document_settings().setdefault("asset_data", {}).pop(slot, None)
         needs_save = True
-        query.data = "doc_assets"
-        await callback_handler(update, context)
+        await callback_handler(update, context, "doc_assets")
         return
 
     if data == "doc_links":
@@ -7705,8 +7693,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             needs_save = True
         except (ValueError, IndexError):
             pass
-        query.data = "doc_links"
-        await callback_handler(update, context)
+        await callback_handler(update, context, "doc_links")
         return
 
     if data == "doc_save":
@@ -7796,8 +7783,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if key not in ACHIEVEMENT_DEFINITIONS: return
         state = system_data.setdefault("achievement_status", {})
         state[key] = not state.get(key, True); needs_save = True
-        query.data = "achievement_manager"
-        await callback_handler(update, context)
+        await callback_handler(update, context, "achievement_manager")
         return
 
     if data == "level_threshold_add":
@@ -7819,8 +7805,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 notice += "\n⚠️ Scanner unavailable; protection is degraded and files will not be changed."
             try: await context.bot.send_message(int(group_id), notice)
             except Exception as exc: logger.warning("Security group notification failed: %s", exc)
-        query.data = "security_dashboard"
-        await callback_handler(update, context)
+        await callback_handler(update, context, "security_dashboard")
         return
 
     if data == "security_group_set":
@@ -7842,8 +7827,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         mode = data.split("|", 1)[1]
         if mode not in ("monitor_only", "admin_approval", "strict_confirmed"): return
         system_data["security_mode"] = mode; needs_save = True
-        query.data = "security_dashboard"
-        await callback_handler(update, context)
+        await callback_handler(update, context, "security_dashboard")
         return
 
     if data == "security_test":
@@ -8013,8 +7997,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         system_data[feat_key] = not system_data.get(feat_key, True)
         needs_save = True
         await query.answer(f"{feat_key}: {'ON' if system_data[feat_key] else 'OFF'}")
-        query.data = "admin_features"
-        await callback_handler(update, context)
+        await callback_handler(update, context, "admin_features")
         return
 
     if data == "admin_add_prem":
@@ -9193,8 +9176,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             quizzes[quiz_id]["timer"] = int(val)
             needs_save = True
         await query.answer("✅ Timer Updated!")
-        query.data = f"editquiz|{quiz_id}"
-        await callback_handler(update, context)
+        await callback_handler(update, context, f"editquiz|{quiz_id}")
         return
 
     if data.startswith("eq_val_mark|"):
@@ -9204,8 +9186,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             quizzes[quiz_id]["mark_wrong"] = float(w)
             needs_save = True
         await query.answer("✅ Marking Updated!")
-        query.data = f"editquiz|{quiz_id}"
-        await callback_handler(update, context)
+        await callback_handler(update, context, f"editquiz|{quiz_id}")
         return
 
     if data.startswith("eq_val_shuf|"):
@@ -9214,8 +9195,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             quizzes[quiz_id]["shuffle"] = val
             needs_save = True
         await query.answer("✅ Shuffle Updated!")
-        query.data = f"editquiz|{quiz_id}"
-        await callback_handler(update, context)
+        await callback_handler(update, context, f"editquiz|{quiz_id}")
         return
 
     if data.startswith("eq_val_mode|"):
@@ -9224,8 +9204,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             quizzes[quiz_id]["mode"] = val
             needs_save = True
         await query.answer("✅ Mode Updated!")
-        query.data = f"editquiz|{quiz_id}"
-        await callback_handler(update, context)
+        await callback_handler(update, context, f"editquiz|{quiz_id}")
         return
 
     if data.startswith("eq_val_autodel|"):
@@ -9234,8 +9213,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             quizzes[quiz_id]["auto_delete"] = int(val)
             needs_save = True
         await query.answer("✅ Auto-Delete Updated!")
-        query.data = f"editquiz|{quiz_id}"
-        await callback_handler(update, context)
+        await callback_handler(update, context, f"editquiz|{quiz_id}")
         return
 
     if data.startswith("eq_spec_q|"):
