@@ -10587,6 +10587,53 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 except (TypeError,ValueError): self._json(400,{"error":"invalid_strict_question_count"}); return
                 if expected_count<1 or len(questions)!=expected_count:
                     self._json(400,{"error":"question_count_mismatch","expected":expected_count,"received":len(questions)}); return
+            if data.get("is_handbook_series"):
+                group=str(data.get("series_group") or "")
+                series_no=data.get("set_number")
+                try: series_no=int(series_no)
+                except (TypeError,ValueError): self._json(400,{"error":"invalid_handbook_set_number"}); return
+                category_by_group={"Basic Horticulture":"General Horticulture","Pomology":"Fruit Science","Olericulture":"Vegetable Science"}
+                if group not in category_by_group or category!=category_by_group[group] or kind!="test_series":
+                    self._json(400,{"error":"invalid_handbook_series_group"}); return
+                max_set=6 if group=="Basic Horticulture" else 8
+                if series_no<1 or series_no>max_set:
+                    self._json(400,{"error":"invalid_handbook_set_number","group":group,"set_number":series_no}); return
+                required_tier="public" if group=="Pomology" and series_no==1 else "premium"
+                if access_tier!=required_tier:
+                    self._json(400,{"error":"invalid_handbook_access_tier","expected":required_tier,"received":access_tier}); return
+                if len(questions)!=60:
+                    self._json(400,{"error":"handbook_set_must_have_60_questions","received":len(questions)}); return
+                required_families={"statement_combination":30,"case_based":9,"integrated_analysis":9,
+                                   "assertion_reason":5,"matching":3,"sequence":1,"direct":3}
+                actual_families={}; seen_question_ids=set()
+                for qi,q in enumerate(questions,1):
+                    if not isinstance(q,dict): self._json(400,{"error":"invalid_handbook_question","question":qi}); return
+                    question_text=str(q.get("question") or q.get("text") or "").strip()
+                    opts=q.get("options")
+                    correct=q.get("correct")
+                    if not question_text or not isinstance(opts,list) or len(opts)!=4:
+                        self._json(400,{"error":"invalid_handbook_question_content","question":qi}); return
+                    if isinstance(correct,bool) or not isinstance(correct,int) or correct<0 or correct>3:
+                        self._json(400,{"error":"invalid_handbook_correct_answer","question":qi}); return
+                    if not str(q.get("explanation") or "").strip():
+                        self._json(400,{"error":"missing_handbook_explanation","question":qi}); return
+                    family=str(q.get("format_family") or "")
+                    actual_families[family]=actual_families.get(family,0)+1
+                    question_id=str(q.get("question_id") or "").strip()
+                    if question_id:
+                        if question_id in seen_question_ids:
+                            self._json(400,{"error":"duplicate_handbook_question_id","question_id":question_id}); return
+                        seen_question_ids.add(question_id)
+                    official_stats=q.get("source_type")=="official_statistics" or q.get("source_mode")=="official_statistics"
+                    if group=="Basic Horticulture" and official_stats:
+                        if not str(q.get("source_reference") or q.get("source_url") or "").strip() or not str(q.get("source_date") or "").strip():
+                            self._json(400,{"error":"missing_current_statistics_source","question":qi}); return
+                    elif not str(q.get("book_reference") or q.get("book_tag") or "").strip() or not (
+                            str(q.get("page_reference") or "").strip() or
+                            (isinstance(q.get("reference_pages"),list) and bool(q.get("reference_pages")))):
+                        self._json(400,{"error":"missing_handbook_page_reference","question":qi}); return
+                if actual_families!=required_families:
+                    self._json(400,{"error":"invalid_handbook_question_mix","expected":required_families,"received":actual_families}); return
             data["marking"]={"correct":float(marking.get("correct",data.get("marking",{}).get("correct",4))),"incorrect":max(0,float(marking.get("incorrect",data.get("marking",{}).get("incorrect",1))))}
             with self._db() as db:
                 if path.endswith("/update"):
