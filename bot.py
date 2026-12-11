@@ -1874,28 +1874,29 @@ def parse_many(text):
 
 
 def format_telegram_question_text(question):
-    """Format matching rows with bold list markers and a divider after each row."""
+    """Format matching lists with two columns and keep Telegram Markdown safe."""
     text = str(question.get("question") or question.get("text") or "Question").strip()
     rows = question.get("matching_rows") or []
-    if not isinstance(rows, list) or not rows:
+    if not rows:
         matching = extract_matching_structure(text)
         if matching:
             text = matching["question"]
             rows = matching["matching_rows"]
             question = {**question, **matching}
+    safe_text = escape_markdown(format_quiz_prompt_text(text))
     if not isinstance(rows, list) or not rows:
-        return text
+        return safe_text
     left_title = escape_markdown(question.get("list1_title") or "List I")
     right_title = escape_markdown(question.get("list2_title") or "List II")
     lines = [f"*{left_title}*  |  *{right_title}*"]
     for index, row in enumerate(rows):
-        left_marker = str(row.get("left_marker") or chr(65 + index))
-        right_marker = str(row.get("right_marker") or (index + 1))
+        left_marker = escape_markdown(row.get("left_marker") or chr(65 + index))
+        right_marker = escape_markdown(row.get("right_marker") or (index + 1))
         left_value = escape_markdown(row.get("left") or row.get("list1") or "")
         right_value = escape_markdown(row.get("right") or row.get("list2") or "")
         lines.append(f"*{left_marker}.* {left_value}  |  *{right_marker}.* {right_value}")
         lines.append("────────────────────────")
-    return text + "\n\n" + "\n".join(lines)
+    return safe_text + "\n\n" + "\n".join(lines)
 
 
 def build_question_photo_caption(question, caption):
@@ -6382,17 +6383,17 @@ async def send_direct_polls_task(chat_id, quiz_id, context):
         tag_line = f"✨ 🏷 ❰ {q['tag']} ❱ ✨\n" if q.get("tag") else ""
         tagged_question = tag_line + format_telegram_question_text(q)
         poll_question = f"Q{idx + 1}/{len(questions)}: {tagged_question}"
-        needs_separate_msg = q.get("photo") or len(poll_question) > 250 or '\n' in q['question'] or len(q['question']) > 200
+        needs_separate_msg = q.get("photo") or bool(q.get("matching_rows")) or len(poll_question) > 250 or "\n" in tagged_question or len(q['question']) > 200
         if needs_separate_msg:
             if q.get("photo"):
                 try:
-                    m1 = await context.bot.send_photo(chat_id, q["photo"], caption=f"📝 *Q{idx + 1}/{len(questions)}*\n{escape_markdown(tagged_question)[:1000]}", parse_mode="Markdown")
+                    m1 = await context.bot.send_photo(chat_id, q["photo"], caption=f"📝 *Q{idx + 1}/{len(questions)}*\n{tagged_question[:1000]}", parse_mode="Markdown")
                     session["sent_msgs"].append(m1.message_id)
                 except Exception as error:
                     logger.warning(f"Could not post prompt image for quiz {quiz_id}, Q{idx + 1}: {error}")
             else:
                 try:
-                    m1 = await context.bot.send_message(chat_id, f"📝 *Q{idx + 1}/{len(questions)}*\n{escape_markdown(tagged_question)}", parse_mode="Markdown")
+                    m1 = await context.bot.send_message(chat_id, f"📝 *Q{idx + 1}/{len(questions)}*\n{tagged_question}", parse_mode="Markdown")
                     session["sent_msgs"].append(m1.message_id)
                 except Exception as error:
                     logger.warning(f"Could not post prompt for quiz {quiz_id}, Q{idx + 1}: {error}")
