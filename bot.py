@@ -10907,6 +10907,8 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(tid,)).fetchone()
                     if not row: self._json(404,{"error":"test_not_found"}); return
                     data=json.loads(row["data"] or "{}"); effective_duration=duration if duration is not None else int(data.get("duration_minutes",120) or 120); data.update({"title":title,"duration_minutes":effective_duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
+                    for meta_key in ("series_group","series_subject","set_number","difficulty_label","coverage","series_name","book_title","source_file","is_handbook_series"):
+                        if meta_key in body: data[meta_key]=body[meta_key]
                     db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),str(int(time.time())),tid))
                 self._json(200,{"test_id":tid,"status":row["status"],"questions":len(data.get("questions",[]))}); return
             if not isinstance(questions,list) or not 1<=len(questions)<=500: self._json(400,{"error":"invalid_test_questions"}); return
@@ -11063,7 +11065,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                                 if category not in ("Fruit Science","Vegetable Science","General Horticulture"): category="General Horticulture"
                                 test_type="test_series" if section=="test_series" else "full_mock"
                                 label="Test Series" if section=="test_series" else "Mock Test"
-                                data={"title":str(quiz.get("topic") or quiz.get("subject") or "Horticulture")+" · "+label+" · Set "+str(n),"questions":mapped,"duration_minutes":120,"test_type":test_type,"series_category":category,"marking":{"correct":4,"incorrect":1},"source_quiz_id":qid,"source_section":section,"is_locked":False,"prime_only":True,"access_tier":"premium","batch_number":n}
+                                data={"title":str(quiz.get("topic") or quiz.get("subject") or "Horticulture")+" · "+label+" · Set "+str(n),"questions":mapped,"duration_minutes":120,"test_type":test_type,"series_category":category,"marking":{"correct":4,"incorrect":1},"source_quiz_id":qid,"source_section":section,"is_locked":False,"prime_only":True,"access_tier":"premium","batch_number":n,"series_group":str(quiz.get("series_group") or {"Fruit Science":"Pomology","Vegetable Science":"Olericulture","General Horticulture":"Basic Horticulture"}.get(category,"Basic Horticulture")),"series_subject":str(quiz.get("series_subject") or quiz.get("series_group") or category),"set_number":n,"question_count":len(mapped),"difficulty_label":str(quiz.get("difficulty_label") or "Hard · ICAR JRF/SRF"),"book_title":str(quiz.get("book_title") or "")
                                 db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(test_id) DO UPDATE SET status='published',data=excluded.data,updated_at=excluded.updated_at",(tid,"published",json.dumps(data,ensure_ascii=False),now,now))
                     quiz["miniapp_assignments"]=sections
                     db.execute("UPDATE quizzes SET data=? WHERE quiz_id=?",(json.dumps(quiz,ensure_ascii=False),qid))
@@ -11534,7 +11536,16 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 result={"total":len(qs),"attempted":attempted,"correct":correct,"incorrect":attempted-correct,"unattempted":len(qs)-attempted,"score":score,"maximum":len(qs)*positive,"percentage":(100*score/(len(qs)*positive)) if qs and positive else 0,"time_taken":max(0,now-int(row["started_at"]))}
                 db.execute("UPDATE mock_attempts SET status='submitted',submitted_at=?,result_json=? WHERE attempt_id=? AND status='running'",(str(now),json.dumps(result),aid))
             self._record_study(uid,user,points=max(0,correct*10-(attempted-correct)*2),played=1)
-            self._json(200,{"result":result}); return
+                        review=[]
+                for i,q in enumerate(qs):
+                    qid=str(q.get("id",i)); expected=q.get("correct",0); user_answer=answers.get(qid); opts=q.get("options",[])
+                    expected_items=expected if isinstance(expected,list) else [expected]
+                    answer_text=", ".join((chr(65+x)+". "+str(opts[x])) for x in expected_items if isinstance(x,int) and 0<=x<len(opts))
+                    user_items=user_answer if isinstance(user_answer,list) else ([] if user_answer is None else [user_answer])
+                    user_text=", ".join((chr(65+x)+". "+str(opts[x])) for x in user_items if isinstance(x,int) and 0<=x<len(opts)) or "Not attempted"
+                    is_correct=(set(user_items)==set(expected_items)) if user_answer is not None and isinstance(expected,list) else (user_answer==expected if user_answer is not None else False)
+                    review.append({"question":str(q.get("question") or q.get("text") or ""),"options":opts,"correct_answer":answer_text,"user_answer":user_text,"is_correct":is_correct,"explanation":str(q.get("explanation") or ""),"book_reference":str(q.get("book_reference") or ""),"page_reference":str(q.get("page_reference") or ""),"reference_pages":q.get("reference_pages",[]),"question_id":q.get("question_id") or q.get("source_question_id"),"format_family":q.get("format_family","")})
+                self._json(200,{"result":result,"review":review}); return
         self._json(404,{"error":"not_found"})
 
 
