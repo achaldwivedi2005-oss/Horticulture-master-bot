@@ -330,7 +330,9 @@ window.submitTest=async function(confirmIt){
  try{
   const d=await api("/api/mock/submit",{attempt_id:attemptId}),r=d.result||{},review=Array.isArray(r.answer_review)?r.answer_review:[];
   const reviewHtml=review.map(function(q,i){
-   const opts=(q.options||[]).map(function(o,j){return '<div style="padding:5px 8px;border-radius:7px;'+(Number(q.correct_index)===j?'background:#173b27;border:1px solid #78d99c':'')+'">'+String.fromCharCode(65+j)+'. '+E(o)+'</div>';}).join("");
+   const selected=Array.isArray(q.user_answer)?q.user_answer:(q.user_answer==null?[]:[q.user_answer]);
+   const correct=Number.isInteger(q.correct_index)?q.correct_index:"ABCD".indexOf(String(q.correct_answer||"").trim().toUpperCase());
+   const opts=(q.options||[]).map(function(o,j){const style=correct===j?'background:#173b27;border:1px solid #78d99c':(selected.includes(j)?'background:#3a201e;border:1px solid #e58f80':'');return '<div style="padding:5px 8px;border-radius:7px;'+style+'">'+String.fromCharCode(65+j)+'. '+E(o)+'</div>';}).join("");
    return '<div class="panel" style="margin:10px 0"><b>Q'+(i+1)+(q.is_correct?' · Correct ✓':(q.user_answer==null?' · Unattempted':' · Review'))+'</b>'+(q.question?'<p>'+E(q.question)+'</p>':'')+opts+
     '<p><b>Correct answer:</b> '+E(q.correct_answer||"")+'</p>'+(q.explanation?'<p><b>Explanation:</b> '+E(q.explanation)+'</p>':'')+
     hmReferenceHtml(q)+'</div>';
