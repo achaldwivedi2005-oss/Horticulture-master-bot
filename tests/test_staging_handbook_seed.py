@@ -58,7 +58,7 @@ class StagingHandbookSeedTests(unittest.TestCase):
                 })
             with open(os.path.join(folder, filename), "w", encoding="utf-8") as handle:
                 json.dump({
-                    "snapshot_kind": "read_only_published_mock_test_backup",
+                    "snapshot_kind": "read_only_published_mock_tests_backup",
                     "group": group,
                     "total_sets": count,
                     "total_questions": count * 60,
