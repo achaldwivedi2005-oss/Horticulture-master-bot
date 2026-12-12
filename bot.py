@@ -869,6 +869,135 @@ async def init_db():
                 logger.info("MY QUIZ ROUTING MIGRATION complete: moved=%s kept_mini_quiz=%s pyq_only=%s skipped_special=%s", moved_count, kept_mini_count, pyq_only_count, skipped_special_count)
             except Exception:
                 logger.exception("MY QUIZ ROUTING MIGRATION failed; version 36 will retry on next startup")
+        # Complete My Quiz section placement: one Mini Quiz stays; other valid
+        # horticulture quiz sets are published under Mock Tests. Existing
+        # standalone Test Series records and the dedicated PYQ seed folders stay intact.
+        quiz_routing_v37 = c.execute("SELECT 1 FROM schema_migrations WHERE version=37").fetchone()
+        if not quiz_routing_v37:
+            try:
+                quiz_rows = c.execute("SELECT quiz_id,data FROM quizzes").fetchall()
+                parsed = []
+                mini_candidates = []
+                for quiz_row in quiz_rows:
+                    quiz_id = str(quiz_row["quiz_id"])
+                    try:
+                        quiz_data = json.loads(quiz_row["data"] or "{}")
+                    except Exception:
+                        continue
+                    assigned_value = quiz_data.get("miniapp_assignments")
+                    assigned = sorted({str(value) for value in assigned_value if value in ("test_series", "mini_quiz", "pyq", "mock_test")}) if isinstance(assigned_value, list) else []
+                    created_raw = str(quiz_data.get("created") or "").strip()
+                    try:
+                        created_order = float(created_raw) if created_raw else 0.0
+                    except (TypeError, ValueError):
+                        created_order = 0.0
+                    title = str(quiz_data.get("topic") or quiz_data.get("title") or "").strip()
+                    questions = quiz_data.get("questions") if isinstance(quiz_data.get("questions"), list) else []
+                    parsed.append((created_order, quiz_id, quiz_data, assigned, title, questions))
+                    if "mini_quiz" in assigned and "pyq" not in assigned:
+                        mini_candidates.append((created_order, quiz_id))
+                mini_candidates.sort(key=lambda item: (item[0], item[1]))
+                keep_mini_id = mini_candidates[0][1] if mini_candidates else None
+                now = str(int(time.time()))
+                moved_quizzes = 0
+                created_mock_tests = 0
+                kept_mini = 0
+                skipped_special = 0
+                for _, quiz_id, quiz_data, assigned, title, raw_questions in parsed:
+                    safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", quiz_id)
+                    prefix = "quizstudio_" + safe_id + "_"
+                    mini_prefix = prefix + "mini_quiz_"
+                    if "pyq" in assigned:
+                        if "mini_quiz" in assigned:
+                            c.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?", (len(mini_prefix), mini_prefix))
+                            quiz_data["miniapp_assignments"] = [value for value in assigned if value != "mini_quiz"]
+                            c.execute("UPDATE quizzes SET data=? WHERE quiz_id=?", (json.dumps(quiz_data, ensure_ascii=False), quiz_id))
+                        skipped_special += 1
+                        continue
+                    if quiz_id == keep_mini_id:
+                        kept_mini += 1
+                        continue
+                    normalized_title = re.sub(r"\s+", " ", title).strip().lower()
+                    subject = str(quiz_data.get("subject") or "").strip().lower()
+                    if (
+                        quiz_id.startswith("auto_")
+                        or normalized_title == "daily challenge"
+                        or normalized_title in ("", ".", "h", "ho", "server 1", "format check")
+                        or len(raw_questions) < 10
+                        or (normalized_title == "2026" and subject == "icar jrf")
+                        or "test_series" in assigned
+                    ):
+                        if "mini_quiz" in assigned:
+                            c.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?", (len(mini_prefix), mini_prefix))
+                            quiz_data["miniapp_assignments"] = [value for value in assigned if value != "mini_quiz"]
+                            c.execute("UPDATE quizzes SET data=? WHERE quiz_id=?", (json.dumps(quiz_data, ensure_ascii=False), quiz_id))
+                        skipped_special += 1
+                        continue
+                    new_sections = [value for value in assigned if value != "mini_quiz"]
+                    if "mock_test" not in new_sections:
+                        new_sections.append("mock_test")
+                    new_sections = sorted(set(new_sections))
+                    if "mini_quiz" in assigned:
+                        c.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?", (len(mini_prefix), mini_prefix))
+                    category = str(quiz_data.get("subject") or "General Horticulture").strip().lower()
+                    if category == "fruit science":
+                        category = "Fruit Science"
+                    elif category in ("vegetable science", "vegetables science"):
+                        category = "Vegetable Science"
+                    else:
+                        category = "General Horticulture"
+                    chunks = [raw_questions[index:index + 50] for index in range(0, len(raw_questions), 50)]
+                    made_for_quiz = 0
+                    for number, chunk in enumerate(chunks, 1):
+                        mapped = []
+                        for index, question in enumerate(chunk):
+                            if not isinstance(question, dict):
+                                continue
+                            options = question.get("options") if isinstance(question.get("options"), list) else []
+                            correct = question.get("correct", question.get("answer", question.get("answer_key", 0)))
+                            if isinstance(correct, str) and len(correct) == 1 and correct.upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+                                correct = ord(correct.upper()) - 65
+                            if not isinstance(correct, (int, list)) or not options:
+                                continue
+                            mapped_question = {
+                                "id": str(question.get("id", index)),
+                                "question": str(question.get("question") or question.get("text") or ""),
+                                "options": options,
+                                "correct": correct,
+                                "explanation": str(question.get("explanation") or ""),
+                            }
+                            mapped_question.update({key: question[key] for key in ("photo", "photo_url", "image_url", "image", "matching_rows", "list1_title", "list2_title", "image_index", "source_question_id") if key in question})
+                            mapped.append(mapped_question)
+                        if not mapped:
+                            continue
+                        test_id = prefix + "mock_test_s" + str(number)
+                        test_data = {
+                            "title": title + " · Mock Test · Set " + str(number),
+                            "questions": mapped,
+                            "duration_minutes": 120,
+                            "test_type": "full_mock",
+                            "series_category": category,
+                            "marking": {"correct": 4, "incorrect": 1},
+                            "source_quiz_id": quiz_id,
+                            "source_section": "mock_test",
+                            "is_locked": False,
+                            "prime_only": True,
+                            "access_tier": "premium",
+                            "batch_number": number,
+                        }
+                        c.execute(
+                            "INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(test_id) DO UPDATE SET status='published',data=excluded.data,updated_at=excluded.updated_at",
+                            (test_id, "published", json.dumps(test_data, ensure_ascii=False), now, now),
+                        )
+                        made_for_quiz += 1
+                    quiz_data["miniapp_assignments"] = new_sections
+                    c.execute("UPDATE quizzes SET data=? WHERE quiz_id=?", (json.dumps(quiz_data, ensure_ascii=False), quiz_id))
+                    moved_quizzes += 1
+                    created_mock_tests += made_for_quiz
+                c.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (37, ?)", (datetime.datetime.now(IST_TZ).isoformat(),))
+                logger.info("MY QUIZ ROUTING MIGRATION v37 complete: moved_quizzes=%s created_mock_test_sets=%s kept_mini_quiz=%s skipped_special=%s", moved_quizzes, created_mock_tests, kept_mini, skipped_special)
+            except Exception:
+                logger.exception("MY QUIZ ROUTING MIGRATION v37 failed; version 37 will retry on next startup")
         logger.info("STARTUP_DB: schema statements complete; committing")
         conn.commit()
         conn.close()
