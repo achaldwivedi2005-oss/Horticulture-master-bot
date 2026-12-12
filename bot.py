@@ -64,6 +64,7 @@ from question_studio import (
     build_generation_prompt, validate_generated_questions, is_duplicate, extract_matching_structure,
     BulkQuestionEditError, prepare_bulk_question_updates,
 )
+from staging_handbook_seed import seed_staging_handbook_series_from_repo
 
 # =========================================================
 # 📦 EXTERNAL DEPENDENCIES
@@ -11168,6 +11169,11 @@ def main():
         try:
             logger.info("STAGING_API_ONLY: initializing database for Mini App API")
             asyncio.run(load_all_data())
+            if not USE_POSTGRES:
+                seed_result = seed_staging_handbook_series_from_repo(
+                    DB_FILE, os.path.dirname(os.path.abspath(__file__))
+                )
+                logger.info("STAGING_HANDBOOK_SEED: %s", seed_result)
             logger.info("STAGING_API_ONLY: database initialized; Mini App API ready")
         except Exception:
             logger.exception("STAGING_API_ONLY: database initialization failed")
