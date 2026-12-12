@@ -50,7 +50,7 @@ from threading import Thread, Lock, BoundedSemaphore
 from io import BytesIO
 from collections import deque
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatMemberUpdated, ChatMember, WebAppInfo, InputFile, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatMemberUpdated, ChatMember, WebAppInfo, MenuButtonWebApp, InputFile, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.error import BadRequest, RetryAfter, Forbidden, NetworkError
 from telegram.ext import (
     Application, CommandHandler, MessageHandler, CallbackQueryHandler,
@@ -11763,6 +11763,34 @@ def main():
         me = await application.bot.get_me()
         bot_username = me.username
         logger.info("Bot username: @%s", bot_username)
+
+        # Keep Telegram's persistent chat menu pointed at the current Mini App.
+        # Older Menu buttons can otherwise keep launching a stale URL after a redeploy.
+        if MINI_APP_URL.startswith("https://"):
+            try:
+                miniapp_menu = MenuButtonWebApp(
+                    text="Open Horticulture",
+                    web_app=WebAppInfo(url=MINI_APP_URL),
+                )
+                await application.bot.set_chat_menu_button(menu_button=miniapp_menu)
+                if ADMIN_ID:
+                    await application.bot.set_chat_menu_button(
+                        chat_id=ADMIN_ID,
+                        menu_button=miniapp_menu,
+                    )
+                current_menu = await application.bot.get_chat_menu_button(chat_id=ADMIN_ID)
+                current_webapp = getattr(current_menu, "web_app", None)
+                current_url = getattr(current_webapp, "url", "") if current_webapp else ""
+                logger.info(
+                    "MINIAPP_MENU_SYNC: default + admin menu set; verified_url=%s; type=%s",
+                    current_url,
+                    getattr(current_menu, "type", "unknown"),
+                )
+            except Exception:
+                logger.exception("MINIAPP_MENU_SYNC_FAILED: could not update Telegram menu button")
+        else:
+            logger.warning("MINIAPP_MENU_SYNC_SKIPPED: MINI_APP_URL is not a valid https URL")
+
         # Clear any leftover webhook so polling works alone
         try:
             await application.bot.delete_webhook(drop_pending_updates=True)
