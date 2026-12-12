@@ -2,6 +2,7 @@
   "use strict";
   var session = null;
   var clockHandle = null;
+  var currentSourceKind = "pyq";
 
   function topicYear(topic){var match=String(topic||"").match(/\b20\d{2}\b/);return match?Number(match[0]):0;}
   function topicShift(topic){return String(topic||"").indexOf("Shift 1")>=0?1:(String(topic||"").indexOf("Shift 2")>=0?2:0);}
@@ -15,22 +16,28 @@
   function correctText(q){return correctIndexes(q).map(function(i){return (q.options||[])[i]||"";}).filter(Boolean).join(" · ");}
   function isSelected(answer,index){return selectedIndexes(answer).indexOf(index)>=0;}
   function showError(id,message){var element=document.getElementById(id);if(element)element.textContent=message;}
-  function pyqSettingsPage(topic,total){
-    var label=topic.replace("ICAR JRF PYQ · ","");
-    setPage('<button class="back" onclick="showPYQ()">← PYQ Folders</button><div class="sectionhead"><div><div class="pyq-folder-kicker">Test setup · Golden archive</div><h2 style="margin:4px 0">'+esc(label)+'</h2></div><span class="pill">'+total+' Questions</span></div>'+
+  function pyqSettingsPage(topic,total,kind){
+    currentSourceKind=kind==="mini"?"mini":"pyq";
+    var isMini=currentSourceKind==="mini";
+    var label=isMini?topic:String(topic||"").replace("ICAR JRF PYQ · ","").replace("PYQ · ","");
+    var backButton=isMini?'<button class="back" onclick="showPractice()">← Mini Quizzes</button>':'<button class="back" onclick="showPYQ()">← PYQ Folders</button>';
+    var countOptions='<option value="all">Full paper · '+total+'</option>';
+    [30,60,90,120].forEach(function(n){if(n<total)countOptions+='<option value="'+n+'">'+n+' questions</option>';});
+    countOptions+='<option value="custom">Custom count</option>';
+    setPage(backButton+'<div class="sectionhead"><div><div class="pyq-folder-kicker">'+(isMini?'Mini Quiz · Test setup':'PYQ · Test setup')+'</div><h2 style="margin:4px 0">'+esc(label)+'</h2></div><span class="pill">'+total+' Questions</span></div>'+
       '<div class="panel"><b>Choose test mode</b><div class="pyq-mode-choice"><button id="pyqPracticeBtn" class="active" onclick="setPYQMode(\'practice\')">📘 Practice Mode</button><button id="pyqExamBtn" onclick="setPYQMode(\'exam\')">📝 Exam Mode</button></div>'+
       '<input id="pyqModeValue" type="hidden" value="practice"><div class="pyq-settings-grid">'+
-      '<div class="pyq-setting"><label>Question count</label><select id="pyqCount" class="field"><option value="all">Full paper · '+total+'</option><option value="30">30 questions</option><option value="60">60 questions</option><option value="90">90 questions</option><option value="120">120 questions</option><option value="custom">Custom count</option></select></div>'+
+      '<div class="pyq-setting"><label>Question count</label><select id="pyqCount" class="field">'+countOptions+'</select></div>'+
       '<div class="pyq-setting"><label>Timer</label><select id="pyqTimerSelect" class="field"><option value="0">OFF · No timer</option><option value="30">30 minutes</option><option value="60">60 minutes</option><option value="90">90 minutes</option><option value="120">120 minutes</option><option value="custom">Custom minutes</option></select></div>'+
       '<div class="pyq-setting"><label>Custom question count</label><input id="pyqCustomCount" class="field" type="number" min="1" max="'+total+'" placeholder="1–'+total+'"></div>'+
-      '<div class="pyq-setting"><label>Custom timer (minutes)</label><input id="pyqCustomTimer" class="field" type="number" min="1" max="300" placeholder="1–300"></div>'+
+      '<div class="pyq-setting"><label>Custom timer (minutes)</label><input id="pyqCustomTimer" class="field" type="number" min="1" max="600" placeholder="1–600"></div>'+
       '<div class="pyq-setting"><label>Correct answer marks</label><input id="pyqCorrectMarks" class="field" type="number" step="0.25" value="4"></div>'+
       '<div class="pyq-setting"><label>Wrong answer marks</label><input id="pyqWrongMarks" class="field" type="number" step="0.25" value="-1"></div></div>'+
       '<label class="pyq-check"><input id="pyqShuffleQuestions" type="checkbox"> Shuffle questions</label>'+
       '<label class="pyq-check"><input id="pyqShuffleOptions" type="checkbox"> Shuffle options</label>'+
       '<p class="pyq-source-note">Practice Mode shows the answer after you respond. Exam Mode keeps answers hidden until submission and then opens a complete answer review. Multi-correct questions require every correct choice.</p>'+
       '<button class="btn" style="width:100%;margin-top:8px" onclick="startPYQFromSetup()">Start test →</button><div id="pyqSetupError" class="pyq-source-note"></div>'+
-      '<input id="pyqTopicValue" type="hidden" value="'+esc(topic)+'"><input id="pyqTotalValue" type="hidden" value="'+total+'"></div>');
+      '<input id="pyqTopicValue" type="hidden" value="'+esc(topic)+'"><input id="pyqTotalValue" type="hidden" value="'+total+'"><input id="pyqSourceKind" type="hidden" value="'+currentSourceKind+'"></div>');
     document.getElementById("pyqCount").addEventListener("change",function(){document.getElementById("pyqCustomCount").disabled=this.value!=="custom";});
     document.getElementById("pyqTimerSelect").addEventListener("change",function(){document.getElementById("pyqCustomTimer").disabled=this.value!=="custom";});
     document.getElementById("pyqCustomCount").disabled=true;
@@ -57,7 +64,8 @@
     }).catch(function(error){var box=document.getElementById("pyqFolders");if(box)box.innerHTML='<div class="panel">'+esc(error.message||"Unable to load PYQ folders.")+'</div>';});
   };
 
-  window.configurePYQTest=function(topic,total){if(!topic||!total)return;pyqSettingsPage(topic,Math.max(1,Number(total)||1));};
+  window.configurePYQTest=function(topic,total){if(!topic||!total)return;pyqSettingsPage(topic,Math.max(1,Number(total)||1),"pyq");};
+  window.configureMiniQuizTest=function(topic,total){if(!topic||!total)return;pyqSettingsPage(topic,Math.max(1,Number(total)||1),"mini");};
   window.setPYQMode=function(mode){
     var value=mode==="exam"?"exam":"practice";
     var input=document.getElementById("pyqModeValue");if(input)input.value=value;
@@ -92,7 +100,7 @@
           question.correct=Array.isArray(question.correct)?oldCorrect.map(function(oldIndex){return remap[oldIndex];}):remap[Number(question.correct)];
         });
       }
-      session={topic:topic,settings:settings,questions:questions,index:0,answers:{},graded:{},submitted:false,deadline:minutes?Math.floor(Date.now()/1000)+minutes*60:0};
+      session={topic:topic,sourceKind:document.getElementById("pyqSourceKind")?.value||currentSourceKind,settings:settings,questions:questions,index:0,answers:{},graded:{},submitted:false,deadline:minutes?Math.floor(Date.now()/1000)+minutes*60:0};
       renderQuestion();
       startClock();
     }catch(error){showError("pyqSetupError",error.message||"Unable to start this PYQ paper.");}
@@ -183,9 +191,10 @@
   function renderResults(){
     if(!session||!session.result)return;
     var r=session.result;
-    setPage('<button class="back" onclick="showPYQ()">← PYQ Folders</button><div class="hero"><div class="eyebrow">ICAR JRF · Paper completed</div><h1>'+(r.timedOut?'Time is up':'Result & Analysis')+'</h1><div style="font-size:38px;color:var(--gold);font-weight:950;margin:12px 0">'+r.score.toFixed(2)+' / '+r.maximum.toFixed(2)+'</div><p>'+r.percentage.toFixed(1)+'% · '+esc(session.topic.replace("ICAR JRF PYQ · ",""))+'</p></div><div class="stats"><div class="stat"><b>'+r.correct+'</b><span>Correct</span></div><div class="stat"><b>'+r.wrong+'</b><span>Incorrect</span></div><div class="stat"><b>'+r.unattempted+'</b><span>Unattempted</span></div></div><div class="panel"><b>Marking scheme</b><p class="muted">Correct: +'+session.settings.correctMarks+' · Incorrect: '+session.settings.wrongMarks+' · Questions: '+session.questions.length+'</p><p class="pyq-source-note">The answer key is based on the uploaded paper's key. Explanations appear where supplied or added by the admin.</p><button class="btn" style="width:100%" onclick="showPYQReview()">Review answers & explanations →</button><button class="btn secondary" style="width:100%;margin-top:8px" onclick="retakePYQTest()">Retake paper</button></div>');
+    var resultBack=session.sourceKind==="mini"?'<button class="back" onclick="showPractice()">← Mini Quizzes</button>':'<button class="back" onclick="showPYQ()">← PYQ Folders</button>';
+    setPage(resultBack+'<div class="hero"><div class="eyebrow">'+(session.sourceKind==="mini"?'Mini Quiz':'PYQ')+' · Paper completed</div><h1>'+(r.timedOut?'Time is up':'Result & Analysis')+'</h1><div style="font-size:38px;color:var(--gold);font-weight:950;margin:12px 0">'+r.score.toFixed(2)+' / '+r.maximum.toFixed(2)+'</div><p>'+r.percentage.toFixed(1)+'% · '+esc(session.topic.replace("ICAR JRF PYQ · ",""))+'</p></div><div class="stats"><div class="stat"><b>'+r.correct+'</b><span>Correct</span></div><div class="stat"><b>'+r.wrong+'</b><span>Incorrect</span></div><div class="stat"><b>'+r.unattempted+'</b><span>Unattempted</span></div></div><div class="panel"><b>Marking scheme</b><p class="muted">Correct: +'+session.settings.correctMarks+' · Incorrect: '+session.settings.wrongMarks+' · Questions: '+session.questions.length+'</p><p class="pyq-source-note">The answer key is based on the uploaded paper's key. Explanations appear where supplied or added by the admin.</p><button class="btn" style="width:100%" onclick="showPYQReview()">Review answers & explanations →</button><button class="btn secondary" style="width:100%;margin-top:8px" onclick="retakePYQTest()">Retake paper</button></div>');
   }
-  window.retakePYQTest=function(){if(session)pyqSettingsPage(session.topic,session.questions.length);};
+  window.retakePYQTest=function(){if(session)pyqSettingsPage(session.topic,session.questions.length,session.sourceKind);};
   window.showPYQReview=function(){
     if(!session||!session.submitted)return;
     var cards=session.questions.map(function(q,index){
