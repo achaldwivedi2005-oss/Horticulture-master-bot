@@ -355,17 +355,19 @@ function renderQuestion(){
  setPage('<div class="hm-test-toolbar" id="hmTestToolbar"><div class="hm-test-identity"><span class="hm-test-eyebrow">'+modeLabel+'</span><strong title="'+esc(title)+'">'+esc(title)+'</strong><small>QUESTION '+(current+1)+' OF '+questions.length+'</small></div><div class="hm-test-clock-card" id="hmTimerCard"><div class="hm-timer-ring" id="hmTimerRing"></div><div class="hm-test-clock-copy"><span>TIME LEFT</span><b id="clock">'+clockMarkup+'</b></div></div></div><div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div><div class="sub">QUESTION '+(current+1)+' OF '+questions.length+'</div>'+questionContentMarkup(q)+optionMarkup+feedbackMarkup+'<div class="testrow" style="margin-top:18px"><button class="btn secondary" onclick="moveQuestion(-1)" '+(current===0?"disabled":"")+' >← Previous</button><button class="btn" onclick="moveQuestion(1)">'+(current===questions.length-1?(practice?'Finish Practice':'Review'):'Next →')+'</button></div><div class="section"><div class="sectionhead"><h2>Question palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map((x,i)=>'<button class="pal '+(answers[String(x.id??i)]!==undefined?"done ":"")+(i===current?"current":"")+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>').join("")+'</div></div><button class="btn" style="width:100%" onclick="submitTest(true)">'+(practice?'Finish practice':'Submit test')+'</button>');
  updateTimer();
 }
-async function chooseAnswer(i,a){
+let answerSaveQueue=Promise.resolve();
+function chooseAnswer(i,a){
  let q=questions[i],key=String(q.id??i);if(window.hmCurrentTestMode==="practice"&&(window.hmQuestionFeedback||{})[key])return;
  answers[key]=a;
- try{let response=await api("/api/mock/answer",{attempt_id:attemptId,question_id:key,answer:a});if(window.hmCurrentTestMode==="practice"){window.hmQuestionFeedback=window.hmQuestionFeedback||{};window.hmQuestionFeedback[key]=response;}}
- catch(e){alert(e.message);}
- renderQuestion();
+ if(window.hmCurrentTestMode!=="practice")renderQuestion();
+ answerSaveQueue=answerSaveQueue.then(()=>api("/api/mock/answer",{attempt_id:attemptId,question_id:key,answer:a})).then(response=>{
+  if(window.hmCurrentTestMode==="practice"){window.hmQuestionFeedback=window.hmQuestionFeedback||{};window.hmQuestionFeedback[key]=response;renderQuestion();}
+ }).catch(e=>{alert(e.message);});
 }
 function moveQuestion(n){current=Math.max(0,Math.min(questions.length-1,current+n));renderQuestion();}
 async function submitTest(confirmIt){
  if(confirmIt&&!confirm("Are you sure you want to submit this test?"))return;
- clearInterval(timer);
+ clearInterval(timer);await answerSaveQueue;
  try{
   let d=await api("/api/mock/submit",{attempt_id:attemptId}),r=d.result;window.hmTestResult=r;window.hmTestTitle=(window.hmTestMeta||{})[String(window.hmCurrentTestId)]?.title||"Test";
   setPage('<button class="back" onclick="showTests(window.hmTestsView||\'full_mock\')">← Tests</button><div class="hero"><div class="eyebrow">'+esc(r.mode==="practice"?"Practice completed":"Exam completed")+'</div><h1>Your result is ready 🎉</h1><div style="font-size:38px;color:var(--gold);font-weight:900;margin:15px 0">'+Number(r.percentage).toFixed(1)+'%</div><p>Score '+Number(r.score).toFixed(2)+' / '+Number(r.maximum).toFixed(2)+'</p></div><div class="stats"><div class="stat"><b>'+r.correct+'</b><span>Correct</span></div><div class="stat"><b>'+r.incorrect+'</b><span>Incorrect</span></div><div class="stat"><b>'+r.unattempted+'</b><span>Skipped</span></div></div><div class="panel"><b>Marking scheme</b><p class="muted">Correct: +'+r.marking.correct+' · Wrong: -'+r.marking.incorrect+' · Questions: '+r.total+'</p><button class="btn" style="width:100%" onclick="showTestReview()">Review answers & explanations →</button><button class="btn secondary" style="width:100%;margin-top:8px" onclick="showTests(window.hmTestsView||\'full_mock\')">Back to tests</button></div>');
