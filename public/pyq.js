@@ -82,7 +82,7 @@
     if(!Number.isInteger(count)||count<1||count>total){showError("pyqSetupError","Enter a valid question count from 1 to "+total+".");return;}
     var timerChoice=document.getElementById("pyqTimerSelect")?.value||"0";
     var minutes=timerChoice==="custom"?Number(document.getElementById("pyqCustomTimer")?.value||0):Number(timerChoice);
-    if(!Number.isInteger(minutes)||minutes<0||minutes>300){showError("pyqSetupError","Timer must be between 0 and 300 minutes.");return;}
+    if(!Number.isInteger(minutes)||minutes<0||minutes>600){showError("pyqSetupError","Timer must be between 0 and 600 minutes.");return;}
     var correctMarks=Number(document.getElementById("pyqCorrectMarks")?.value),wrongMarks=Number(document.getElementById("pyqWrongMarks")?.value);
     if(!Number.isFinite(correctMarks)||!Number.isFinite(wrongMarks)){showError("pyqSetupError","Enter valid marking values.");return;}
     var settings={mode:document.getElementById("pyqModeValue")?.value||"practice",count:count,timerMinutes:minutes,correctMarks:correctMarks,wrongMarks:wrongMarks,shuffleQuestions:!!document.getElementById("pyqShuffleQuestions")?.checked,shuffleOptions:!!document.getElementById("pyqShuffleOptions")?.checked};
@@ -106,13 +106,26 @@
     }catch(error){showError("pyqSetupError",error.message||"Unable to start this PYQ paper.");}
   };
 
+  function formatPYQClock(seconds){
+    var hours=Math.floor(seconds/3600),minutes=Math.floor((seconds%3600)/60),secs=seconds%60;
+    return hours>0?String(hours).padStart(2,"0")+":"+String(minutes).padStart(2,"0")+":"+String(secs).padStart(2,"0"):String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(secs).padStart(2,"0");
+  }
+  function updatePYQClock(){
+    if(!session)return;
+    var clock=document.getElementById("pyqClock"),ring=document.getElementById("pyqTimerRing"),card=document.getElementById("pyqTimerCard");
+    if(!session.deadline){if(clock)clock.textContent="Timer OFF";if(card)card.classList.add("timer-off");if(ring)ring.style.setProperty("--hm-progress","0%");return;}
+    var left=Math.max(0,session.deadline-Math.floor(Date.now()/1000));
+    var total=Math.max(1,Number(session.settings.timerMinutes||0)*60),progress=Math.max(0,Math.min(100,left/total*100));
+    if(clock)clock.textContent=formatPYQClock(left);
+    if(ring)ring.style.setProperty("--hm-progress",progress.toFixed(2)+"%");
+    if(card){card.classList.remove("timer-off");card.classList.toggle("warning",left<=900&&left>300);card.classList.toggle("urgent",left<=300);}
+  }
   function startClock(){
-    stopClock();if(!session||!session.deadline)return;
+    stopClock();updatePYQClock();if(!session||!session.deadline)return;
     clockHandle=setInterval(function(){
       if(!session||session.submitted){stopClock();return;}
+      updatePYQClock();
       var left=Math.max(0,session.deadline-Math.floor(Date.now()/1000));
-      var element=document.getElementById("pyqClock");
-      if(element)element.textContent=String(Math.floor(left/60)).padStart(2,"0")+":"+String(left%60).padStart(2,"0");
       if(left<=0){stopClock();finishSession(false,true);}
     },500);
   }
