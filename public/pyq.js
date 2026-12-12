@@ -44,7 +44,7 @@
       '<div id="pyqFolders"><div class="panel">Loading ICAR papers…</div></div>');
     api("/api/practice/topics").then(function(data){
       var box=document.getElementById("pyqFolders");if(!box)return;
-      var items=(data.topics||[]).filter(function(item){return String(item.topic||"").indexOf("ICAR JRF PYQ · ")===0;});
+      var items=(data.topics||[]).filter(function(item){var topic=String(item.topic||"");return topic.indexOf("ICAR JRF PYQ · ")===0||topic.indexOf("PYQ · ")===0;});
       items.sort(function(a,b){return topicYear(b.topic)-topicYear(a.topic)||topicShift(a.topic)-topicShift(b.topic);});
       if(!items.length){box.innerHTML='<div class="panel"><b>PYQ library is being prepared.</b><p class="muted">The ICAR papers will appear here after the first database import.</p></div>';return;}
       box.innerHTML=items.map(function(item){
