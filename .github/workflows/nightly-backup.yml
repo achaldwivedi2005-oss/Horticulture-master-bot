@@ -1,0 +1,112 @@
+name: Nightly backup and uptime checks
+
+on:
+  schedule:
+    - cron: "17 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly-backup
+  cancel-in-progress: false
+
+jobs:
+  validate-and-backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout backup branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/question-studio-dec2026
+          fetch-depth: 0
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Validate Python and tests
+        run: |
+          python -m py_compile bot.py question_studio.py staging_handbook_seed.py
+          python -m unittest discover -s tests -v
+      - name: Validate Mini App scripts
+        run: |
+          node --check public/handbook-series.js
+          node --check public/pyq.js
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          source = Path("public/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script(?:\\s[^>]*)?>(.*?)</script>", source, re.S)
+          inline = [s for s in scripts if s.strip()]
+          if not inline:
+              raise SystemExit("No inline Mini App script found")
+          Path("/tmp/miniapp-inline.js").write_text("\\n".join(inline), encoding="utf-8")
+          PY
+          node --check /tmp/miniapp-inline.js
+      - name: Validate Handbook backup integrity
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path("backups/handbook_horticulture_2026_supabase_snapshot_2026-12-13")
+          manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+          assert manifest.get("total_sets") == 23, manifest
+          assert manifest.get("total_questions") == 1380, manifest
+          for name in ("basic_horticulture.json", "pomology.json", "olericulture.json"):
+              data = json.loads((root / name).read_text(encoding="utf-8"))
+              assert isinstance(data.get("sets"), list), name
+          consolidated = json.loads((root / "HANDBOOK_HORTICULTURE_23_SETS_FINAL_OPTIMIZED_2026-12-13.json").read_text(encoding="utf-8"))
+          assert len(consolidated.get("sets", [])) == 23, len(consolidated.get("sets", []))
+          count = sum(len(s.get("data", {}).get("questions", [])) for s in consolidated["sets"])
+          assert count == 1380, count
+          print("Handbook snapshot validated: 23 sets / 1,380 questions")
+          PY
+      - name: Smoke-test live Mini App
+        run: |
+          python - <<'PY'
+          import urllib.request
+          urls = [
+              "https://horticulture-master-miniapp.onrender.com/",
+              "https://horticulture-master-question-studio.onrender.com/ready",
+          ]
+          for url in urls:
+              request = urllib.request.Request(url, headers={"User-Agent": "HorticultureMaster-UptimeCheck/1.0"})
+              with urllib.request.urlopen(request, timeout=25) as response:
+                  body = response.read(512)
+                  if response.status != 200:
+                      raise SystemExit(f"{url}: HTTP {response.status}")
+                  print(f"OK {url} HTTP {response.status} ({len(body)} bytes sampled)")
+          PY
+      - name: Commit backup audit record
+        run: |
+          mkdir -p backups/health
+          python - <<'PY'
+          import json, os, subprocess
+          from datetime import datetime, timezone
+          from pathlib import Path
+          stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          payload = {
+              "checked_at_utc": stamp,
+              "branch": "feature/question-studio-dec2026",
+              "handbook_snapshot": "backups/handbook_horticulture_2026_supabase_snapshot_2026-12-13",
+              "expected_sets": 23,
+              "expected_questions": 1380,
+              "validation": "passed",
+              "production_mutated": False
+          }
+          Path("backups/health/latest.json").write_text(json.dumps(payload, indent=2) + "\\n", encoding="utf-8")
+          Path("backups/health/history.jsonl").open("a", encoding="utf-8").write(json.dumps(payload, separators=(",", ":")) + "\\n")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add backups/health/latest.json backups/health/history.jsonl
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: record nightly backup and uptime validation"
+            git push origin HEAD:feature/question-studio-dec2026
+          fi
