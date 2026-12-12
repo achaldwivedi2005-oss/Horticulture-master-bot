@@ -334,7 +334,7 @@ function hmCorrectIndexes(feedback,options){
  if(!feedback)return [];
  if(Number.isInteger(feedback.correct_index))return [feedback.correct_index];
  const raw=String(feedback.correct_answer||"").trim().toUpperCase();
- if(/^[A-D](?:\\s*[,/;]\\s*[A-D])*$/.test(raw))return raw.match(/[A-D]/g).map(letter=>letter.charCodeAt(0)-65);
+ if(/^[A-D](?:\s*[,/;]\s*[A-D])*$/.test(raw))return raw.match(/[A-D]/g).map(letter=>letter.charCodeAt(0)-65);
  return [];
 }
 function renderQuestion(){
