@@ -36,6 +36,8 @@
   `;
   if (!document.getElementById("hmHandbookStyles")) { const st=document.createElement("style");st.id="hmHandbookStyles";st.textContent=BADGE_CSS;document.head.appendChild(st); }
   const safe=(v)=>typeof esc==="function"?esc(String(v??"")):String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const isJitendraSeries=(t)=>!!(t&&(t.series_code==="BASIC_HORTICULTURE_JITENDRA_SINGH_2026"||
+    (String(t.book_author||"").toLowerCase().includes("jitendra singh")&&String(t.book_title||t.book_tag||"").toLowerCase().includes("basic horticulture"))));
   const groupOf=(s)=>String(s.series_group||s.subject||s.group||"").toLowerCase();
   function groupFor(s){const n=groupOf(s);if(n.includes("pomo")||n.includes("fruit"))return"Pomology";if(n.includes("oleri")||n.includes("vegetable"))return"Olericulture";if(n.includes("basic")||n.includes("general"))return"Basic Horticulture";return"";}
   function categoryFor(g){return g==="Pomology"?"Fruit Science":g==="Olericulture"?"Vegetable Science":"General Horticulture";}
@@ -181,7 +183,7 @@
   };
   const oldCard=window.renderTestCard;
   if(typeof oldCard==="function")window.renderTestCard=function(t){
-    const jitendra=t.series_code==="BASIC_HORTICULTURE_JITENDRA_SINGH_2026";
+    const jitendra=isJitendraSeries(t);
     let html=oldCard(t),book=!!t.is_handbook_series||String(t.series_badge||"").toUpperCase().includes("HANDBOOK")||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE")||jitendra;
     if(!book)return html;
     window.hmHandbookTests=window.hmHandbookTests||{};window.hmHandbookTests[t.id]=t;
@@ -234,9 +236,9 @@
     api("/api/test-series").then(d=>{
       const el=document.getElementById("testlist");if(!el)return;
       const source=d.tests||[];
-      const jitendra=source.filter(t=>t.series_code==="BASIC_HORTICULTURE_JITENDRA_SINGH_2026");
+      const jitendra=source.filter(isJitendraSeries);
       const all=source.filter(t=>t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE"));
-      const legacy=source.filter(t=>!(t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE"))&&t.series_code!=="BASIC_HORTICULTURE_JITENDRA_SINGH_2026");
+      const legacy=source.filter(t=>!(t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE"))&&!isJitendraSeries(t));
       window.hmHandbookTests=Object.fromEntries(all.concat(jitendra).map(t=>[t.id,t]));
       let out=all.length?renderHandbookFolder(all):"";
       out+=jitendra.length?renderJitendraFolder(jitendra):"";
@@ -266,7 +268,7 @@
 (function(){
 "use strict";
 const E=function(v){return typeof esc==="function"?esc(String(v==null?"":v)):String(v==null?"":v).replace(/[&<>"']/g,function(c){return({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]);});};
-const isJitendra=function(t){return !!(t&&t.series_code==="BASIC_HORTICULTURE_JITENDRA_SINGH_2026");};
+const isJitendra=function(t){return !!(t&&(t.series_code==="BASIC_HORTICULTURE_JITENDRA_SINGH_2026"||(String(t.book_author||"").toLowerCase().includes("jitendra singh")&&String(t.book_title||t.book_tag||"").toLowerCase().includes("basic horticulture"))));};
 const isBook=function(t){return !!(t&&(t.is_handbook_series||String(t.series_badge||"").toUpperCase().includes("HANDBOOK")||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE")||isJitendra(t)));};
 const seriesRibbon=function(t){return isJitendra(t)?"BASIC HORTICULTURE BY JITENDRA SINGH":"HANDBOOK OF HORTICULTURE";};
 function hmReferenceHtml(q){

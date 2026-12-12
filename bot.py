@@ -10188,7 +10188,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
             for row in rows:
                 item=json.loads(row["data"])
-                if item.get("test_type")!="test_series" or locks.get(item.get("series_category",""),False): continue
+                is_jitendra_book = item.get("series_code") == "BASIC_HORTICULTURE_JITENDRA_SINGH_2026"
+                # Jitendra Singh is a separate book folder, not part of the
+                # Handbook category-lock switch. Keep its premium Test Series visible.
+                if item.get("test_type")!="test_series" or (locks.get(item.get("series_category",""),False) and not is_jitendra_book): continue
                 if item.get("source_quiz_id") and item.get("is_locked",False): continue
                 item["id"]=row["test_id"]; item["status"]=row["status"]; item["access_tier"]=item.get("access_tier","premium" if item.get("source_quiz_id") and item.get("prime_only",True) else "public"); item["questions_count"]=len(item.get("questions",[])); item.pop("questions",None); items.append(item)
             category_order={"Fruit Science":0,"General Horticulture":1,"Vegetable Science":2}
