@@ -266,7 +266,7 @@ window.configureHandbookTest=function(id){
  '<div class="panel"><h3>Test mode</h3><label class="testrow"><span><b>Exam Mode</b><small class="muted">No answers appear while attempting. The full answer key and references appear only after all selected questions are submitted.</small></span><input type="radio" name="hm_mode" value="exam" checked onchange="updateHandbookModeNote()"></label>'+
  '<label class="testrow"><span><b>Practice Mode</b><small class="muted">The correct answer, explanation and reference appear immediately after each response.</small></span><input type="radio" name="hm_mode" value="practice" onchange="updateHandbookModeNote()"></label><div id="hmModeNote" class="hm-mode-note" role="status" aria-live="polite">EXAM MODE selected — the complete answer key is revealed only after all selected questions are submitted.</div></div>'+
  '<div class="panel"><h3>Number of questions</h3><select id="hmQuestionCount" class="field"><option value="60">All 60 questions</option><option value="30">30 questions · Random selection</option></select>'+
- '<h3 style="margin-top:14px">Time limit (minutes)</h3><input id="hmDuration" class="field" type="number" min="1" max="600" value="'+Number(t.duration_minutes||120)+'">'+
+ '<h3 style="margin-top:14px">Time limit (minutes)</h3><input id="hmDuration" class="field" type="number" min="0" max="600" value="'+Number(t.duration_minutes||120)+'">'+
  '<h3 style="margin-top:14px">Marking scheme</h3><select id="hmMarkPreset" class="field" onchange="document.getElementById(&quot;hmCustomMarks&quot;).style.display=this.value===&quot;custom&quot;?&quot;grid&quot;:&quot;none&quot;">'+
  '<option value="4,1">+4 / −1 · ICAR default</option><option value="1,0.25">+1 / −0.25</option><option value="1,0">+1 / 0</option><option value="custom">Custom marking</option></select>'+
  '<div id="hmCustomMarks" class="formgrid" style="display:none;margin-top:10px"><label>Correct answer marks<input id="hmCorrectMarks" class="field" type="number" step="0.25" value="'+Number(m.correct==null?4:m.correct)+'"></label><label>Incorrect answer penalty<input id="hmWrongMarks" class="field" type="number" step="0.25" value="'+Number(m.incorrect==null?1:m.incorrect)+'"></label></div></div>'+
@@ -277,7 +277,7 @@ window.configureHandbookTest=function(id){
 window.updateHandbookModeNote=function(){
  const selected=(document.querySelector('input[name="hm_mode"]:checked')||{}).value||"exam";
  const note=document.getElementById("hmModeNote");
- if(note){note.textContent=selected==="practice"?"PRACTICE MODE selected — after each answer you will immediately see the correct option, explanation and reference.":"EXAM MODE selected — no answers are revealed while attempting; the full answer key, explanations and references appear only after all selected questions are submitted.";note.classList.toggle("practice",selected==="practice");}
+ document.querySelectorAll('input[name="hm_mode"]').forEach(function(input){const label=input.closest("label");if(label)label.classList.toggle("hm-mode-label-active",!!input.checked);});if(note){note.textContent=selected==="practice"?"PRACTICE MODE selected — after each answer you will immediately see the correct option, explanation and reference.":"EXAM MODE selected — no answers are revealed while attempting; the full answer key, explanations and references appear only after all selected questions are submitted.";note.classList.toggle("practice",selected==="practice");}
 };
 window.startHandbookTest=async function(){
  const id=window.hmSelectedTestId,t=(window.hmHandbookTests||{})[id];if(!t){alert("Select a Handbook set first.");return;}
@@ -286,14 +286,14 @@ window.startHandbookTest=async function(){
  const preset=document.getElementById("hmMarkPreset").value||"4,1";let positive=4,penalty=1;
  if(preset==="custom"){positive=Number(document.getElementById("hmCorrectMarks").value);penalty=Number(document.getElementById("hmWrongMarks").value);}
  else{const a=preset.split(",");positive=Number(a[0]);penalty=Number(a[1]);}
- if(!Number.isInteger(duration)||duration<1||duration>600){alert("Enter a time limit from 1 to 600 minutes.");return;}
+ if(!Number.isInteger(duration)||duration<0||duration>600){alert("Enter a time limit from 0 to 600 minutes (0 = Timer OFF).");return;}
  if(!Number.isFinite(positive)||!Number.isFinite(penalty)||positive<0||penalty<0||positive>100||penalty>100){alert("Enter valid marking values from 0 to 100.");return;}
  try{
   const d=await api("/api/mock/start",{test_id:id,mode:mode,question_count:count,duration_minutes:duration,marking:{correct:positive,incorrect:penalty}});
-  window.hmCurrentMode=mode;window.hmCurrentTestId=id;window.hmFeedbackById={};window.hmTimerDurationSeconds=duration*60;
+  window.hmCurrentMode=mode;window.hmCurrentTestId=id;window.hmFeedbackById={};window.hmTimerDurationSeconds=duration*60;window.hmCurrentTestTitle=t.title||"HANDBOOK OF HORTICULTURE";
   attemptId=d.attempt_id;questions=d.questions||[];answers={};current=0;deadline=d.deadline;
   if(!questions.length){alert("No questions were returned for this set.");return;}
-  renderQuestion();clearInterval(timer);timer=setInterval(updateTimer,1000);updateTimer();
+  renderQuestion();clearInterval(timer);if(deadline>0){timer=setInterval(updateTimer,1000);updateTimer();}
  }catch(e){if(e.message==="prime_membership_required")showPrimePlans();else alert(e.message||"Could not start this test.");}
 };
 const priorRender=window.renderQuestion;
@@ -309,8 +309,7 @@ window.renderQuestion=function(){
  let feedback="";
  if(practice&&fb)feedback='<div class="panel" style="margin-top:12px;border-color:'+(fb.correct?'#75d69b':'#e58f80')+'"><b>'+(fb.correct?'Correct answer ✓':'Incorrect answer')+'</b><p>Correct option: '+E(fb.correct_answer||"")+'</p>'+
   (fb.explanation?'<p><b>Explanation:</b> '+E(fb.explanation)+'</p>':'')+hmReferenceHtml(fb)+'</div>';
- setPage('<button class="back" onclick="showTests(&quot;test_series&quot;)">← Test Series</button><div class="testrow"><span class="pill">'+(practice?'PRACTICE MODE':'EXAM MODE')+'</span><b id="clock" style="color:var(--gold);font-size:19px">--:--</b></div>'+
-  '<div class="hm-series-head"><span class="hm-book-ribbon">✦ HANDBOOK OF HORTICULTURE ✦</span></div><div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div>'+
+ setPage('<button class="back" onclick="showTests(&quot;test_series&quot;)">← Test Series</button><div class="hm-test-toolbar"><div class="hm-test-identity"><span class="hm-test-eyebrow">'+(practice?'PRACTICE MODE':'EXAM MODE')+' · TEST SERIES</span><strong title="'+E(window.hmCurrentTestTitle||"HANDBOOK OF HORTICULTURE")+'">'+E(window.hmCurrentTestTitle||"HANDBOOK OF HORTICULTURE")+'</strong><small>QUESTION '+(current+1)+' OF '+questions.length+'</small></div><div class="hm-test-clock-card" id="hmTimerCard"><div class="hm-timer-ring" id="hmTimerRing"></div><div class="hm-test-clock-copy"><span>TIME LEFT</span><b id="clock">--:--</b></div></div></div><div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div>'+
   '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+'</div>'+stem+opts+feedback+
   '<div class="testrow" style="margin-top:18px"><button class="btn secondary" onclick="moveQuestion(-1)" '+(current===0?'disabled':'')+'>← Previous</button><button class="btn" onclick="moveQuestion(1)">'+(current===questions.length-1?'Review':'Next →')+'</button></div>'+
   '<div class="section"><div class="sectionhead"><h2>Question palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map(function(x,i){const k=String(x.id==null?i:x.id);return '<button class="pal '+(answers[k]!==undefined?'done ':'')+(i===current?'current':'')+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>';}).join("")+'</div></div>'+
@@ -454,10 +453,12 @@ window.hmSetBookImage=function(i,input){
  function formatClock(seconds){const hours=Math.floor(seconds/3600),minutes=Math.floor((seconds%3600)/60),secs=seconds%60;return hours>0?String(hours).padStart(2,"0")+":"+String(minutes).padStart(2,"0")+":"+String(secs).padStart(2,"0"):String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(secs).padStart(2,"0");}
  window.updateTimer=function(){
   if(!window.hmCurrentMode){if(typeof previousUpdate==="function")return previousUpdate();return;}
-  const seconds=Math.max(0,Number(deadline||0)-Math.floor(Date.now()/1000)),total=Math.max(1,Number(window.hmTimerDurationSeconds)||seconds||1);
-  const progress=Math.max(0,Math.min(100,seconds/total*100)),clock=document.getElementById("clock"),ring=document.getElementById("hmTimerRing"),card=document.getElementById("hmTimerCard");
+  const clock=document.getElementById("clock"),ring=document.getElementById("hmTimerRing"),card=document.getElementById("hmTimerCard");
+  if(!deadline||Number(deadline)<=0){if(clock)clock.textContent="Timer OFF";if(card)card.classList.add("timer-off");return;}
+  const seconds=Math.max(0,Number(deadline)-Math.floor(Date.now()/1000)),total=Math.max(1,Number(window.hmTimerDurationSeconds)||seconds||1);
+  const progress=Math.max(0,Math.min(100,seconds/total*100));
   if(clock)clock.textContent=formatClock(seconds);if(ring)ring.style.setProperty("--hm-progress",progress.toFixed(2)+"%");
-  if(card){card.classList.toggle("urgent",seconds<=300);card.classList.toggle("warning",seconds<=900&&seconds>300);}
+  if(card){card.classList.remove("timer-off");card.classList.toggle("urgent",seconds<=300);card.classList.toggle("warning",seconds<=900&&seconds>300);}
   if(seconds<=0){clearInterval(timer);if(typeof window.submitTest==="function")window.submitTest(false);}
  };
  const previousRender=window.renderQuestion;
