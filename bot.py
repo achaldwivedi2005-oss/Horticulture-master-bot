@@ -698,6 +698,160 @@ async def init_db():
             c.execute("ALTER TABLE practice_questions ADD COLUMN is_golden INTEGER NOT NULL DEFAULT 0")
             c.execute("UPDATE practice_questions SET access_tier='public' WHERE topic IN (?,?)", ("General Horticulture · Basic horticulture", "General Horticulture · Botany , Genetic , Climate"))
             c.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (34, ?)", (datetime.datetime.now(IST_TZ).isoformat(),))
+        # ICAR JRF PYQ seed library (one-time, idempotent migration).
+        pyq_seed_migration = c.execute("SELECT 1 FROM schema_migrations WHERE version=35").fetchone()
+        if not pyq_seed_migration:
+            seed_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "icar_pyq_seed.json")
+            if os.path.isfile(seed_path):
+                try:
+                    with open(seed_path, "r", encoding="utf-8") as seed_file:
+                        seed_bundle = json.load(seed_file)
+                    seed_sets = seed_bundle.get("datasets", [])
+                    imported_sets = 0
+                    for seed_set in seed_sets:
+                        topic = str(seed_set.get("topic") or "").strip()[:80]
+                        exam = str(seed_set.get("exam") or "ICAR JRF").strip()[:40]
+                        year = int(seed_set.get("year") or 0)
+                        access_tier = "public" if str(seed_set.get("access_tier") or "premium").lower() == "public" else "premium"
+                        if not topic or not 1900 <= year <= 2100:
+                            raise ValueError("Invalid ICAR PYQ seed set metadata")
+                        slug = re.sub(r"[^A-Za-z0-9]+", "_", topic).strip("_").lower()[:48]
+                        base_created = datetime.datetime.now(IST_TZ)
+                        for position, source_question in enumerate(seed_set.get("questions", [])):
+                            question = str(source_question.get("question") or "").strip()
+                            options = source_question.get("options") if isinstance(source_question.get("options"), list) else []
+                            correct = source_question.get("correct")
+                            if not question or len(options) < 2 or correct is None:
+                                continue
+                            item = {
+                                "question": question,
+                                "options": [str(option).strip() for option in options],
+                                "correct": correct,
+                                "explanation": str(source_question.get("explanation") or "").strip(),
+                                "source_question_id": str(source_question.get("source_question_id") or ""),
+                                "source_question_number": source_question.get("source_question_number"),
+                                "source_title": str(seed_set.get("source_file") or ""),
+                                "question_format": str(source_question.get("question_format") or "mcq"),
+                                "usage_categories": ["pyq"],
+                                "order_index": position,
+                            }
+                            question_id = "icar_pyq_" + str(year) + "_" + slug + "_" + str(position + 1)
+                            created_at = (base_created + datetime.timedelta(microseconds=position)).isoformat()
+                            c.execute(
+                                "INSERT OR IGNORE INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",
+                                (question_id, topic, exam, year, "mcq", json.dumps(item, ensure_ascii=False), created_at, access_tier, 0),
+                            )
+                        imported_sets += 1
+                    if seed_sets and imported_sets == len(seed_sets):
+                        c.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (35, ?)", (datetime.datetime.now(IST_TZ).isoformat(),))
+                        logger.info("ICAR PYQ seed import complete: sets=%s questions=%s", imported_sets, int(seed_bundle.get("total_questions") or 0))
+                except Exception:
+                    logger.exception("ICAR PYQ seed import failed; migration 35 will retry on next startup")
+        # Safely route My Quiz placements without touching existing Test Series rows.
+        # Keep the oldest non-PYQ Mini Quiz as the single Mini Quiz exception; move
+        # the rest to Full Mock Tests. PYQs remain only in their dedicated folders.
+        section_route_migration = c.execute("SELECT 1 FROM schema_migrations WHERE version=36").fetchone()
+        if not section_route_migration:
+            try:
+                quiz_rows = c.execute("SELECT quiz_id,data FROM quizzes").fetchall()
+                mini_candidates = []
+                pyq_cleanup_count = 0
+                now = str(int(time.time()))
+                for quiz_row in quiz_rows:
+                    quiz_id = str(quiz_row["quiz_id"])
+                    try:
+                        quiz_data = json.loads(quiz_row["data"] or "{}")
+                    except Exception:
+                        continue
+                    assigned = quiz_data.get("miniapp_assignments")
+                    if not isinstance(assigned, list):
+                        continue
+                    assigned = sorted({str(value) for value in assigned if value in ("test_series", "mini_quiz", "pyq", "mock_test")})
+                    if "pyq" in assigned and "mini_quiz" in assigned:
+                        new_sections = [value for value in assigned if value != "mini_quiz"]
+                        safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", quiz_id)
+                        old_prefix = "quizstudio_" + safe_id + "_mini_quiz_"
+                        c.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?", (len(old_prefix), old_prefix))
+                        quiz_data["miniapp_assignments"] = new_sections
+                        c.execute("UPDATE quizzes SET data=? WHERE quiz_id=?", (json.dumps(quiz_data, ensure_ascii=False), quiz_id))
+                        pyq_cleanup_count += 1
+                    elif "mini_quiz" in assigned:
+                        try:
+                            created_order = float(quiz_data.get("created") or 0)
+                        except (TypeError, ValueError):
+                            created_order = 0.0
+                        mini_candidates.append((created_order, quiz_id, quiz_data, assigned))
+                mini_candidates.sort(key=lambda item: (item[0], item[1]))
+                keep_mini_id = mini_candidates[0][1] if mini_candidates else None
+                moved_count = 0
+                kept_count = 0
+                for _, quiz_id, quiz_data, assigned in mini_candidates:
+                    if quiz_id == keep_mini_id:
+                        kept_count += 1
+                        continue
+                    raw_questions = quiz_data.get("questions") if isinstance(quiz_data.get("questions"), list) else []
+                    if not raw_questions:
+                        continue
+                    new_sections = [value for value in assigned if value != "mini_quiz"]
+                    if "mock_test" not in new_sections:
+                        new_sections.append("mock_test")
+                    new_sections = sorted(set(new_sections))
+                    safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", quiz_id)
+                    prefix = "quizstudio_" + safe_id + "_"
+                    old_mini_prefix = prefix + "mini_quiz_"
+                    c.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?", (len(old_mini_prefix), old_mini_prefix))
+                    chunks = [raw_questions[index:index + 50] for index in range(0, len(raw_questions), 50)]
+                    category = str(quiz_data.get("subject") or "General Horticulture")
+                    if category not in ("Fruit Science", "Vegetable Science", "General Horticulture"):
+                        category = "General Horticulture"
+                    for number, chunk in enumerate(chunks, 1):
+                        mapped = []
+                        for index, question in enumerate(chunk):
+                            if not isinstance(question, dict):
+                                continue
+                            options = question.get("options") if isinstance(question.get("options"), list) else []
+                            correct = question.get("correct", question.get("answer", question.get("answer_key", 0)))
+                            if isinstance(correct, str) and len(correct) == 1 and correct.upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+                                correct = ord(correct.upper()) - 65
+                            if not isinstance(correct, (int, list)) or not options:
+                                continue
+                            mapped_question = {
+                                "id": str(question.get("id", index)),
+                                "question": str(question.get("question") or question.get("text") or ""),
+                                "options": options,
+                                "correct": correct,
+                                "explanation": str(question.get("explanation") or ""),
+                            }
+                            mapped_question.update({key: question[key] for key in ("photo", "photo_url", "image_url", "image", "matching_rows", "list1_title", "list2_title", "image_index", "source_question_id") if key in question})
+                            mapped.append(mapped_question)
+                        if not mapped:
+                            continue
+                        test_id = prefix + "mock_test_s" + str(number)
+                        test_data = {
+                            "title": str(quiz_data.get("topic") or quiz_data.get("subject") or "Horticulture") + " · Mock Test · Set " + str(number),
+                            "questions": mapped,
+                            "duration_minutes": 120,
+                            "test_type": "full_mock",
+                            "series_category": category,
+                            "marking": {"correct": 4, "incorrect": 1},
+                            "source_quiz_id": quiz_id,
+                            "source_section": "mock_test",
+                            "is_locked": False,
+                            "prime_only": True,
+                            "access_tier": "premium",
+                            "batch_number": number,
+                        }
+                        c.execute(
+                            "INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(test_id) DO UPDATE SET status='published',data=excluded.data,updated_at=excluded.updated_at",
+                            (test_id, "published", json.dumps(test_data, ensure_ascii=False), now, now),
+                        )
+                    quiz_data["miniapp_assignments"] = new_sections
+                    c.execute("UPDATE quizzes SET data=? WHERE quiz_id=?", (json.dumps(quiz_data, ensure_ascii=False), quiz_id))
+                    moved_count += 1
+                c.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (36, ?)", (datetime.datetime.now(IST_TZ).isoformat(),))
+                logger.info("MY QUIZ ROUTING MIGRATION complete: moved=%s kept_mini_quiz=%s pyq_only=%s", moved_count, kept_count, pyq_cleanup_count)
+            except Exception:
+                logger.exception("MY QUIZ ROUTING MIGRATION failed; version 36 will retry on next startup")
         logger.info("STARTUP_DB: schema statements complete; committing")
         conn.commit()
         conn.close()
@@ -10495,8 +10649,9 @@ createEffects();loadHome();
             exam=str((params.get("exam") or [""])[0])[:40]
             year=str((params.get("year") or [""])[0])[:4]
             qtype=str((params.get("type") or ["mcq"])[0])[:20]
-            try: limit=max(1,min(50,int((params.get("limit") or ["10"])[0])))
+            try: limit=max(1,min(200,int((params.get("limit") or ["10"])[0])))
             except Exception: limit=10
+            shuffle_questions = str((params.get("shuffle") or ["1"])[0]).strip().lower() not in ("0", "false", "off", "no")
             with self._db() as db:
                 prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
                 is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
@@ -10511,7 +10666,7 @@ createEffects();loadHome();
                         if tier_row and int(tier_row["premium"] or 0):
                             self._json(403,{"error":"premium_required","message":"This question set is reserved for Prime Members."}); return
                     sql+=" AND access_tier='public'"
-                sql+=" ORDER BY RANDOM() LIMIT ?"; args.append(limit)
+                sql+=(" ORDER BY RANDOM()" if shuffle_questions else " ORDER BY created_at ASC")+" LIMIT ?"; args.append(limit)
                 rows=db.execute(sql,tuple(args)).fetchall()
             items=[]
             for x in rows:
@@ -11023,7 +11178,10 @@ createEffects();loadHome();
                 sections=body.get("sections",[])
                 if not isinstance(sections,list) or any(x not in allowed for x in sections):
                     self._json(400,{"error":"invalid_sections"}); return
-                sections=sorted(set(sections)); raw_questions=quiz.get("questions",[])
+                sections=sorted(set(sections))
+                if "pyq" in sections:
+                    sections=[section for section in sections if section!="mini_quiz"]
+                raw_questions=quiz.get("questions",[])
                 if sections and not raw_questions: self._json(400,{"error":"quiz_has_no_questions"}); return
                 now=str(int(time.time())); prefix="quizstudio_"+re.sub(r"[^A-Za-z0-9_-]","_",qid)+"_"
                 with self._db() as db:
