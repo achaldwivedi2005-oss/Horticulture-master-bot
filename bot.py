@@ -747,16 +747,15 @@ async def init_db():
                         logger.info("ICAR PYQ seed import complete: sets=%s questions=%s", imported_sets, int(seed_bundle.get("total_questions") or 0))
                 except Exception:
                     logger.exception("ICAR PYQ seed import failed; migration 35 will retry on next startup")
-        # Safely route My Quiz placements without touching existing Test Series rows.
-        # Keep the oldest non-PYQ Mini Quiz as the single Mini Quiz exception; move
-        # the rest to Full Mock Tests. PYQs remain only in their dedicated folders.
+        # Safely organize My Quiz items without modifying existing Test Series rows.
+        # Keep the current Mini Quiz (Mango in this database) as the single exception.
+        # Route the other real horticulture quizzes into Mock Tests; PYQs stay separate.
         section_route_migration = c.execute("SELECT 1 FROM schema_migrations WHERE version=36").fetchone()
         if not section_route_migration:
             try:
                 quiz_rows = c.execute("SELECT quiz_id,data FROM quizzes").fetchall()
+                parsed = []
                 mini_candidates = []
-                pyq_cleanup_count = 0
-                now = str(int(time.time()))
                 for quiz_row in quiz_rows:
                     quiz_id = str(quiz_row["quiz_id"])
                     try:
@@ -764,45 +763,63 @@ async def init_db():
                     except Exception:
                         continue
                     assigned = quiz_data.get("miniapp_assignments")
-                    if not isinstance(assigned, list):
-                        continue
-                    assigned = sorted({str(value) for value in assigned if value in ("test_series", "mini_quiz", "pyq", "mock_test")})
-                    if "pyq" in assigned and "mini_quiz" in assigned:
-                        new_sections = [value for value in assigned if value != "mini_quiz"]
-                        safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", quiz_id)
-                        old_prefix = "quizstudio_" + safe_id + "_mini_quiz_"
-                        c.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?", (len(old_prefix), old_prefix))
-                        quiz_data["miniapp_assignments"] = new_sections
-                        c.execute("UPDATE quizzes SET data=? WHERE quiz_id=?", (json.dumps(quiz_data, ensure_ascii=False), quiz_id))
-                        pyq_cleanup_count += 1
-                    elif "mini_quiz" in assigned:
-                        try:
-                            created_order = float(quiz_data.get("created") or 0)
-                        except (TypeError, ValueError):
-                            created_order = 0.0
-                        mini_candidates.append((created_order, quiz_id, quiz_data, assigned))
+                    assigned = sorted({str(value) for value in assigned if value in ("test_series", "mini_quiz", "pyq", "mock_test")}) if isinstance(assigned, list) else []
+                    created_order = float(quiz_data.get("created") or 0) if str(quiz_data.get("created") or "").replace(".", "", 1).isdigit() else 0.0
+                    title = str(quiz_data.get("topic") or quiz_data.get("title") or quiz_data.get("subject") or "").strip()
+                    questions = quiz_data.get("questions") if isinstance(quiz_data.get("questions"), list) else []
+                    parsed.append((created_order, quiz_id, quiz_data, assigned, title, questions))
+                    if "mini_quiz" in assigned and "pyq" not in assigned:
+                        mini_candidates.append((created_order, quiz_id))
                 mini_candidates.sort(key=lambda item: (item[0], item[1]))
                 keep_mini_id = mini_candidates[0][1] if mini_candidates else None
+                now = str(int(time.time()))
                 moved_count = 0
-                kept_count = 0
-                for _, quiz_id, quiz_data, assigned in mini_candidates:
-                    if quiz_id == keep_mini_id:
-                        kept_count += 1
+                kept_mini_count = 0
+                pyq_only_count = 0
+                skipped_special_count = 0
+                for _, quiz_id, quiz_data, assigned, title, raw_questions in parsed:
+                    safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", quiz_id)
+                    prefix = "quizstudio_" + safe_id + "_"
+                    mini_prefix = prefix + "mini_quiz_"
+                    if "pyq" in assigned:
+                        if "mini_quiz" in assigned:
+                            c.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?", (len(mini_prefix), mini_prefix))
+                            quiz_data["miniapp_assignments"] = [value for value in assigned if value != "mini_quiz"]
+                            c.execute("UPDATE quizzes SET data=? WHERE quiz_id=?", (json.dumps(quiz_data, ensure_ascii=False), quiz_id))
+                        pyq_only_count += 1
                         continue
-                    raw_questions = quiz_data.get("questions") if isinstance(quiz_data.get("questions"), list) else []
-                    if not raw_questions:
+                    if quiz_id == keep_mini_id:
+                        kept_mini_count += 1
+                        continue
+                    normalized_title = re.sub(r"\s+", " ", title).strip().lower()
+                    subject = str(quiz_data.get("subject") or "").strip().lower()
+                    is_daily = quiz_id.startswith("auto_") or normalized_title == "daily challenge"
+                    is_placeholder = normalized_title in ("", ".", "h", "ho", "server 1", "format check")
+                    # The source PDF is already imported in the dedicated 2026 ICAR PYQ folder.
+                    is_seeded_icar_pyq = normalized_title == "2026" and subject == "icar jrf"
+                    if is_daily or is_placeholder or is_seeded_icar_pyq or len(raw_questions) < 10:
+                        if "mini_quiz" in assigned:
+                            c.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?", (len(mini_prefix), mini_prefix))
+                            quiz_data["miniapp_assignments"] = [value for value in assigned if value != "mini_quiz"]
+                            c.execute("UPDATE quizzes SET data=? WHERE quiz_id=?", (json.dumps(quiz_data, ensure_ascii=False), quiz_id))
+                        skipped_special_count += 1
                         continue
                     new_sections = [value for value in assigned if value != "mini_quiz"]
                     if "mock_test" not in new_sections:
                         new_sections.append("mock_test")
                     new_sections = sorted(set(new_sections))
-                    safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", quiz_id)
-                    prefix = "quizstudio_" + safe_id + "_"
-                    old_mini_prefix = prefix + "mini_quiz_"
-                    c.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?", (len(old_mini_prefix), old_mini_prefix))
+                    # Remove the old Mini Quiz copy only; the saved quiz source is retained.
+                    if "mini_quiz" in assigned:
+                        c.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?", (len(mini_prefix), mini_prefix))
                     chunks = [raw_questions[index:index + 50] for index in range(0, len(raw_questions), 50)]
                     category = str(quiz_data.get("subject") or "General Horticulture")
-                    if category not in ("Fruit Science", "Vegetable Science", "General Horticulture"):
+                    if category.strip().lower() in ("fruit science", "fruit science "):
+                        category = "Fruit Science"
+                    elif category.strip().lower() in ("vegetable science", "vegetables science"):
+                        category = "Vegetable Science"
+                    elif category.strip().lower() not in ("general horticulture", "horticulture"):
+                        category = "General Horticulture"
+                    else:
                         category = "General Horticulture"
                     for number, chunk in enumerate(chunks, 1):
                         mapped = []
@@ -828,7 +845,7 @@ async def init_db():
                             continue
                         test_id = prefix + "mock_test_s" + str(number)
                         test_data = {
-                            "title": str(quiz_data.get("topic") or quiz_data.get("subject") or "Horticulture") + " · Mock Test · Set " + str(number),
+                            "title": title + " · Mock Test · Set " + str(number),
                             "questions": mapped,
                             "duration_minutes": 120,
                             "test_type": "full_mock",
@@ -849,7 +866,7 @@ async def init_db():
                     c.execute("UPDATE quizzes SET data=? WHERE quiz_id=?", (json.dumps(quiz_data, ensure_ascii=False), quiz_id))
                     moved_count += 1
                 c.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (36, ?)", (datetime.datetime.now(IST_TZ).isoformat(),))
-                logger.info("MY QUIZ ROUTING MIGRATION complete: moved=%s kept_mini_quiz=%s pyq_only=%s", moved_count, kept_count, pyq_cleanup_count)
+                logger.info("MY QUIZ ROUTING MIGRATION complete: moved=%s kept_mini_quiz=%s pyq_only=%s skipped_special=%s", moved_count, kept_mini_count, pyq_only_count, skipped_special_count)
             except Exception:
                 logger.exception("MY QUIZ ROUTING MIGRATION failed; version 36 will retry on next startup")
         logger.info("STARTUP_DB: schema statements complete; committing")
