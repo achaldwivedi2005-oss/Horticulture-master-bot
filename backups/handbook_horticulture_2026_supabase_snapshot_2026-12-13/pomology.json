@@ -7852,7 +7852,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 05",
             "correct": 0,
             "options": [
-              "Model 3 compares 1st–4th-order branches; yield responses were reported for 4th/5th-order pruning with paclobutrazol.",
+              "Model 3: 1st–4th-order branches; yield responses in 4th/5th-order pruning with paclobutrazol.",
               "Model 3 is the litchi umbrella-canopy method",
               "Model 3 is based only on root pruning and has no branch-order comparison",
               "Model 3 requires removal of all leaves without regard to branch order"
@@ -8137,7 +8137,7 @@
             "options": [
               "Model 1 is for litchi, Model 2 for pomegranate, Model 3 for citrus and Model 4 for cashew",
               "Model 4 avoids canopy rebuilding",
-              "Model 1: partial rejuvenation; 2: skeletonization; 3: branch-order pruning; 4: phased reiterative pruning.",
+              "Models: 1 partial rejuvenation; 2 skeletonization; 3 branch-order pruning; 4 reiterative pruning.",
               "All four models are identical ground-level cuts"
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -8191,7 +8191,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 05",
             "correct": 0,
             "options": [
-              "Aonla: dormant heading/top-working; pomegranate: severe heading of old branches; ber: heading/top-working with superior cultivars.",
+              "Aonla: dormant heading/top-working; pomegranate: severe old-branch heading; ber: heading/top-working with improved cultivars.",
               "All three use the identical mango Model 1 without modification",
               "Aonla: no pruning; pomegranate: only root pruning; ber: remove all roots",
               "Aonla: only hedging; pomegranate: retain dead branches; ber: no rejuvenation"
@@ -8249,7 +8249,7 @@
             "options": [
               "Harvest first, then retain all dead branches and stop pruning",
               "Prune only; no care is needed after cutting",
-              "Assess and prune orchard; protect cuts; provide nutrition/irrigation; thin shoots, rebuild canopy and protect plants.",
+              "Assess/prune orchard; protect cuts; irrigate and nourish; thin shoots, rebuild canopy and protect plants.",
               "Apply fertilizer first and permanently avoid irrigation and pest management"
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -8281,7 +8281,7 @@
               "Only fertilizer cost in the first month",
               "Only tree height measured immediately after cutting",
               "Only the number of cut branches, without monitoring fruit response",
-              "Canopy rebuilding restores light, supports new shoots and improves later fruit set, yield and quality."
+              "Canopy rebuilding restores light and new shoots, improving later fruit set, yield and quality."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "An orchard owner asks how success of rejuvenation should be assessed. Which set of indicators best follows the source?",
@@ -9554,7 +9554,7 @@
               "NAA 250 ppm as the only seed treatment",
               "Paclobutrazol 5 g per tree",
               "Ethrel 500 ppm to stop germination",
-              "GA3 around 50–250 ppm to promote germination and help substitute for chilling in listed fruit species"
+              "GA3 (50–250 ppm) promotes germination and may partly replace chilling in listed fruit crops."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A temperate-fruit seed lot shows poor germination because of dormancy/chilling requirement. Which treatment is aligned with the chapter?",
@@ -9945,7 +9945,7 @@
             "correct": 1,
             "options": [
               "Brassinosteroids are described as growth-retardant herbicides",
-              "Brassinosteroids are polyhydroxy steroids; jasmonates include JA/methyl-JA; salicylic acid is ortho-hydroxybenzoic acid.",
+              "Brassinosteroids: polyhydroxy steroids; jasmonates: JA/methyl-JA; salicylic acid: ortho-hydroxybenzoic acid.",
               "All three are described as synthetic auxins",
               "Jasmonates are described as polyamines, and salicylic acid as ethylene"
             ],
@@ -10005,7 +10005,7 @@
               "Strigolactones and nitrous oxide are not included in the chapter",
               "Strigolactones are fruit-ripening gases; nitrous oxide is a synthetic auxin",
               "Both are described only as inhibitors of fruit drop",
-              "Strigolactones inhibit shoot/AM-fungal branching; nitrous oxide affects growth, germination, senescence, flowering and stomata."
+              "Strigolactones: shoot/AM-fungal branching; nitrous oxide: growth, germination, senescence, flowering and stomata."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A researcher compares strigolactones and nitrous oxide in horticulture. Which pairing is accurate?",
@@ -11612,7 +11612,7 @@
               "Heading back opens the canopy from the base; thinning out leaves stubs; dehorning removes only terminal buds.",
               "All three operations mean removal of dead wood.",
               "Heading back is root pruning; thinning out is pinching; dehorning is fruit thinning.",
-              "Heading back promotes secondary branches; thinning opens canopy; dehorning leaves short rejuvenation/top-working stubs."
+              "Heading back promotes secondary shoots; thinning opens canopy; dehorning leaves stubs for rejuvenation/top-working."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A technician is asked to differentiate heading back, thinning out and dehorning for three distinct objectives. Which mapping is correct?",
@@ -11666,7 +11666,7 @@
             "correct": 1,
             "options": [
               "Every small wound must be coated with thick oil paint immediately.",
-              "Callus covers wounds; large cuts need protection, but unsuitable coverings trap moisture or may be toxic.",
+              "Callus heals wounds; protect large cuts, but unsuitable coverings may trap moisture or be toxic.",
               "The text says wounds never heal naturally.",
               "All covering materials are equivalent and have no risk."
             ],
@@ -11724,7 +11724,7 @@
               "Both crops require identical severe winter pruning.",
               "Mango is described as needing heavy annual dormant pruning, while grape needs none.",
               "Grapevines should never be pruned in North India.",
-              "North Indian grapes: winter pruning, retaining renewal/fruiting canes; evergreen mango: light framework/sanitary pruning."
+              "North Indian grapes: winter prune, retain renewal/fruiting canes; evergreen mango: light framework/sanitary pruning."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A grower in North India is deciding whether to prune grapevines in winter and mango trees in the same period. Which distinction is supported?",
@@ -13268,7 +13268,7 @@
             "correct": 1,
             "options": [
               "Apple—10%; almond—one tree every fourth row; citrus—33%.",
-              "Apple: ~33% pollinizers; almond: 1 pollinizer row per 2 main-cultivar rows; citrus: 10–15% in self-incompatible varieties.",
+              "Apple: ~33% pollinizers; almond: 1 row per 2 main-cultivar rows; citrus: 10–15% if self-incompatible.",
               "Apple—3–4 varieties; almond—33%; citrus—one row per two.",
               "All three are recommended at 25%."
             ],
@@ -13381,7 +13381,7 @@
             "correct": 1,
             "options": [
               "All four crops are listed with fig wasps only.",
-              "Almond: honey/bumble/solitary bees, flies; pear: same + hover flies; mango: flies, hover/honey/stingless bees, wasps; guava: honey/stingless/bumble/solitary bees.",
+              "Almond: honey/bumble/solitary bees, flies; pear: + hoverflies; mango: flies, hover/honey/stingless bees, wasps; guava: honey/stingless/bumble/solitary bees.",
               "Almond and pear are listed with nitidulid beetles only.",
               "Mango and guava are listed with oil-palm weevils."
             ],
@@ -13410,7 +13410,7 @@
             "options": [
               "Both methods mean adding more bee colonies.",
               "Bouquets are grafted on trunks; top-working uses detached branches in water.",
-              "Bouquets use detached flowering branches in water; top-working grafts pollinizer branches onto main-cultivar trees.",
+              "Bouquets: detached flowering branches in water; top-working: graft pollinizer branches onto main-cultivar trees.",
               "Neither method is discussed in the chapter."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -13439,7 +13439,7 @@
               "Yield response alone determines one fixed hive density for all crops.",
               "All crops require exactly 3 colonies/ha regardless of area.",
               "The hives table is unrelated to crop identity.",
-              "High yield response does not set universal hive density; colony needs also vary with flowering and planting conditions."
+              "Yield response does not set hive density; colony needs vary with flowering and planting conditions."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A team is interpreting the bee-pollinated yield table and the hive table together. Which conclusion is best supported?",
@@ -14840,7 +14840,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 09",
             "correct": 0,
             "options": [
-              "Khejri's canopy/root system permits annual crops; jowar, pearl millet, moth and cluster bean grow between trees.",
+              "Khejri roots/canopy allow annual crops such as jowar, pearl millet, moth bean and cluster bean between trees.",
               "Khejri is used only as a nursery rootstock.",
               "The system excludes all annual crops.",
               "The system requires a closed dense canopy that prevents intercrops."
@@ -14953,7 +14953,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 09",
             "correct": 0,
             "options": [
-              "Both diversify income: mango supports off-year returns; sapota/mango–teak buffers field-crop losses.",
+              "Both diversify income: mango buffers off-years; sapota/mango–teak buffers field-crop failures.",
               "The systems are designed only to increase the main fruit tree's canopy height.",
               "Both systems exclude seasonal crops.",
               "The Handbook states that fruit-based intercropping has no economic role."

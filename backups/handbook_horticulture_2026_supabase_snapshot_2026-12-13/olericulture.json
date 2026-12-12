@@ -6660,7 +6660,7 @@
               "Rain shelters are underground; naturally ventilated greenhouses require heating coils.",
               "Both are only used for cold-desert leafy vegetables.",
               "Neither uses cladding materials.",
-              "Rain shelters suit high-rainfall tropics; naturally ventilated houses regulate heat without mechanical heating/cooling."
+              "Rain shelters suit high-rainfall tropics; naturally ventilated houses regulate heat without mechanical systems."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 29: Protected Cultivation of Horticultural Crops, printed page(s) 224.",
             "question": "Which combination best distinguishes rain shelters from naturally ventilated greenhouses?",
@@ -8371,7 +8371,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Olericulture · Set 05",
             "correct": 0,
             "options": [
-              "Use clean planting material/tools, cover crops or mulch, mechanical weeding and suitable chemical/biocontrol measures.",
+              "Start with clean material/tools; use cover crops/mulch, mechanical weeding and suitable chemical/biocontrol measures.",
               "Use only a single herbicide and ignore field sanitation.",
               "Use only hand weeding after seed set.",
               "Spread weed seeds with contaminated implements and suppress them by flooding."
@@ -9906,7 +9906,7 @@
             "options": [
               "Only wheat, rice and sugarcane.",
               "Only tea, coffee and pepper.",
-              "Examples include radish, carrot, onion, turmeric, bottle gourd, cauliflower, tomato and brinjal-potato.",
+              "Examples: radish, carrot, onion, turmeric, bottle gourd, cauliflower, tomato and brinjal–potato.",
               "Only rose and chrysanthemum."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 25: Cropping System and Inter-crops, printed page(s) 198.",
@@ -10168,7 +10168,7 @@
               "Papaya: wheat-rice rotation; aonla: no intercrops after canopy closure.",
               "Papaya: only tomato; aonla: only rice.",
               "Both are described as monocultures.",
-              "Papaya: French bean/Honeydew; aonla: filtered-light intercrops such as brinjal, moth bean and fenugreek."
+              "Papaya: French bean/Honeydew; aonla: filtered-light intercrops—brinjal, moth bean and fenugreek."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 25: Cropping System and Inter-crops, printed page(s) 199.",
             "question": "Which combination correctly distinguishes the papaya and aonla systems?",
@@ -10284,7 +10284,7 @@
               "Replace every perennial crop with one annual monocrop.",
               "Use only one crop species per unit area.",
               "Avoid all understory crops under tree canopies.",
-              "Use horizontal and vertical space by combining annual/seasonal crops with perennial trees or plantation crops."
+              "Multistorey cropping layers seasonal crops with perennial fruit or plantation trees."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 25: Cropping System and Inter-crops, printed page(s) 198.",
             "question": "Which integrated statement best captures the purpose of multistorey cropping described by the Handbook?",
@@ -10310,7 +10310,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Olericulture · Set 06",
             "correct": 0,
             "options": [
-              "Banana: onion/tomato/radish; oil palm: brinjal/amaranthus/gourds; coconut: brinjal/amaranthus/snake/bottle gourd.",
+              "Banana: onion/tomato/radish; oil palm: brinjal/amaranthus/gourds; coconut: brinjal/amaranthus/gourds.",
               "Banana field: apple/pear; oil palm: wheat/rice; coconut: tea/coffee.",
               "All three: only tomato monocrop.",
               "Banana field: rose; oil palm: barley; coconut: grape."
@@ -10371,7 +10371,7 @@
             "options": [
               "Only the colour of mulch matters.",
               "All regions require identical crop combinations.",
-              "Crop choice varies with region, grower skill, spacing/intensity, space and market/processing facilities.",
+              "Crop choices depend on region, grower skill, cropping intensity/space and market or processing access.",
               "Only plant height determines cropping choices."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 25: Cropping System and Inter-crops, printed page(s) 201.",
@@ -12014,7 +12014,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Olericulture · Set 07",
             "correct": 0,
             "options": [
-              "Avoid synthetic inputs/GMOs, keep records, segregate certified produce and undergo on-site inspection.",
+              "Avoid synthetic inputs/GMOs; keep records, segregate certified produce and allow on-site inspection.",
               "Use synthetic pesticides, mix produce, and skip inspections.",
               "Only label the produce without records.",
               "Certification depends only on a single germination test."
