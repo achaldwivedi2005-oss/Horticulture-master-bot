@@ -10795,8 +10795,8 @@ createEffects();loadHome();
             exam=str((params.get("exam") or [""])[0])[:40]
             year=str((params.get("year") or [""])[0])[:4]
             qtype=str((params.get("type") or ["mcq"])[0])[:20]
-            try: limit=max(1,min(200,int((params.get("limit") or ["10"])[0])))
-            except Exception: limit=10
+            try: limit=max(1,min(500,int((params.get("limit") or ["500"])[0])))
+            except Exception: limit=500
             shuffle_questions = str((params.get("shuffle") or ["1"])[0]).strip().lower() not in ("0", "false", "off", "no")
             with self._db() as db:
                 prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
