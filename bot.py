@@ -11162,6 +11162,16 @@ def main():
     disable_polling = str(os.getenv("DISABLE_TELEGRAM_POLLING", "")).strip().lower() in ("1", "true", "yes")
     if disable_polling:
         logger.warning("STAGING_API_ONLY: Telegram polling disabled; Mini App API remains available.")
+        # The API-only service does not enter Telegram's post_init hook, so it
+        # must initialize the SQLite schema and run data migrations itself.
+        # Without this, Mini App API requests hit an empty database (no tables).
+        try:
+            logger.info("STAGING_API_ONLY: initializing database for Mini App API")
+            asyncio.run(load_all_data())
+            logger.info("STAGING_API_ONLY: database initialized; Mini App API ready")
+        except Exception:
+            logger.exception("STAGING_API_ONLY: database initialization failed")
+            raise
         try:
             while True:
                 time.sleep(60)
