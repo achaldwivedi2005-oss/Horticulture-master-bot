@@ -9,8 +9,8 @@
   const FAMILY_COUNTS = {statement_combination:30,case_based:9,integrated_analysis:9,assertion_reason:5,matching:3,sequence:1,direct:3};
   const BRAND = "HANDBOOK OF HORTICULTURE";
   const BADGE_CSS = `
-    .hm-book-ribbon{display:inline-flex;align-items:center;gap:7px;padding:7px 13px;border-radius:999px;color:#fff0ad;font-size:11px;letter-spacing:.11em;font-weight:950;border:1px solid #f2d27a;background:linear-gradient(110deg,#231b08,#6d5013,#2a210d);box-shadow:0 0 12px #e1b84c66,inset 0 0 10px #f6d77722;text-shadow:0 0 8px #f4d26e;animation:hmBookShine 3s linear infinite}
-    @keyframes hmBookShine{0%,100%{box-shadow:0 0 8px #e1b84c55,inset 0 0 8px #f6d77718}50%{box-shadow:0 0 20px #ffd76d99,inset 0 0 14px #f6d77733}}
+    .hm-book-ribbon{position:relative;isolation:isolate;overflow:hidden;display:inline-flex;align-items:center;gap:9px;padding:6px 16px 6px 8px;border-radius:999px;color:#fff0ad;font-size:11px;letter-spacing:.11em;font-weight:950;border:1px solid #f2d27a;background:linear-gradient(112deg,#1c1608 0%,#73551a 35%,#33260d 72%,#171207 100%);box-shadow:0 0 13px #e1b84c77,inset 0 0 12px #f6d77726;text-shadow:0 1px 7px #f4d26e;animation:hmBookShine 3.2s ease-in-out infinite}.hm-book-ribbon:before{content:"";display:inline-block;position:relative;z-index:1;width:31px;height:36px;flex:0 0 31px;background:url("./handbook-emblem.svg") center/contain no-repeat;filter:drop-shadow(0 0 4px #eac66b)}.hm-book-ribbon:after{content:"";position:absolute;z-index:0;top:-40%;bottom:-40%;left:-35%;width:24%;transform:skewX(-22deg);background:linear-gradient(90deg,transparent,#fff2c477,transparent);animation:hmBookSweep 3.6s ease-in-out infinite;pointer-events:none}@keyframes hmBookSweep{0%,38%{left:-35%}82%,100%{left:125%}}
+    @keyframes hmBookShine{0%,100%{box-shadow:0 0 8px #e1b84c55,inset 0 0 8px #f6d77718}50%{box-shadow:0 0 18px #ffd76d99,inset 0 0 14px #f6d77733}}
     .hm-series-head{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:12px 0}
     .hm-tier-free{color:#b7f7cc;border:1px solid #63cc89;background:#12351f}
     .hm-tier-prime{color:#ffe49b;border:1px solid #d4aa49;background:#3a2c0d}
