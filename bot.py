@@ -156,7 +156,7 @@ ADMIN_ID = 5183668353
 ADMIN_USERNAME = "Akash_dwivedii"          # official admin handle
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GIMINI_API_KEY", "")  # accept legacy Render typo
-MINI_APP_URL = "https://horticulture-master-miniapp.onrender.com/?v=37.4"  # canonical V37.4 Mini App URL
+MINI_APP_URL = "https://horticulture-master-miniapp.onrender.com/?v=37.5"  # canonical V37.5 Mini App URL
 
 CHANNEL_USERNAME = "@Horticulturemaster"
 GROUP_USERNAME = "@horticulturmasterquiz"
