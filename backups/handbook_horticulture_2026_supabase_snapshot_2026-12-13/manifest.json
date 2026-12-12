@@ -1,0 +1,28 @@
+{
+  "snapshot_date": "2026-12-13",
+  "source_project_ref": "bpqravdzbsyfzcnrucij",
+  "source_table": "public.mock_tests",
+  "scope": "The 23 published Handbook of Horticulture sets only; no user rows, attempts, keys, or secrets.",
+  "total_sets": 23,
+  "total_questions": 1380,
+  "files": [
+    {
+      "path": "backups/handbook_horticulture_2026_supabase_snapshot_2026-12-13/basic_horticulture.json",
+      "group": "Basic Horticulture",
+      "sets": 6,
+      "questions": 360
+    },
+    {
+      "path": "backups/handbook_horticulture_2026_supabase_snapshot_2026-12-13/pomology.json",
+      "group": "Pomology",
+      "sets": 9,
+      "questions": 540
+    },
+    {
+      "path": "backups/handbook_horticulture_2026_supabase_snapshot_2026-12-13/olericulture.json",
+      "group": "Olericulture",
+      "sets": 8,
+      "questions": 480
+    }
+  ]
+}
