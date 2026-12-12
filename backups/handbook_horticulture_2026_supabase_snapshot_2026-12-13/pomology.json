@@ -13381,12 +13381,12 @@
             "correct": 1,
             "options": [
               "All four crops are listed with fig wasps only.",
-              "Almond: honey/bumble/solitary bees, flies; pear: + hoverflies; mango: flies, hover/honey/stingless bees, wasps; guava: honey/stingless/bumble/solitary bees.",
+              "Almond—H/B/S, flies; pear—H/B/S/Hv; mango—flies/Hv/H/St/wasps; guava—H/St/B/S.",
               "Almond and pear are listed with nitidulid beetles only.",
               "Mango and guava are listed with oil-palm weevils."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
-            "question": "An orchard includes almond and pear, while a separate block has mango and guava. Which set of pollinator groups is supported by Table 1?",
+            "question": "Which pollinators are listed for almond, pear, mango and guava? Codes: H=honey bee, B=bumble bee, S=solitary bee, St=stingless bee, Hv=hoverfly.",
             "brand_tag": "HANDBOOK OF HORTICULTURE",
             "exam_level": "ICAR JRF/SRF",
             "source_tag": "HANDBOOK OF HORTICULTURE",

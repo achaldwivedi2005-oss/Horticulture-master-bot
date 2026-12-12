@@ -101,7 +101,8 @@ def seed_staging_handbook_series_from_repo(db_path: str, repo_root: str) -> dict
 
     connection = sqlite3.connect(db_path, timeout=20)
     inserted = 0
-    already_present = 0
+    updated = 0
+    unchanged = 0
     now = str(int(time.time()))
     try:
         table = connection.execute(
@@ -110,21 +111,26 @@ def seed_staging_handbook_series_from_repo(db_path: str, repo_root: str) -> dict
         if not table:
             raise RuntimeError("mock_tests table was not created by the normal database initialiser.")
         for record in records:
-            cursor = connection.execute(
-                "INSERT OR IGNORE INTO mock_tests"
-                "(test_id,status,starts_at,data,created_at,updated_at) VALUES(?,?,NULL,?,?,?)",
-                (
-                    record["test_id"],
-                    record["status"],
-                    json.dumps(record["data"], ensure_ascii=False),
-                    now,
-                    now,
-                ),
-            )
-            if cursor.rowcount == 1:
+            encoded = json.dumps(record["data"], ensure_ascii=False)
+            existing = connection.execute(
+                "SELECT status,data FROM mock_tests WHERE test_id=?",
+                (record["test_id"],),
+            ).fetchone()
+            if existing is None:
+                connection.execute(
+                    "INSERT INTO mock_tests"
+                    "(test_id,status,starts_at,data,created_at,updated_at) VALUES(?,?,NULL,?,?,?)",
+                    (record["test_id"], record["status"], encoded, now, now),
+                )
                 inserted += 1
+            elif existing[0] != record["status"] or existing[1] != encoded:
+                connection.execute(
+                    "UPDATE mock_tests SET status=?,data=?,updated_at=? WHERE test_id=?",
+                    (record["status"], encoded, now, record["test_id"]),
+                )
+                updated += 1
             else:
-                already_present += 1
+                unchanged += 1
         connection.commit()
         stored = connection.execute(
             "SELECT COUNT(*) FROM mock_tests WHERE test_id LIKE 'hm_handbook_2026_%'"
@@ -141,6 +147,7 @@ def seed_staging_handbook_series_from_repo(db_path: str, repo_root: str) -> dict
         "sets": len(records),
         "questions": total_questions,
         "inserted_sets": inserted,
-        "already_present_sets": already_present,
+        "updated_sets": updated,
+        "unchanged_sets": unchanged,
         "database": "staging SQLite",
     }

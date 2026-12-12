@@ -81,11 +81,47 @@ class StagingHandbookSeedTests(unittest.TestCase):
             self.assertEqual(first["questions"], 1380)
             self.assertEqual(first["inserted_sets"], 23)
             self.assertEqual(second["inserted_sets"], 0)
-            self.assertEqual(second["already_present_sets"], 23)
+            self.assertEqual(second["updated_sets"], 0)
+            self.assertEqual(second["unchanged_sets"], 23)
             with sqlite3.connect(db_path) as connection:
                 self.assertEqual(
                     connection.execute("SELECT COUNT(*) FROM mock_tests").fetchone()[0], 23
                 )
+
+    def test_updates_existing_set_when_github_snapshot_changes(self):
+        with tempfile.TemporaryDirectory() as root:
+            self._make_fixture(root)
+            db_path = os.path.join(root, "staging.sqlite3")
+            with sqlite3.connect(db_path) as connection:
+                connection.execute(
+                    "CREATE TABLE mock_tests (test_id TEXT PRIMARY KEY, status TEXT NOT NULL, "
+                    "starts_at TEXT, data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+                )
+
+            first = seed_staging_handbook_series_from_repo(db_path, root)
+            self.assertEqual(first["inserted_sets"], 23)
+
+            snapshot_path = os.path.join(
+                root, "backups", "handbook_horticulture_2026_supabase_snapshot_2026-12-13",
+                "basic_horticulture.json"
+            )
+            with open(snapshot_path, "r", encoding="utf-8") as handle:
+                bundle = json.load(handle)
+            bundle["sets"][0]["data"]["questions"][0]["options"][0] = "Updated balanced option"
+            with open(snapshot_path, "w", encoding="utf-8") as handle:
+                json.dump(bundle, handle)
+
+            second = seed_staging_handbook_series_from_repo(db_path, root)
+            self.assertEqual(second["inserted_sets"], 0)
+            self.assertEqual(second["updated_sets"], 1)
+            self.assertEqual(second["unchanged_sets"], 22)
+            with sqlite3.connect(db_path) as connection:
+                row = connection.execute(
+                    "SELECT data FROM mock_tests WHERE test_id=?",
+                    ("hm_handbook_2026_test_01",)
+                ).fetchone()
+            saved = json.loads(row[0])
+            self.assertEqual(saved["questions"][0]["options"][0], "Updated balanced option")
 
     def test_rejects_page_numbers_inside_question_options(self):
         with tempfile.TemporaryDirectory() as root:
