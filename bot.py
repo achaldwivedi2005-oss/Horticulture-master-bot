@@ -11333,23 +11333,18 @@ def main():
 
     async def post_init(application):
         global bot_username, needs_save
-        logger.info("STARTUP: post_init entered; loading database")
-        try:
-            await load_all_data()
-        except Exception:
-            logger.exception("STARTUP: load_all_data failed")
-            raise
-        logger.info("STARTUP: database loaded; preparing bot")
-        ai_assistant_settings()
-        seed_bundled_branding_assets()
-        if needs_save:
-            logger.info("STARTUP: startup defaults queued for background autosave; skipping blocking full-database rewrite")
-        me = await application.bot.get_me()
-        bot_username = me.username
-        logger.info("Bot username: @%s", bot_username)
 
-        # Keep Telegram's persistent chat menu pointed at the current Mini App.
-        # Older Menu buttons can otherwise keep launching a stale URL after a redeploy.
+        # Synchronize Telegram's persistent Mini App menu BEFORE loading the database.
+        # A slow database must not leave the old menu URL in place.
+        logger.info("STARTUP: post_init entered; syncing Telegram Mini App menu")
+        try:
+            me = await application.bot.get_me()
+            bot_username = me.username
+            logger.info("Bot username: @%s", bot_username)
+        except Exception:
+            logger.exception("STARTUP: Telegram authentication failed")
+            raise
+
         if MINI_APP_URL.startswith("https://"):
             try:
                 miniapp_menu = MenuButtonWebApp(
@@ -11375,7 +11370,19 @@ def main():
         else:
             logger.warning("MINIAPP_MENU_SYNC_SKIPPED: MINI_APP_URL is not a valid https URL")
 
-        # Clear any leftover webhook so polling works alone
+        logger.info("STARTUP: loading database")
+        try:
+            await load_all_data()
+        except Exception:
+            logger.exception("STARTUP: load_all_data failed")
+            raise
+        logger.info("STARTUP: database loaded; preparing bot")
+        ai_assistant_settings()
+        seed_bundled_branding_assets()
+        if needs_save:
+            logger.info("STARTUP: startup defaults queued for background autosave; skipping blocking full-database rewrite")
+
+        # Clear any leftover webhook so polling works alone.
         try:
             await application.bot.delete_webhook(drop_pending_updates=True)
         except Exception as e:
