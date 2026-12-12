@@ -65,6 +65,8 @@ from question_studio import (
     BulkQuestionEditError, prepare_bulk_question_updates,
 )
 from staging_handbook_seed import seed_staging_handbook_series_from_repo
+from staging_jitendra_seed import seed_staging_jitendra_series_from_repo
+from mock_attempt_engine import prepare_attempt, public_question, evaluate_answer, grade_attempt
 
 # Per-attempt answer validation cache. The attempt is bound to the test snapshot
 # loaded at /api/mock/start; a process restart safely falls back to the database.
@@ -78,7 +80,7 @@ def _cache_mock_attempt_questions(attempt_id, questions, deadline):
     for index, question in enumerate(questions or []):
         if not isinstance(question, dict):
             continue
-        question_id = str(question.get("id", index))
+        question_id = str(question.get("id", question.get("question_id", index)))
         options = question.get("options", [])
         valid_ids[question_id] = len(options) if isinstance(options, list) else 0
     now = int(time.time())
@@ -716,6 +718,7 @@ async def init_db():
         c.execute("CREATE TABLE IF NOT EXISTS miniapp_announcements (announcement_id TEXT PRIMARY KEY, message TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
         c.execute("CREATE TABLE IF NOT EXISTS mock_tests (test_id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'draft', starts_at TEXT, data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
         c.execute("CREATE TABLE IF NOT EXISTS mock_attempts (attempt_id TEXT PRIMARY KEY, test_id TEXT NOT NULL, uid TEXT NOT NULL, started_at TEXT NOT NULL, deadline_at TEXT NOT NULL, submitted_at TEXT, status TEXT NOT NULL, answers_json TEXT NOT NULL, result_json TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS mock_attempt_configs (attempt_id TEXT PRIMARY KEY, config_json TEXT NOT NULL, created_at TEXT NOT NULL)")
         c.execute("CREATE TABLE IF NOT EXISTS mock_error_bank (error_id TEXT PRIMARY KEY, uid TEXT NOT NULL, test_id TEXT NOT NULL, attempt_id TEXT NOT NULL, question_id TEXT NOT NULL, question_json TEXT NOT NULL, user_answer TEXT, correct_answer TEXT, created_at TEXT NOT NULL)")
         c.execute("CREATE TABLE IF NOT EXISTS mock_bookmarks (bookmark_id TEXT PRIMARY KEY, uid TEXT NOT NULL, question_key TEXT NOT NULL, question_json TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(uid, question_key))")
         c.execute("CREATE TABLE IF NOT EXISTS miniapp_presence (uid TEXT PRIMARY KEY, display_name TEXT NOT NULL, username TEXT, last_seen TEXT NOT NULL)")
@@ -10210,9 +10213,20 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             with self._db() as db:
                 row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=? AND status='running'",(aid,uid)).fetchone()
                 if not row: self._json(404,{"error":"attempt_unavailable"}); return
-                testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-            test=json.loads(testrow["data"]); safe=[self._decorate_question({k:v for k,v in q.items() if k not in ("correct","answer","answer_key")}) for q in test.get("questions",[])]
-            self._json(200,{"attempt_id":aid,"deadline":int(row["deadline_at"]),"answers":json.loads(row["answers_json"] or "{}"),"questions":safe}); return
+                config_row=db.execute("SELECT config_json FROM mock_attempt_configs WHERE attempt_id=?",(aid,)).fetchone()
+                if config_row:
+                    attempt_config=json.loads(config_row["config_json"])
+                    snapshot=attempt_config.get("questions",[])
+                else:
+                    testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
+                    if not testrow: self._json(404,{"error":"test_unavailable"}); return
+                    snapshot=json.loads(testrow["data"]).get("questions",[])
+            safe=[self._decorate_question(public_question(q) if config_row else {k:v for k,v in q.items() if k not in ("correct","answer","answer_key")}) for q in snapshot]
+            response={"attempt_id":aid,"deadline":int(row["deadline_at"] or 0),"answers":json.loads(row["answers_json"] or "{}"),"questions":safe}
+            if config_row:
+                response["mode"]=attempt_config.get("mode","exam")
+                response["duration_minutes"]=attempt_config.get("duration_minutes",0)
+            self._json(200,response); return
         self._json(404, {"error":"not_found"})
 
     def do_POST(self):
@@ -11082,56 +11096,117 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     if not (is_prime or self._is_admin(user)):
                         prior=db.execute("SELECT COUNT(*) AS n FROM mock_attempts WHERE uid=? AND test_id=?",(uid,test_id)).fetchone()
                         if int(prior["n"] or 0)>=1: self._json(403,{"error":"public_mock_attempt_used"}); return
-                questions=test.get("questions",[]); duration=max(1,min(600,int(test.get("duration_minutes",120))))
-                now=int(time.time()); attempt=uuid.uuid4().hex
-                db.execute("INSERT INTO mock_attempts(attempt_id,test_id,uid,started_at,deadline_at,status,answers_json) VALUES(?,?,?,?,?,'running','{}')",(attempt,test_id,uid,str(now),str(now+duration*60)))
-            deadline=now+duration*60
-            _cache_mock_attempt_questions(attempt,questions,deadline)
-            safe=[self._decorate_question({k:v for k,v in q.items() if k not in ("correct","answer","answer_key")}) for q in questions]
-            self._json(201,{"attempt_id":attempt,"deadline":deadline,"questions":safe}); return
+
+                attempt_config=None
+                if test.get("test_type")=="test_series":
+                    try:
+                        attempt_config=prepare_attempt(test,body)
+                    except ValueError as exc:
+                        self._json(400,{"error":"invalid_test_settings","message":str(exc)}); return
+                    questions=attempt_config["questions"]
+                    duration=attempt_config["duration_minutes"]
+                else:
+                    questions=test.get("questions",[])
+                    duration=max(1,min(600,int(test.get("duration_minutes",120))))
+                if not questions:
+                    self._json(400,{"error":"test_has_no_questions"}); return
+
+                now=int(time.time())
+                deadline=now+duration*60 if duration>0 else 0
+                attempt=uuid.uuid4().hex
+                db.execute("INSERT INTO mock_attempts(attempt_id,test_id,uid,started_at,deadline_at,status,answers_json) VALUES(?,?,?,?,?,'running','{}')",(attempt,test_id,uid,str(now),str(deadline)))
+                if attempt_config is not None:
+                    attempt_config["test_id"]=test_id
+                    db.execute(
+                        "INSERT INTO mock_attempt_configs(attempt_id,config_json,created_at) VALUES(?,?,?)",
+                        (attempt,json.dumps(attempt_config,ensure_ascii=False,separators=(",",":")),str(now)),
+                    )
+
+            cache_expiry=deadline if deadline>0 else now+(30*24*60*60)
+            _cache_mock_attempt_questions(attempt,questions,cache_expiry)
+            safe=[self._decorate_question(public_question(q) if attempt_config is not None else {k:v for k,v in q.items() if k not in ("correct","answer","answer_key")}) for q in questions]
+            response={"attempt_id":attempt,"deadline":deadline,"questions":safe}
+            if attempt_config is not None:
+                response.update({
+                    "mode":attempt_config["mode"],
+                    "question_count":attempt_config["question_count"],
+                    "duration_minutes":attempt_config["duration_minutes"],
+                    "marking":attempt_config["marking"],
+                    "shuffle_questions":attempt_config["shuffle_questions"],
+                    "shuffle_options":attempt_config["shuffle_options"],
+                })
+            self._json(201,response); return
         if path in ("/api/mock/answer","/api/mock/submit"):
             aid=str(body.get("attempt_id",""))
             with self._db() as db:
                 row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=?",(aid,uid)).fetchone()
                 if not row or row["status"]!="running": self._json(404,{"error":"attempt_unavailable"}); return
+                config_row=db.execute("SELECT config_json FROM mock_attempt_configs WHERE attempt_id=?",(aid,)).fetchone()
+                attempt_config=json.loads(config_row["config_json"]) if config_row else None
                 answers=json.loads(row["answers_json"] or "{}")
+                attempt_deadline=int(row["deadline_at"] or 0)
                 if path.endswith("answer"):
-                    if int(time.time())>=int(row["deadline_at"]): path="/api/mock/submit"
+                    if attempt_deadline>0 and int(time.time())>=attempt_deadline:
+                        path="/api/mock/submit"
                     else:
                         qid=str(body.get("question_id","")); answer=body.get("answer")
                         option_counts=_get_mock_attempt_question_options(aid)
                         if option_counts is None:
-                            # Cache miss after a process restart: load once, then reuse
-                            # the attempt's validation snapshot for subsequent answers.
-                            testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-                            if not testrow:
-                                self._json(404,{"error":"test_unavailable"}); return
-                            live_questions=json.loads(testrow["data"]).get("questions",[])
-                            _cache_mock_attempt_questions(aid,live_questions,int(row["deadline_at"]))
+                            if attempt_config is not None:
+                                snapshot_questions=attempt_config.get("questions",[])
+                            else:
+                                testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
+                                if not testrow:
+                                    self._json(404,{"error":"test_unavailable"}); return
+                                snapshot_questions=json.loads(testrow["data"]).get("questions",[])
+                            cache_expiry=attempt_deadline if attempt_deadline>0 else int(time.time())+(30*24*60*60)
+                            _cache_mock_attempt_questions(aid,snapshot_questions,cache_expiry)
                             option_counts=_get_mock_attempt_question_options(aid) or {}
                         if qid not in option_counts or (answer is not None and not isinstance(answer,(int,list))): self._json(400,{"error":"invalid_answer"}); return
                         choices=answer if isinstance(answer,list) else ([] if answer is None else [answer])
-                        if any(not isinstance(choice,int) or choice<0 or choice>=option_counts[qid] for choice in choices): self._json(400,{"error":"invalid_answer_option"}); return
+                        if any(isinstance(choice,bool) or not isinstance(choice,int) or choice<0 or choice>=option_counts[qid] for choice in choices): self._json(400,{"error":"invalid_answer_option"}); return
                         answers[qid]=answer
                         db.execute("UPDATE mock_attempts SET answers_json=? WHERE attempt_id=?",(json.dumps(answers),aid))
-                        self._json(200,{"saved":True,"deadline":int(row["deadline_at"])}); return
-                testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone(); test=json.loads(testrow["data"]); qs=test.get("questions",[]); marking=test.get("marking",{}); positive=float(marking.get("correct",1)); negative=float(marking.get("incorrect",0)); correct=attempted=0
-                for i,q in enumerate(qs):
-                    qid=str(q.get("id",i)); ans=answers.get(qid)
-                    if ans is None: continue
-                    attempted+=1
-                    expected=q.get("correct",0)
-                    if isinstance(expected,list): ok=set(ans if isinstance(ans,list) else [ans])==set(expected)
-                    else: ok=ans==expected
-                    correct+=int(ok)
-                    if not ok:
-                        db.execute("INSERT INTO mock_error_bank(error_id,uid,test_id,attempt_id,question_id,question_json,user_answer,correct_answer,created_at) VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,uid,row["test_id"],aid,qid,json.dumps(q,ensure_ascii=False),json.dumps(ans,ensure_ascii=False),json.dumps(expected,ensure_ascii=False),str(int(time.time()))))
-                score=correct*positive-(attempted-correct)*negative; now=int(time.time())
-                result={"total":len(qs),"attempted":attempted,"correct":correct,"incorrect":attempted-correct,"unattempted":len(qs)-attempted,"score":score,"maximum":len(qs)*positive,"percentage":(100*score/(len(qs)*positive)) if qs and positive else 0,"time_taken":max(0,now-int(row["started_at"]))}
+                        feedback={"saved":True,"deadline":attempt_deadline}
+                        if attempt_config is not None and attempt_config.get("mode")=="practice":
+                            chosen_question=next((q for q in attempt_config.get("questions",[]) if str(q.get("id",q.get("question_id","")))==qid),None)
+                            if chosen_question is not None:
+                                feedback.update(evaluate_answer(chosen_question,answer))
+                        self._json(200,feedback); return
+
+                testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
+                if not testrow:
+                    self._json(404,{"error":"test_unavailable"}); return
+                test=json.loads(testrow["data"])
+                if attempt_config is not None:
+                    elapsed=max(0,int(time.time())-int(row["started_at"]))
+                    result,answer_review=grade_attempt(attempt_config,answers,elapsed)
+                    question_by_id={str(q.get("id",q.get("question_id",""))):q for q in attempt_config.get("questions",[])}
+                    for entry in answer_review:
+                        if entry.get("is_correct") is False:
+                            q=question_by_id.get(str(entry.get("id")))
+                            if q is not None:
+                                db.execute("INSERT INTO mock_error_bank(error_id,uid,test_id,attempt_id,question_id,question_json,user_answer,correct_answer,created_at) VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,uid,row["test_id"],aid,str(entry["id"]),json.dumps(q,ensure_ascii=False),json.dumps(entry.get("user_answer"),ensure_ascii=False),json.dumps(q.get("correct"),ensure_ascii=False),str(int(time.time()))))
+                else:
+                    qs=test.get("questions",[]); marking=test.get("marking",{}); positive=float(marking.get("correct",1)); negative=float(marking.get("incorrect",0)); correct=attempted=0
+                    for i,q in enumerate(qs):
+                        qid=str(q.get("id",i)); ans=answers.get(qid)
+                        if ans is None: continue
+                        attempted+=1
+                        expected=q.get("correct",0)
+                        if isinstance(expected,list): ok=set(ans if isinstance(ans,list) else [ans])==set(expected)
+                        else: ok=ans==expected
+                        correct+=int(ok)
+                        if not ok:
+                            db.execute("INSERT INTO mock_error_bank(error_id,uid,test_id,attempt_id,question_id,question_json,user_answer,correct_answer,created_at) VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,uid,row["test_id"],aid,qid,json.dumps(q,ensure_ascii=False),json.dumps(ans,ensure_ascii=False),json.dumps(expected,ensure_ascii=False),str(int(time.time()))))
+                    score=correct*positive-(attempted-correct)*negative; now=int(time.time())
+                    result={"total":len(qs),"attempted":attempted,"correct":correct,"incorrect":attempted-correct,"unattempted":len(qs)-attempted,"score":score,"maximum":len(qs)*positive,"percentage":(100*score/(len(qs)*positive)) if qs and positive else 0,"time_taken":max(0,now-int(row["started_at"]))}
+                    answer_review=[]
+                now=int(time.time())
                 db.execute("UPDATE mock_attempts SET status='submitted',submitted_at=?,result_json=? WHERE attempt_id=? AND status='running'",(str(now),json.dumps(result),aid))
-            self._record_study(uid,user,points=max(0,correct*10-(attempted-correct)*2),played=1)
-            self._json(200,{"result":result}); return
-        self._json(404,{"error":"not_found"})
+            self._record_study(uid,user,points=max(0,int(result.get("correct",0))*10-int(result.get("incorrect",0))*2),played=1)
+            self._json(200,{"result":result,"answer_review":answer_review}); return
+
 
 
 
@@ -11222,6 +11297,10 @@ def main():
                     DB_FILE, os.path.dirname(os.path.abspath(__file__))
                 )
                 logger.info("STAGING_HANDBOOK_SEED: %s", seed_result)
+                jitendra_seed_result = seed_staging_jitendra_series_from_repo(
+                    DB_FILE, os.path.dirname(os.path.abspath(__file__))
+                )
+                logger.info("STAGING_JITENDRA_SEED: %s", jitendra_seed_result)
             logger.info("STAGING_API_ONLY: database initialized; Mini App API ready")
         except Exception:
             logger.exception("STAGING_API_ONLY: database initialization failed")

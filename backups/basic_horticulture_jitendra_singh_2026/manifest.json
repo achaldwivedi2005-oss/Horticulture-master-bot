@@ -1,0 +1,128 @@
+{
+  "series_name": "BASIC HORTICULTURE · JITENDRA SINGH",
+  "series_code": "BASIC_HORTICULTURE_JITENDRA_SINGH_2026",
+  "book_title": "Basic Horticulture — Jitendra Singh",
+  "source_file": "basic horticulture jitendra singh.pdf",
+  "series_group": "Basic Horticulture",
+  "source_file_sha256": "5841e6e7b79db893ca0579d6eebe242c07dcb11a721b82ebb24be49ff4a75c82",
+  "total_sets": 8,
+  "questions_per_set": 75,
+  "total_questions": 600,
+  "source_status": "DRAFT_NOT_PUBLISHED",
+  "runtime_status": "published",
+  "family_mix_per_set": {
+    "direct": 59,
+    "matching": 10,
+    "sequence": 3,
+    "assertion_reason": 2,
+    "statement_combination": 1
+  },
+  "validation": {
+    "sets": 8,
+    "questions": 600,
+    "unique_question_ids": 600,
+    "four_options_per_question": true,
+    "valid_answer_indexes": true,
+    "explanations_present": true,
+    "printed_page_references_present": true
+  },
+  "source_note": "Set 8 includes supplementary practical-reference questions for Chapter 27 (printed pp. 385–413), because those pages are absent from the uploaded scan. The supplementary questions explicitly disclose this in their page_reference/source_reference fields.",
+  "sets": [
+    {
+      "set_number": 1,
+      "file": "set-01.json.gz",
+      "sha256": "9793cb0cf24dd7513c2df29872963d6f0a0acf3ab6f9784a19d1d8703c885bd1",
+      "gzip_sha256": "8b7028d6c7dc38a8c1ef292bb0d2f639824d8db3324b42210dbcbd2eb8f5920f",
+      "bytes": 10964,
+      "questions": 75,
+      "title": "Basic Horticulture · Set 01 · Horticulture Fundamentals, Classification, Plant Morphology and Bearing",
+      "pages": "1–87",
+      "duration_minutes": 100,
+      "difficulty_label": "Foundation to Moderate · CUET / ICAR JRF"
+    },
+    {
+      "set_number": 2,
+      "file": "set-02.json.gz",
+      "sha256": "1712aa0c4225d06489d9da58a02b6d22ada1db1d5a41fd64ee82c1c50cf1fda1",
+      "gzip_sha256": "25ea3cd34a26313069bb86fa05f49fb5bf027db8db37b8bab71d4d7b9d19c978",
+      "bytes": 12027,
+      "questions": 75,
+      "title": "Basic Horticulture · Set 02 · Soil and Climate, Varietal Wealth, Nursery and Vegetable Gardening",
+      "pages": "88–120",
+      "duration_minutes": 100,
+      "difficulty_label": "Moderate · CUET / ICAR JRF"
+    },
+    {
+      "set_number": 3,
+      "file": "set-03.json.gz",
+      "sha256": "37e708b69c29392179f6e2c9132ce1bf459eddd568c055f424d544527d137235",
+      "gzip_sha256": "6e83743de9a10fe2d9fc2e36527e581327a360d6c49aedcb768db2e3d01fa23d",
+      "bytes": 11799,
+      "questions": 75,
+      "title": "Basic Horticulture · Set 03 · Orchard Layout, Propagation, Training and Pruning",
+      "pages": "121–167",
+      "duration_minutes": 120,
+      "difficulty_label": "Moderate to Hard · ICAR JRF / SRF"
+    },
+    {
+      "set_number": 4,
+      "file": "set-04.json.gz",
+      "sha256": "e53d66371751352d2b3d5003aef263ac07d60bcb887ff8b3cda037318d323fb1",
+      "gzip_sha256": "d5bf229261bbb574e03c74b32000f4663d18cc274f349b3aa3b794ce7550a245",
+      "bytes": 11262,
+      "questions": 75,
+      "title": "Basic Horticulture · Set 04 · Nutrition, Biofertilizers, Plant Growth Regulators and Water Management",
+      "pages": "168–206",
+      "duration_minutes": 120,
+      "difficulty_label": "Hard · ICAR JRF / SRF"
+    },
+    {
+      "set_number": 5,
+      "file": "set-05.json.gz",
+      "sha256": "aa929b64377482d13904d3857e906dbd4059ca5a30f7a0f0e27f24ea468fa0fa",
+      "gzip_sha256": "40e9d5e3e0c5a17656d954967b53fb5e2172957d97601616172a6dad02a8ac96",
+      "bytes": 12418,
+      "questions": 75,
+      "title": "Basic Horticulture · Set 05 · Soil Fertility, Weed Management, Cropping Systems and Pest Management",
+      "pages": "207–262",
+      "duration_minutes": 120,
+      "difficulty_label": "Hard · ICAR JRF / SRF"
+    },
+    {
+      "set_number": 6,
+      "file": "set-06.json.gz",
+      "sha256": "3e3feeb462a3d7cbd5d59e40db10892ca97a4e0941e00ef8ebbf6d21d00ced9d",
+      "gzip_sha256": "5a914c2c3afae6a045d24f56c84fa0ae2048c27b94639894427a2d0e125b2283",
+      "bytes": 11706,
+      "questions": 75,
+      "title": "Basic Horticulture · Set 06 · Management of Diseases and Physiological Disorders",
+      "pages": "263–321",
+      "duration_minutes": 120,
+      "difficulty_label": "Hard to Advanced · ICAR JRF / SRF / NET"
+    },
+    {
+      "set_number": 7,
+      "file": "set-07.json.gz",
+      "sha256": "3796dc6962b12cf328e0a68c35342715086ca5b06cbd6ef8ee8e025b01b1ccae",
+      "gzip_sha256": "76b7a37f259ce39b836ec87bf8a09b581ec7866f0ec64876a5c36011104560a6",
+      "bytes": 11326,
+      "questions": 75,
+      "title": "Basic Horticulture · Set 07 · Maturity, Harvesting, Handling and Preservation",
+      "pages": "322–351",
+      "duration_minutes": 120,
+      "difficulty_label": "Advanced · JRF / SRF / NET"
+    },
+    {
+      "set_number": 8,
+      "file": "set-08.json.gz",
+      "sha256": "adb6a2cf7cd9cdff009ab052f7b4a98d0b2a15bbbe6c6ebc0ab384e748a8286a",
+      "gzip_sha256": "57c15475b0fe14b79819f55746b04fd79bd96dcb89f2fd039fa4429c41670a07",
+      "bytes": 13497,
+      "questions": 75,
+      "title": "Basic Horticulture · Set 08 · Ornamental Horticulture, Special Practices and Tools",
+      "pages": "352–413",
+      "duration_minutes": 120,
+      "difficulty_label": "Advanced to Very Hard · JRF / SRF / NET"
+    }
+  ]
+}
