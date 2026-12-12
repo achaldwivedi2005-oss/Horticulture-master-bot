@@ -50,7 +50,7 @@ from threading import Thread, Lock, BoundedSemaphore
 from io import BytesIO
 from collections import deque
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatMemberUpdated, ChatMember, WebAppInfo, MenuButtonWebApp, InputFile, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatMemberUpdated, ChatMember, WebAppInfo, MenuButtonDefault, InputFile, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.error import BadRequest, RetryAfter, Forbidden, NetworkError
 from telegram.ext import (
     Application, CommandHandler, MessageHandler, CallbackQueryHandler,
@@ -11334,46 +11334,19 @@ def main():
     async def post_init(application):
         global bot_username, needs_save
 
-        # Synchronize Telegram's persistent Mini App menu BEFORE loading the database.
-        # A slow database must not leave the old menu URL in place.
-        logger.info("STARTUP: post_init entered; syncing Telegram Mini App menu")
+        # Respect the Menu Button setting configured in BotFather.
+        # Reset any older per-bot/per-chat override to Telegram's default.
         try:
-            me = await application.bot.get_me()
-            bot_username = me.username
-            logger.info("Bot username: @%s", bot_username)
-            logger.info(
-                "TELEGRAM_MAIN_APP_STATUS: username=@%s has_main_web_app=%s",
-                bot_username,
-                getattr(me, "has_main_web_app", None),
-            )
+            default_menu = MenuButtonDefault()
+            await application.bot.set_chat_menu_button(menu_button=default_menu)
+            if ADMIN_ID:
+                await application.bot.set_chat_menu_button(
+                    chat_id=ADMIN_ID,
+                    menu_button=default_menu,
+                )
+            logger.info("MINIAPP_MENU_DEFAULT_RESET: BotFather default restored; menu is not forced on")
         except Exception:
-            logger.exception("STARTUP: Telegram authentication failed")
-            raise
-
-        if MINI_APP_URL.startswith("https://"):
-            try:
-                miniapp_menu = MenuButtonWebApp(
-                    text="Open Horticulture",
-                    web_app=WebAppInfo(url=MINI_APP_URL),
-                )
-                await application.bot.set_chat_menu_button(menu_button=miniapp_menu)
-                if ADMIN_ID:
-                    await application.bot.set_chat_menu_button(
-                        chat_id=ADMIN_ID,
-                        menu_button=miniapp_menu,
-                    )
-                current_menu = await application.bot.get_chat_menu_button(chat_id=ADMIN_ID)
-                current_webapp = getattr(current_menu, "web_app", None)
-                current_url = getattr(current_webapp, "url", "") if current_webapp else ""
-                logger.info(
-                    "MINIAPP_MENU_SYNC: default + admin menu set; verified_url=%s; type=%s",
-                    current_url,
-                    getattr(current_menu, "type", "unknown"),
-                )
-            except Exception:
-                logger.exception("MINIAPP_MENU_SYNC_FAILED: could not update Telegram menu button")
-        else:
-            logger.warning("MINIAPP_MENU_SYNC_SKIPPED: MINI_APP_URL is not a valid https URL")
+            logger.exception("MINIAPP_MENU_DEFAULT_RESET_FAILED")
 
         logger.info("STARTUP: loading database")
         try:
