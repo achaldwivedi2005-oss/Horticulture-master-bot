@@ -10577,7 +10577,14 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 item=json.loads(row["data"]); kind=item.get("test_type","full_mock"); category=item.get("series_category","")
                 if not admin_path and (kind!=wanted or (kind=="test_series" and locks.get(category,False))): continue
                 if not admin_path and item.get("source_quiz_id") and item.get("is_locked",False): continue
-                item["id"]=row["test_id"]; item["status"]=row["status"]; item["test_type"]=kind; item["access_tier"]=item.get("access_tier","premium" if item.get("source_quiz_id") and item.get("prime_only",True) else "public"); item["questions_count"]=len(item.get("questions",[]));
+                item["id"]=row["test_id"]; item["status"]=row["status"]; item["test_type"]=kind
+                if kind=="test_series" and not item.get("is_handbook_series") and not item.get("access_tier_admin_set"): tier="premium"
+                else: tier=item.get("access_tier") or ("premium" if item.get("source_quiz_id") and item.get("prime_only",True) else ("premium" if kind=="test_series" else "public"))
+                item["access_tier"]=tier
+                scheduled_at=int(item.get("scheduled_open_at") or 0)
+                item["scheduled_open_at"]=scheduled_at
+                if not admin_path and scheduled_at>int(time.time()) and row["status"] in ("published","active"): item["status"]="upcoming"
+                item["questions_count"]=len(item.get("questions",[]));
                 if not admin_path: item.pop("questions",None)
                 items.append(item)
             self._json(200,{"tests":items}); return
@@ -10596,7 +10603,13 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 item=json.loads(row["data"])
                 if item.get("test_type")!="test_series" or locks.get(item.get("series_category",""),False): continue
                 if item.get("source_quiz_id") and item.get("is_locked",False): continue
-                item["id"]=row["test_id"]; item["status"]=row["status"]; item["access_tier"]=item.get("access_tier","premium" if item.get("source_quiz_id") and item.get("prime_only",True) else "public"); item["questions_count"]=len(item.get("questions",[])); item.pop("questions",None); items.append(item)
+                item["id"]=row["test_id"]; item["status"]=row["status"]
+                if not item.get("is_handbook_series") and not item.get("access_tier_admin_set"): tier="premium"
+                else: tier=item.get("access_tier") or ("premium" if item.get("source_quiz_id") and item.get("prime_only",True) else "premium")
+                item["access_tier"]=tier
+                scheduled_at=int(item.get("scheduled_open_at") or 0); item["scheduled_open_at"]=scheduled_at
+                if scheduled_at>int(time.time()) and row["status"] in ("published","active"): item["status"]="upcoming"
+                item["questions_count"]=len(item.get("questions",[])); item.pop("questions",None); items.append(item)
             self._json(200,{"tests":items}); return
         if path == "/api/mock/history":
             with self._db() as db:
@@ -10925,6 +10938,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             if duration is None: duration=120
             data=existing_data
             data.update({"title":title,"questions":questions,"duration_minutes":duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
+            if kind=="test_series": data["access_tier_admin_set"]=True
             data["marking"]={"correct":float(marking.get("correct",data.get("marking",{}).get("correct",4))),"incorrect":max(0,float(marking.get("incorrect",data.get("marking",{}).get("incorrect",1))))}
             for meta_key in ("series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
                 if meta_key in body: data[meta_key]=body.get(meta_key)
@@ -11098,6 +11112,33 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             with self._db() as db: db.execute("INSERT INTO test_series_category_locks(category,locked,updated_at) VALUES(?,?,?) ON CONFLICT(category) DO UPDATE SET locked=excluded.locked,updated_at=excluded.updated_at",(category,1 if locked else 0,now))
             self._json(200,{"category":category,"locked":locked}); return
 
+        if path == "/api/admin/mock-tests/access":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            test_id=str(body.get("test_id") or "").strip()
+            tier=str(body.get("access_tier") or "").strip().lower()
+            requested_status=str(body.get("status") or "published").strip().lower()
+            if not test_id or tier not in ("public","premium") or requested_status not in ("draft","published","upcoming"):
+                self._json(400,{"error":"invalid_test_access_settings"}); return
+            try:
+                scheduled_at=int(body.get("scheduled_open_at") or 0)
+                if scheduled_at<0 or scheduled_at>int(time.time())+10*365*24*60*60: raise ValueError()
+            except (TypeError,ValueError):
+                self._json(400,{"error":"invalid_scheduled_open_at"}); return
+            now=int(time.time())
+            with self._db() as db:
+                row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
+                if not row: self._json(404,{"error":"test_not_found"}); return
+                data=json.loads(row["data"] or "{}")
+                if data.get("test_type")!="test_series":
+                    self._json(400,{"error":"not_a_test_series","message":"Access & schedule controls here are for Test Series sets."}); return
+                data["access_tier"]=tier
+                data["access_tier_admin_set"]=True
+                if scheduled_at: data["scheduled_open_at"]=scheduled_at
+                else: data.pop("scheduled_open_at",None)
+                # A scheduled set is published in the background but remains visible as Coming Soon until its opening time.
+                saved_status="published" if scheduled_at>now and requested_status!="draft" else requested_status
+                db.execute("UPDATE mock_tests SET data=?,status=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),saved_status,str(now),test_id))
+            self._json(200,{"test_id":test_id,"access_tier":tier,"scheduled_open_at":scheduled_at,"status":saved_status,"scheduled":bool(scheduled_at>now and saved_status=="published")}); return
         if path == "/api/admin/mock-tests/publish":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             test_id=str(body.get("test_id","")); status=str(body.get("status","published")); now=str(int(time.time()))
@@ -11503,11 +11544,18 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
                 if not row or row["status"] not in ("published","active","upcoming"): self._json(404,{"error":"test_unavailable"}); return
                 test=json.loads(row["data"])
-                if test.get("access_tier","premium" if test.get("source_quiz_id") and test.get("prime_only",True) else "public")=="premium" or (test.get("source_quiz_id") and test.get("prime_only",True)):
+                now=int(time.time()); scheduled_at=int(test.get("scheduled_open_at") or 0)
+                if scheduled_at>now:
+                    open_date=datetime.datetime.fromtimestamp(scheduled_at,datetime.timezone.utc).strftime("%d %b %Y %H:%M UTC")
+                    self._json(403,{"error":"test_not_open","message":"This test opens on "+open_date+"."}); return
+                kind=str(test.get("test_type","full_mock"))
+                if kind=="test_series" and not test.get("is_handbook_series") and not test.get("access_tier_admin_set"): tier="premium"
+                else: tier=test.get("access_tier") or ("premium" if kind=="test_series" or (test.get("source_quiz_id") and test.get("prime_only",True)) else "public")
+                if tier=="premium" or (test.get("source_quiz_id") and test.get("prime_only",True)):
                     prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
-                    if not (self._is_admin(user) or (prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))): self._json(403,{"error":"prime_membership_required"}); return
+                    if not (self._is_admin(user) or (prime_row and int(prime_row["expires_at"] or 0)>now)): self._json(403,{"error":"prime_membership_required"}); return
                 if test.get("is_locked",False): self._json(403,{"error":"quiz_locked"}); return
-                if test.get("access_tier","public")=="public" and test.get("test_type","full_mock")=="full_mock":
+                if tier=="public" and kind=="full_mock":
                     prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
                     is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
                     if not (is_prime or self._is_admin(user)):
