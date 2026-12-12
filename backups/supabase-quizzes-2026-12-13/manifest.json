@@ -1,0 +1,29 @@
+{
+  "exported_at_utc": "2026-12-13",
+  "source_table": "public.quizzes",
+  "records": 48,
+  "questions": 2246,
+  "files": [
+    {
+      "path": "backups/supabase-quizzes-2026-12-13/quizzes-part-1.json",
+      "sha": "94abc520e3d288c1a575ebf9360624545c2d1f81",
+      "bytes": 421364
+    },
+    {
+      "path": "backups/supabase-quizzes-2026-12-13/quizzes-part-2.json",
+      "sha": "51fcf60ab8337ca23d0a4f21064a088dc150ac5b",
+      "bytes": 442328
+    },
+    {
+      "path": "backups/supabase-quizzes-2026-12-13/quizzes-part-3.json",
+      "sha": "0bcb236af56c087d342468e41f2d7a2570df2af7",
+      "bytes": 442575
+    },
+    {
+      "path": "backups/supabase-quizzes-2026-12-13/quizzes-part-4.json",
+      "sha": "9a1fc8e5c3e81b0ff568e6c360d745468c1a9cd1",
+      "bytes": 294515
+    }
+  ],
+  "note": "Full raw snapshot; all modes retained; source unchanged."
+}
