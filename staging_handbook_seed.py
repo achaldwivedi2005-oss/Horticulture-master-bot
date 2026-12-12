@@ -20,7 +20,7 @@ GROUP_FILES = {
     "Pomology": ("pomology.json", 9),
     "Olericulture": ("olericulture.json", 8),
 }
-PAGE_MARKER = re.compile(r"(?i)\\b(?:printed\\s+)?p{1,2}\\.?\\s*\\d+\\b|\\bpage\\s+\\d+\\b")
+PAGE_MARKER = re.compile(r"(?i)\b(?:printed\s+)?p{1,2}\.?\s*\d+\b|\bpage\s+\d+\b")
 
 
 def _load_snapshot(repo_root: str) -> tuple[list[dict[str, Any]], int]:
