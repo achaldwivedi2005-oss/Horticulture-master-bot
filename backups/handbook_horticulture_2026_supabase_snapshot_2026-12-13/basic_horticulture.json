@@ -1219,7 +1219,7 @@
             "topic": "Genetic resources and agroclimatic zones",
             "correct": 0,
             "options": [
-              "Mandarin—Vidarbha and Punjab (Kinnow); sweet orange—Andhra Pradesh/Maharashtra and north-western states; acid lime—Andhra Pradesh, Maharashtra, Karnataka, Tamil Nadu, Bihar and West Bengal.",
+              "Mandarin—Vidarbha/Punjab (Kinnow); sweet orange—A.P./Maharashtra/NW; acid lime—A.P./Maharashtra/Karnataka/TN/Bihar/W. Bengal.",
               "Mandarin—Kinnaur; sweet orange—Assam only; acid lime—Western Himalaya only.",
               "Mandarin—West Bengal only; sweet orange—Kanyakumari only; acid lime—Punjab only.",
               "Mandarin—Andaman Islands; sweet orange—Kutch; acid lime—Malwa only."
@@ -1278,7 +1278,7 @@
             "correct": 1,
             "options": [
               "Grape is chiefly grown in the north-east and pineapple in Kinnaur as a temperate crop.",
-              "Grape is grown largely in Maharashtra, Karnataka and Andhra Pradesh, with a temperate pocket in Kinnaur; pineapple is adapted to humid tropics/subtropics and has its highest reported productivity in West Bengal.",
+              "Grape: Maharashtra, Karnataka, A.P. and temperate Kinnaur; pineapple: humid tropics/subtropics, highest productivity in West Bengal.",
               "Both crops are described as restricted to hot-arid soils with a growing period below 90 days.",
               "Pineapple is described as temperate and grape as strictly per-humid."
             ],
@@ -1307,7 +1307,7 @@
             "correct": 1,
             "options": [
               "Amba has lower water requirement in October–November and Mrig has poorer colour in February–March.",
-              "Amba water requirement is higher in October–November; Mrig (February–March) is associated with attractive colour; moisture stress at maturation can increase TSS and reduce acidity.",
+              "Amba: higher water demand in Oct–Nov; Mrig (Feb–Mar): attractive colour; maturation stress raises TSS and lowers acidity.",
               "The Handbook states that crop season has no relationship with colour or fruit-quality parameters.",
               "Moisture stress during fruit maturation is said to reduce TSS and increase acidity."
             ],
@@ -1335,7 +1335,7 @@
             "topic": "Genetic resources and agroclimatic zones",
             "correct": 0,
             "options": [
-              "Large juicy arils, soft seeds and resistance to anar fly; Bedana, Kandhari, Ganesh, Phule Arakta, Bhagwada and Mradula.",
+              "Juicy arils, soft seeds, anar-fly resistance; Bedana, Kandhari, Ganesh, Phule Arakta, Bhagwada, Mradula.",
               "High capsaicin and oleoresin; Bedana, Kandhari and Mradula.",
               "Dwarf stature, regular bearing and polyembryony; Hayward, Monty and Allison.",
               "Thin shell and white kernel; Pusa Sawani and Pusa Palak."
@@ -1365,7 +1365,7 @@
             "topic": "Genetic resources and agroclimatic zones",
             "correct": 0,
             "options": [
-              "The trait profile matches the grape desirable-traits entry; the crop is widely grown in Maharashtra, Karnataka and Andhra Pradesh, and also occurs as a temperate crop in Kinnaur.",
+              "Grape traits: frost hardiness, seedlessness, thin soft skin and high TSS; grown in Maharashtra, Karnataka, A.P. and Kinnaur.",
               "The trait profile belongs to tomato; grape is restricted to humid islands.",
               "The trait profile belongs to mango; grape is only a sub-humid eastern-plain crop.",
               "The trait profile belongs to coconut; grape is a cold-arid crop throughout India."
@@ -2661,7 +2661,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Basic Horticulture · Set 02",
             "correct": 0,
             "options": [
-              "Variety registration under the PPV&FR framework together with the described benefit-sharing/community provisions",
+              "PPV&FR variety registration plus applicable benefit-sharing/community provisions.",
               "GI tag alone as a substitute for DUS and breeder rights",
               "Only seed certification and no variety registration",
               "Only a soil health card"
@@ -2690,7 +2690,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Basic Horticulture · Set 02",
             "correct": 0,
             "options": [
-              "The Handbook describes specified rights to save, use, sow, resow, exchange or share farm produce/seed, subject to the branded-seed restriction",
+              "Farmers may save, sow, resow, exchange or share farm seed/produce, except branded seed.",
               "All seed use is prohibited once a variety is registered",
               "The farmer may only use the seed after receiving a GI certificate",
               "The right applies only to fertiliser purchases"
@@ -2918,7 +2918,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Basic Horticulture · Set 02",
             "correct": 0,
             "options": [
-              "Variety registration can protect the eligible new variety, while benefit-sharing/community recognition may address the contributing genetic resource",
+              "Register the eligible variety; recognise landrace contributions through benefit-sharing/community provisions.",
               "A GI automatically transfers the landrace to the breeder",
               "The breeder must ignore the landrace source once selection starts",
               "DUS testing replaces all benefit-sharing procedures"
@@ -2975,7 +2975,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Basic Horticulture · Set 02",
             "correct": 0,
             "options": [
-              "Research use is described, but repeated use as a parental line for commercial production is treated as an exception",
+              "Research use is allowed; repeated use as a parental line for commercial production is an exception.",
               "Researcher rights automatically authorise branded-seed sale",
               "Every research use requires a GI certificate",
               "The initial source must be a fertiliser variety"
@@ -3149,7 +3149,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Basic Horticulture · Set 02",
             "correct": 0,
             "options": [
-              "Recognition of innovation, incentives for plant breeding and balancing breeders’ and farmers’ interests",
+              "IPR rewards innovation, encourages plant breeding and balances breeder and farmer interests.",
               "Replacement of all public research by private ownership",
               "Elimination of germplasm conservation",
               "Guarantee of identical yield across agroclimatic zones"
@@ -6496,7 +6496,7 @@
             "topic": "Climate risk assessment",
             "correct": 0,
             "options": [
-              "Climate change can affect crop growth, phenology, water availability and the frequency or impact of stresses",
+              "Climate change affects crop growth, phenology, water supply and stress frequency/severity.",
               "Only annual mean rainfall matters",
               "Extreme events are outside climate-risk assessment",
               "All crops will respond identically"
@@ -6527,7 +6527,7 @@
             "topic": "Adaptation vs mitigation",
             "correct": 0,
             "options": [
-              "The proposal describes mitigation; adaptation also requires measures that reduce crop and farm vulnerability",
+              "The proposal is mitigation; adaptation must also reduce crop and farm vulnerability.",
               "The proposal describes crop adaptation fully",
               "Adaptation and mitigation are the same term",
               "Emission reduction has no relationship with climate response"
@@ -6739,7 +6739,7 @@
             "topic": "Climate response pathways",
             "correct": 0,
             "options": [
-              "Adaptation manages impacts on crops and production systems, while mitigation reduces emissions or strengthens sinks",
+              "Adaptation limits climate impacts on crops; mitigation cuts emissions or strengthens sinks.",
               "Adaptation only measures CO2; mitigation only shifts sowing dates",
               "Both mean the same crop protection spray",
               "Neither is relevant to horticulture"
@@ -8387,7 +8387,7 @@
             "topic": "Texture and drainage",
             "correct": 0,
             "options": [
-              "The soil physical condition may limit aeration and root health; drainage and crop suitability need assessment",
+              "Poor soil structure may limit aeration/root health; assess drainage and crop suitability.",
               "High clay always guarantees ideal aeration",
               "Slow infiltration has no relation to waterlogging",
               "The soil is automatically suitable for all fruit crops"
@@ -9968,7 +9968,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Basic Horticulture · Set 06",
             "correct": 0,
             "options": [
-              "Output growth occurred despite the estimated contraction in area, indicating a rise in aggregate output per unit area when the two rounded totals are compared.",
+              "Output rose despite area contraction, indicating higher aggregate output per unit area in the rounded estimates.",
               "The source proves that every horticultural crop individually increased its yield.",
               "Area and production both declined, but the source rounded production upward.",
               "The increase can only be explained by a change in crop classification."
@@ -10216,7 +10216,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Basic Horticulture · Set 06",
             "correct": 0,
             "options": [
-              "Third Advance Estimates for 2025–26, released 17 November 2026 by the Ministry of Agriculture & Farmers Welfare, compiled from States, UTs and other government agencies.",
+              "Third Advance Estimates (2025–26), released 17 Nov 2026 by the Ministry using State, UT and agency data.",
               "Final audited figures from the Handbook of Horticulture, with no release date or estimate status.",
               "Second Advance Estimates for 2024–25, released by the Directorate of Arecanut and Spices Development only.",
               "A Census of all horticulture holdings conducted by the Press Information Bureau."

@@ -1239,7 +1239,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Olericulture · Set 01",
             "correct": 0,
             "options": [
-              "The lot loses the identity/purity of the intended hybrid seed because male-row seed is not the intended hybrid harvest",
+              "Mixing male-row seed lowers hybrid-seed purity; it is not the intended female × male harvest.",
               "The hybrid percentage automatically increases",
               "Seed viability becomes identical across all seeds",
               "The lot becomes foundation seed"
@@ -1269,7 +1269,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Olericulture · Set 01",
             "correct": 0,
             "options": [
-              "They measure different properties: physical composition, normal seedling production and living seed tissue status",
+              "They measure different traits: physical purity, seedling production and living-tissue viability.",
               "They are three names for the same test",
               "Physical purity testing also establishes genetic identity and field isolation",
               "Germination testing directly measures seed moisture only"
@@ -2992,7 +2992,7 @@
             "correct": 1,
             "options": [
               "Keep temperature uncontrolled, leave trays in the chamber after emergence and water late",
-              "Maintain precise temperature and relative humidity, circulate air uniformly, check trays and move them after seed-coat cracking",
+              "Control temperature/RH and airflow; monitor trays, then move them after seed-coat cracking.",
               "Use one fixed chamber duration for all crops and seed lots",
               "Increase chamber temperature continuously and delay greenhouse transfer"
             ],
@@ -3050,7 +3050,7 @@
               "Every cucurbit requires exactly 30 days in all seasons",
               "Summer seedlings always require longer than peak-winter seedlings",
               "The chapter gives one fixed nursery duration for all vegetables",
-              "Transplant readiness varies by crop and season; most cucurbits may be ready in about 20 days in summer, while winter windows can be longer"
+              "Readiness varies by crop/season; most summer cucurbits are ready in ~20 days, with longer winter periods."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 16: Hi-tech Vegetable Nursery Production, printed page(s) 153, 155.",
             "question": "A nursery must schedule production for cucumber, muskmelon and most cucurbits across winter and summer. Which interpretation is most accurate?",
@@ -3076,7 +3076,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Olericulture · Set 02",
             "correct": 0,
             "options": [
-              "Place crops with dissimilar environmental requirements in different greenhouse areas so each can be managed appropriately",
+              "Separate crops with different environmental needs into greenhouse zones for tailored management.",
               "Maintain one temperature regime and ignore crop differences",
               "Place all crops together only because their tray sizes are similar",
               "Grow the crops in the germination chamber until field transplanting"
@@ -3105,7 +3105,7 @@
             "correct": 1,
             "options": [
               "Use any rootstock regardless of compatibility and heal in an uncontrolled room",
-              "Use compatible rootstock and scion seedlings, graft with a crop-appropriate method and heal under controlled chamber conditions",
+              "Use compatible rootstock/scion seedlings, crop-appropriate grafting and controlled chamber healing.",
               "Graft only after field transplanting and omit the healing phase",
               "Use one grafting method for every crop and avoid chamber control"
             ],
@@ -3165,7 +3165,7 @@
               "Reuse trays without washing and keep weeds around the structure",
               "Disinfect trays but leave residues and maintain continuous overnight wetness",
               "Avoid sanitation because chamber conditions alone prevent all disease",
-              "Control weeds around the greenhouse, wash reused trays, disinfect them and rinse before reuse, while maintaining suitable greenhouse conditions"
+              "Weed around the greenhouse; wash, disinfect and rinse reused trays; maintain suitable conditions."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 16: Hi-tech Vegetable Nursery Production, printed page(s) 154.",
             "question": "A nursery manager must combine sanitation, tray reuse and environmental control to limit seedling disease. Which package is most consistent with the source?",
@@ -4631,7 +4631,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Olericulture · Set 03",
             "correct": 0,
             "options": [
-              "Protected-cultivation varieties/hybrids may differ; indeterminate tomato is cited for protected cultivation.",
+              "Protected varieties may differ; indeterminate tomato is cited for protected cultivation.",
               "Open-field and protected varieties are always identical.",
               "Only determinate tomato is cited for protected cultivation.",
               "Tomato is excluded from protected cultivation."
@@ -4778,7 +4778,7 @@
             "correct": 1,
             "options": [
               "Frames belong to crop-production technology; varieties belong to engineering.",
-              "Frames and cladding belong to engineering; crop-specific varieties and production protocols belong to crop-production technology.",
+              "Engineering includes frames/cladding; crop technology covers varieties and production protocols.",
               "Both belong only to marketing.",
               "Both are listed as post-harvest operations."
             ],
@@ -4924,7 +4924,7 @@
             "options": [
               "They support only one seasonal crop and require no air movement.",
               "They replace all crop production technology.",
-              "Protected structures can support off-season production; ventilation remains important for air circulation.",
+              "Protected structures support off-season production; ventilation ensures air circulation.",
               "They prevent air exchange by design."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 29: Protected Cultivation of Horticultural Crops, printed page(s) 222, 224.",
@@ -4955,7 +4955,7 @@
               "Strawberry: clear only; early-summer cucurbits: black only.",
               "Both: red opaque mulch.",
               "Neither crop is associated with mulch in the chapter.",
-              "Strawberry in October-March: black or silver-black; early-summer cucurbits: clear transparent mulch."
+              "Strawberry (Oct–Mar): black/silver-black mulch; early-summer cucurbits: clear mulch."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 29: Protected Cultivation of Horticultural Crops, printed page(s) 222, 223.",
             "question": "Which mulch recommendation is consistent across the fruit and vegetable examples?",
@@ -6451,7 +6451,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Olericulture · Set 04",
             "correct": 0,
             "options": [
-              "Integrate sanitation, pathogen-free planting material, resistant cultivars and crop-specific preventive control.",
+              "Combine sanitation, clean planting material, resistant cultivars and crop-specific prevention.",
               "Assume the physical cover eliminates all pest risks.",
               "Stop monitoring because protected crops cannot be attacked.",
               "Use one fixed pesticide for every crop and pest."
@@ -6543,7 +6543,7 @@
               "Trench greenhouse: tropical monsoon vegetable fields; rain shelter: only frozen deserts.",
               "Both are described only for ornamental nursery stock.",
               "Both are underground structures for winter spinach only.",
-              "Trench greenhouse: cold-desert leafy vegetables in winter; rain shelter: tropical regions with prolonged high rainfall."
+              "Trench greenhouse: winter leafy crops in cold deserts; rain shelter: prolonged tropical rainfall."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 29: Protected Cultivation of Horticultural Crops, printed page(s) 224.",
             "question": "Which combination correctly pairs the protected structure with its principal use?",
@@ -6600,7 +6600,7 @@
             "correct": 1,
             "options": [
               "Use a glasshouse at ground level; raise summer cucurbits in winter only.",
-              "Use a below-ground trench structure with a polyethylene cover; raise leafy crops during October-March; use it for early nurseries as well.",
+              "Below-ground polyethylene trench: leafy crops (Oct–Mar) and early nursery production.",
               "Use an open field; raise only fruit crops.",
               "Use a net house with no roof; raise only flowering ornamentals."
             ],
@@ -6630,7 +6630,7 @@
             "options": [
               "Mites are controlled only by pheromone traps; caterpillars by raising temperature.",
               "Both are controlled by stopping sanitation.",
-              "Mite management includes reducing temperature/increasing humidity; caterpillars may be managed mechanically and with NPV/pheromone traps.",
+              "Mites: lower temperature/raise humidity; caterpillars: mechanical control, NPV or pheromone traps.",
               "Both are managed by increasing nutrient concentration."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 29: Protected Cultivation of Horticultural Crops, printed page(s) 227.",
@@ -6660,7 +6660,7 @@
               "Rain shelters are underground; naturally ventilated greenhouses require heating coils.",
               "Both are only used for cold-desert leafy vegetables.",
               "Neither uses cladding materials.",
-              "Rain shelters address high-rainfall tropical conditions; naturally ventilated greenhouses regulate temperature without heating/cooling devices."
+              "Rain shelters suit high-rainfall tropics; naturally ventilated houses regulate heat without mechanical heating/cooling."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 29: Protected Cultivation of Horticultural Crops, printed page(s) 224.",
             "question": "Which combination best distinguishes rain shelters from naturally ventilated greenhouses?",
@@ -6686,7 +6686,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Olericulture · Set 04",
             "correct": 0,
             "options": [
-              "Choose a locally adapted protected structure and crop protocol, with suitable cold-region crop selection and disease-free planting material.",
+              "Choose region-fit structures/crops, cold-region varieties and disease-free planting material.",
               "Use a generic lowland variety and omit protection.",
               "Select a rain shelter only because all highlands are tropical.",
               "Ignore ventilation and use infested planting material."
@@ -6747,7 +6747,7 @@
             "options": [
               "Keep infected debris and discontinue sanitation.",
               "Use one uniform treatment irrespective of the crop.",
-              "Use pathogen-free planting material, sanitize growing media and integrate resistant germplasm/biological control.",
+              "Use pathogen-free plants, sanitized media, resistant germplasm and biological controls.",
               "Stop inspection because the structure is enclosed."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 29: Protected Cultivation of Horticultural Crops, printed page(s) 227.",
@@ -6777,7 +6777,7 @@
               "Ladakhi polyhouse: all-glass roof; polyench: shade-net only.",
               "Ladakhi polyhouse: open field; polyench: plastic mulch only.",
               "Ladakhi polyhouse: rain shelter; polyench: walk-in tunnel.",
-              "Ladakhi polyhouse: sun-dried mud-brick wall and polyethylene on three sides; polyench greenhouse: combines trench and Ladakhi technologies."
+              "Ladakhi polyhouse: mud-brick wall, polyethylene on 3 sides; polyench: trench + Ladakhi design."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 29: Protected Cultivation of Horticultural Crops, printed page(s) 224.",
             "question": "Which pair correctly matches greenhouse type and construction characteristic?",
@@ -8371,7 +8371,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Olericulture · Set 05",
             "correct": 0,
             "options": [
-              "Start with clean planting material/implements, use seasonal cover crops or mulch, weed mechanically, and use chemical/biological measures where appropriate.",
+              "Use clean planting material/tools, cover crops or mulch, mechanical weeding and suitable chemical/biocontrol measures.",
               "Use only a single herbicide and ignore field sanitation.",
               "Use only hand weeding after seed set.",
               "Spread weed seeds with contaminated implements and suppress them by flooding."
@@ -9906,7 +9906,7 @@
             "options": [
               "Only wheat, rice and sugarcane.",
               "Only tea, coffee and pepper.",
-              "Radish, carrot, onion and vegetables such as turmeric, bottle gourd, cauliflower, tomato and brinjal-potato.",
+              "Examples include radish, carrot, onion, turmeric, bottle gourd, cauliflower, tomato and brinjal-potato.",
               "Only rose and chrysanthemum."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 25: Cropping System and Inter-crops, printed page(s) 198.",
@@ -10168,7 +10168,7 @@
               "Papaya: wheat-rice rotation; aonla: no intercrops after canopy closure.",
               "Papaya: only tomato; aonla: only rice.",
               "Both are described as monocultures.",
-              "Papaya: French bean/Honeydew combinations; aonla: filtered light permits intercrops such as brinjal, moth bean and fenugreek."
+              "Papaya: French bean/Honeydew; aonla: filtered-light intercrops such as brinjal, moth bean and fenugreek."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 25: Cropping System and Inter-crops, printed page(s) 199.",
             "question": "Which combination correctly distinguishes the papaya and aonla systems?",
@@ -10224,7 +10224,7 @@
             "correct": 1,
             "options": [
               "Rainfed: tomato-paddy pea; irrigated: French bean-dolichos only.",
-              "Rainfed: French bean-dolichos or tomato-cowpea-tomato; irrigated: tomato-paddy pea or pumpkin-paddy-radish.",
+              "Rainfed: French bean–dolichos or tomato–cowpea–tomato; irrigated: tomato–pea or pumpkin–pea–radish.",
               "Both rainfed and irrigated: only rice-wheat.",
               "Both conditions: only onion-radish monocrop."
             ],
@@ -10254,7 +10254,7 @@
             "options": [
               "Ber: lettuce/celery; aonla: rice/wheat.",
               "Ber: only pineapple; aonla: only banana.",
-              "Ber: pearl millet/moth bean/cluster bean/gram; aonla: brinjal/moth bean/fenugreek or drumstick/senna/moong.",
+              "Ber: pearl/moth/cluster bean/gram; aonla: brinjal/moth bean/fenugreek or drumstick/senna/moong.",
               "Both: only onion and garlic."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 25: Cropping System and Inter-crops, printed page(s) 199.",
@@ -10310,7 +10310,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Olericulture · Set 06",
             "correct": 0,
             "options": [
-              "Banana field: onion/tomato/radish combinations; oil palm: brinjal/amaranthus/gourds; coconut: brinjal/amaranthus/snake gourd/bottle gourd.",
+              "Banana: onion/tomato/radish; oil palm: brinjal/amaranthus/gourds; coconut: brinjal/amaranthus/snake/bottle gourd.",
               "Banana field: apple/pear; oil palm: wheat/rice; coconut: tea/coffee.",
               "All three: only tomato monocrop.",
               "Banana field: rose; oil palm: barley; coconut: grape."
@@ -10371,7 +10371,7 @@
             "options": [
               "Only the colour of mulch matters.",
               "All regions require identical crop combinations.",
-              "Crop choice depends on regional conditions, farmer expertise, intercropping pattern/intensity, space and market/processing facilities.",
+              "Crop choice varies with region, grower skill, spacing/intensity, space and market/processing facilities.",
               "Only plant height determines cropping choices."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 25: Cropping System and Inter-crops, printed page(s) 201.",
@@ -10401,7 +10401,7 @@
               "Juvenile phase: no intercrops; mature phase: only tall crops.",
               "Both phases: permanent monoculture only.",
               "Juvenile phase: only fruit trees; mature phase: no crop between palms.",
-              "Juvenile phase: space for intercropping in the first years; mature phase: shade-loving and short-statured crops can be grown."
+              "Juvenile palms allow intercropping; mature palms favour shade-tolerant, short-statured crops."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 25: Cropping System and Inter-crops, printed page(s) 200, 201.",
             "question": "Which combination correctly connects oil-palm juvenile and mature phases?",
@@ -11987,7 +11987,7 @@
               "Routine synthetic pesticide sprays as the core approach.",
               "Only nutrient-solution adjustment and no pest monitoring.",
               "Only post-harvest grading.",
-              "Preventive/cultural practices, mechanical removal and traps, biological agents and permitted botanical measures."
+              "Use preventive/cultural practices, mechanical removal/traps, biological agents and permitted botanicals."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 28: Organic Horticulture, printed page(s) 217, 218.",
             "question": "Which package best reflects the Handbook approach to organic vegetable pest management?",
@@ -12014,7 +12014,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Olericulture · Set 07",
             "correct": 0,
             "options": [
-              "Avoid synthetic inputs/GMOs, maintain written records, physically separate certified produce and undergo on-site inspections.",
+              "Avoid synthetic inputs/GMOs, keep records, segregate certified produce and undergo on-site inspection.",
               "Use synthetic pesticides, mix produce, and skip inspections.",
               "Only label the produce without records.",
               "Certification depends only on a single germination test."
@@ -12074,7 +12074,7 @@
             "options": [
               "Bt against weeds; Chrysoperla against vertebrate pests.",
               "Both against fungal pathogens only.",
-              "Bt formulations against lepidopteran caterpillars; Chrysoperla among natural enemies for insect pest control.",
+              "Bt targets lepidopteran caterpillars; Chrysoperla is a natural enemy used in insect control.",
               "Both are listed as greenhouse cladding materials."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 28: Organic Horticulture, printed page(s) 217, 218.",
@@ -13748,7 +13748,7 @@
             "options": [
               "GOT is optional and unrelated to hybrid certification.",
               "Only seed moisture is tested; genetic purity is not checked.",
-              "GOT is a prerequisite for hybrid seed certification and is mandatory for listed hybrid crops including tomato.",
+              "GOT is required for hybrid-seed certification and mandatory for listed hybrids, including tomato.",
               "GOT is used only for weeds."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 15: Seed Production in Vegetable Crops, printed page(s) 150.",
@@ -13894,7 +13894,7 @@
               "They are the same measurement and use the same values.",
               "Genetic purity is measured only as moisture content.",
               "Germination is the same as isolation distance.",
-              "The crop-wise table reports germination/pure-seed standards, while Table 9 separately gives genetic-purity limits by seed class."
+              "Crop tables give germination/pure-seed standards; Table 9 lists genetic-purity limits by seed class."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I, Chapter 15: Seed Production in Vegetable Crops, printed page(s) 150, 151.",
             "question": "A producer confuses genetic purity with germination percentage. Which distinction is supported by the chapter?",
@@ -13951,7 +13951,7 @@
             "correct": 1,
             "options": [
               "GOT is a pre-emergence herbicide; hand pollination seed has 100% listed purity.",
-              "GOT confirms genetic purity; the table gives 90% purity for hybrids produced by hand emasculation and pollination.",
+              "GOT confirms genetic purity; hand-emasculated/pollinated hybrids have a listed 90% purity standard.",
               "GOT is seed packaging; hand-pollinated hybrid purity is 99.5%.",
               "GOT replaces all genetic-purity testing."
             ],

@@ -1067,7 +1067,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 01",
             "correct": 0,
             "options": [
-              "Whether physical or physiological dormancy is preventing germination and whether an appropriate dormancy-breaking treatment is required",
+              "Check whether physical/physiological dormancy blocks germination and needs a suitable treatment.",
               "Whether the rootstock has already formed a graft union",
               "Whether the seedling canopy is too vigorous",
               "Whether the seed has been exposed to a greenhouse structure"
@@ -1154,7 +1154,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 01",
             "correct": 0,
             "options": [
-              "Rapid multiplication of selected clones, subject to protocol, contamination and acclimatisation control",
+              "Rapid clonal multiplication, with contamination control and proper acclimatisation.",
               "Guaranteed genetic segregation in every plantlet",
               "Elimination of the need for mother-plant selection",
               "No requirement for aseptic handling"
@@ -1386,7 +1386,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 01",
             "correct": 0,
             "options": [
-              "Select true-to-type mother material, use a suitable vegetative or micropropagation protocol, and manage sanitation and hardening",
+              "Use true-to-type mother plants, suitable vegetative/micropropagation, sanitation and hardening.",
               "Collect random seeds, ignore dormancy and transplant plantlets directly from culture vessels",
               "Use a single propagation medium for every crop without testing aeration or drainage",
               "Avoid records of mother plants and rootstock identity"
@@ -4495,7 +4495,7 @@
               "Avoid cover crops because they always increase tree mortality",
               "Plant immediately and omit soil analysis",
               "Use only a short-lived filler crop for one season",
-              "Use a two-to-three-year crop rotation at the replant site to replenish organic matter and aid establishment"
+              "Rotate the replant site for 2–3 years to restore organic matter and aid establishment."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "Case: An old orchard is to be replaced. The grower plans to plant the new trees immediately after removal of the old trees. What is the Handbook-aligned correction?",
@@ -4578,7 +4578,7 @@
             "options": [
               "Allow waterlogging to increase field capacity",
               "Use irrigation without regard to critical growth stages",
-              "Plan water conveyance along the gradient, seek water-management expertise and optimise in-situ rainwater harvesting",
+              "Plan conveyance along the slope, seek water-management advice and maximise rainwater harvesting.",
               "Ignore rainwater harvesting because it is relevant only to wet regions"
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -4607,7 +4607,7 @@
               "Deep soil overrides frost pockets and water quality",
               "Only market distance needs assessment",
               "Tree spacing can correct waterlogging and poor water quality",
-              "The site is not acceptable on soil depth alone; assess topography, drainage, soil profile and irrigation-water chemistry together"
+              "Depth alone is insufficient; assess topography, drainage, soil profile and irrigation-water quality."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A site has deep soil but a high water table, low-lying cold-air accumulation and poor irrigation-water quality. Which analysis is most defensible before committing to orchard establishment?",
@@ -4633,7 +4633,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 03",
             "correct": 0,
             "options": [
-              "Square is the simpler common system; quincunx adds a central filler and does not provide equal spacing",
+              "Square is simple; quincunx adds a central filler but does not give equal spacing.",
               "Hexagonal is easier to lay out than square",
               "Triangular uses a central filler tree",
               "Quincunx is the equal-spacing system without fillers"
@@ -4663,7 +4663,7 @@
             "correct": 1,
             "options": [
               "Switch every alternate row to east–west orientation",
-              "Lay an additional contour row between the two rows where their separation becomes twice the minimum distance",
+              "Add a contour row where adjacent-row separation reaches twice the minimum spacing.",
               "Replace contour rows with a quincunx pattern",
               "Increase the spacing further to maintain runoff speed"
             ],
@@ -4834,7 +4834,7 @@
               "Fill pits only with excavated subsoil and omit irrigation for settling",
               "Dig pits after planting and leave them unfilled through the rainy season",
               "Place pits at random regardless of contour or slope",
-              "Dig pits ahead of planting, expose them in summer, fill before rains and align pits along the contour on hill slopes"
+              "Prepare pits before planting; expose in summer, fill before rains and align hill-slope pits on contours."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A grower on a slope plans pits. Which sequence and arrangement follows the pit-preparation section most closely?",
@@ -6073,7 +6073,7 @@
             "options": [
               "Remove all productive terminals",
               "Avoid pruning so that apical dominance is retained",
-              "Rebuild canopy through appropriate training/pruning to improve light penetration, aeration and bearing surface",
+              "Rebuild the canopy by training/pruning to improve light, aeration and bearing surface.",
               "Increase canopy density to preserve shade"
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -6128,7 +6128,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 04",
             "correct": 0,
             "options": [
-              "Heading back in November–December, followed by thinning of excessive new shoots and retention of healthy outward shoots",
+              "Head back in Nov–Dec; thin excess new shoots and retain healthy outward growth.",
               "No heading back; retain all old branches",
               "Heading back in May, followed by removal of all new shoots",
               "Heading back only after fruit harvest in August–September, with no shoot selection"
@@ -6269,7 +6269,7 @@
             "correct": 1,
             "options": [
               "Transplant a branched plant at 2.5 m and retain all basal shoots",
-              "Transplant a single-stem plant around 40–50 cm, allow it to grow to 60–70 cm, then retain 3–4 branches from 60–75 cm",
+              "Set a single stem at 40–50 cm; grow to 60–70 cm, then retain 3–4 branches at 60–75 cm.",
               "Cut the leader at 20 cm and retain only one lateral",
               "Retain 8–10 branches at ground level"
             ],
@@ -6298,7 +6298,7 @@
             "options": [
               "Rejuvenation is useful only in mango",
               "Rejuvenation always reduces fruit quality",
-              "Timely crop-specific rejuvenation through pruning and canopy management has been reported with over 95% success",
+              "Crop-specific rejuvenation through pruning/canopy management has reported success above 95%.",
               "Senile fruit trees cannot be rejuvenated"
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -6327,7 +6327,7 @@
               "The tree needs more upright shoots because they always increase fruit yield",
               "Crop load and shoot vigour are unrelated",
               "Canopy management should focus only on trunk diameter",
-              "Canopy density and architecture affect photosynthetic efficiency and fruiting; pruning/training can restore light penetration and vegetative–reproductive balance"
+              "Dense canopies limit light/photosynthesis; pruning and training restore light and fruiting balance."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A tree has excessive vegetative growth, weak fruit setting and low inner-canopy light. Which interpretation best integrates the chapter principles?",
@@ -6383,7 +6383,7 @@
             "correct": 1,
             "options": [
               "Remove all secondary branches and retain a single upright leader",
-              "Avoid narrow crotches, establish well-spaced scaffold branches and allow light penetration to inner canopy",
+              "Avoid narrow crotches; establish well-spaced scaffold branches for light penetration.",
               "Increase canopy depth without regard to light",
               "Keep all scaffold branches close together and vertical"
             ],
@@ -6413,7 +6413,7 @@
             "options": [
               "Remove horizontal scaffolds and retain only erect shoots",
               "Stop all shoot growth after the first year",
-              "Remove upright shoots and pinch tips of second-flush shoots to mature them, repeating the process in years two and three",
+              "Remove upright shoots and pinch second-flush tips; repeat in years two and three.",
               "Retain all vertical shoots and pinch only the primary leader every day"
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -6442,7 +6442,7 @@
               "Prune at ground level and remove all new growth",
               "Retain all unproductive branches and restrict light",
               "Heading back in November–December as a mango-specific procedure and retaining all shoots",
-              "Severe pruning around August–September at 2–2.5 m, retaining 3–4 outward main branches and later thinning new shoots"
+              "Severe-prune in Aug–Sep at 2–2.5 m; retain 3–4 outward branches, then thin new shoots."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A senile litchi orchard requires rejuvenation. Which approach best matches the Handbook's general rejuvenation guidance?",
@@ -6467,7 +6467,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 04",
             "correct": 0,
             "options": [
-              "Canopy architecture limits light interception by active leaves, reducing photosynthetic efficiency and fruit quality/yield",
+              "Dense canopies limit active-leaf light, reducing photosynthesis, fruit quality and yield.",
               "More shading improves all fruit colour development",
               "Root depth alone determines all fruit colour",
               "The crop load has no relation to fruit quality"
@@ -6528,7 +6528,7 @@
             "options": [
               "All scaffold branches should arise at the same point",
               "Use 10° crotches because they resist wind best",
-              "Avoid narrow crotches; use stronger 40–90° branch angles and distribute main branches around the tree with sufficient separation",
+              "Avoid narrow crotches; keep 40–90° branch angles and distribute scaffold branches evenly.",
               "Place every main branch less than 30° from the previous branch"
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -6557,7 +6557,7 @@
               "Only chemical growth regulators can influence flowering",
               "Pruning eliminates reproductive phases",
               "Pruning has no effect on flushing in fruit crops",
-              "Pruning induces new growth and reproductive phases and can regulate flushing, flowering and fruiting"
+              "Pruning promotes new growth and reproductive phases, regulating flushes, flowering and fruiting."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "An orchard manager wants to regulate flowering and fruiting in a deciduous fruit crop. Which role of pruning is identified in the chapter?",
@@ -7852,7 +7852,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 05",
             "correct": 0,
             "options": [
-              "Model 3 considers first- to fourth-order branches; the text reports yield responses in fourth- and fifth-order pruning treatments with paclobutrazol",
+              "Model 3 compares 1st–4th-order branches; yield responses were reported for 4th/5th-order pruning with paclobutrazol.",
               "Model 3 is the litchi umbrella-canopy method",
               "Model 3 is based only on root pruning and has no branch-order comparison",
               "Model 3 requires removal of all leaves without regard to branch order"
@@ -7910,7 +7910,7 @@
             "options": [
               "Avoid irrigation and nutrition after pruning",
               "Cut every trunk at soil level and retain all inward branches",
-              "Reiterative pruning at about 2.0–2.5 m, retain 3–5 outward main branches, protect cuts and carry out subsequent thinning",
+              "Reiterative pruning at 2–2.5 m; retain 3–5 outward branches, protect cuts and thin later.",
               "Prune during fruit harvest and leave large cuts untreated"
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -7939,7 +7939,7 @@
               "Use only root pruning without removing old wood",
               "Retain all dry branches and only apply irrigation",
               "Head back at 3–4 m and train as a mango closed vase",
-              "Non-selectively prune old branches to a height of about 30–120 cm; the text notes heading up to 30 cm as particularly useful"
+              "Prune old branches to 30–120 cm; heading back to about 30 cm is noted as useful."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A 16-year-old pomegranate orchard has sparse flowering due to dry, old branches. Which action is specifically described for rejuvenating such orchards?",
@@ -8023,7 +8023,7 @@
             "options": [
               "Allow every shoot to grow and form a closed, shaded canopy",
               "Stop all irrigation and nutrient management",
-              "Thin excessive shoots, retain a few well-placed outward branches on each pruned limb, and shape an open umbrella canopy",
+              "Thin excess shoots, retain well-placed outward branches and shape an open umbrella canopy.",
               "Remove all scaffold branches after the first flush"
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -8107,7 +8107,7 @@
             "correct": 1,
             "options": [
               "Apply mulch only to the trunk without regard to basin moisture",
-              "Use drip where feasible, irrigate at season-adjusted intervals, apply mulch around basins and thin shoots to the selected canopy framework",
+              "Use drip where feasible; adjust irrigation by season, mulch basins and thin shoots to shape the canopy.",
               "Use only nitrogen and do not shape the canopy",
               "Avoid irrigation until the next fruit crop and retain all branches"
             ],
@@ -8137,7 +8137,7 @@
             "options": [
               "Model 1 is for litchi, Model 2 for pomegranate, Model 3 for citrus and Model 4 for cashew",
               "Model 4 avoids canopy rebuilding",
-              "Model 1 is partial rejuvenation; Model 2 skeletonizes; Model 3 evaluates branch order; Model 4 is phased reiterative pruning",
+              "Model 1: partial rejuvenation; 2: skeletonization; 3: branch-order pruning; 4: phased reiterative pruning.",
               "All four models are identical ground-level cuts"
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -8166,7 +8166,7 @@
               "The Handbook recommends avoiding intercropping during recovery",
               "Rejuvenation has no follow-up management phase",
               "All fruit crops produce a full crop immediately after severe pruning",
-              "Rejuvenation may involve a gap of two to three years and crop-specific time to yield recovery; intercropping can provide interim income"
+              "Recovery may need 2–3 years; intercropping can provide income during the yield gap."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A grower wants fruit yield immediately in the same season after a hard rejuvenation cut. Which interpretation best reflects the source?",
@@ -8191,7 +8191,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 05",
             "correct": 0,
             "options": [
-              "Aonla: dormant-season heading back with top-working; pomegranate: severe heading back of old branches; ber: heading back and top-working with superior cultivars",
+              "Aonla: dormant heading/top-working; pomegranate: severe heading of old branches; ber: heading/top-working with superior cultivars.",
               "All three use the identical mango Model 1 without modification",
               "Aonla: no pruning; pomegranate: only root pruning; ber: remove all roots",
               "Aonla: only hedging; pomegranate: retain dead branches; ber: no rejuvenation"
@@ -8220,7 +8220,7 @@
             "correct": 1,
             "options": [
               "The chapter reports that citrus pruning always gives guaranteed high net returns",
-              "Removal of dead/dried/diseased wood and heavy pruning/skeletonization have been used, but outcomes are not stated as uniformly consistent in all situations",
+              "Citrus pruning removes dead/diseased wood or uses skeletonization, but results vary by situation.",
               "Citrus is never pruned",
               "Only heading back to 3–5 m is recommended for all citrus"
             ],
@@ -8249,7 +8249,7 @@
             "options": [
               "Harvest first, then retain all dead branches and stop pruning",
               "Prune only; no care is needed after cutting",
-              "Assess orchard and select pruning strategy; prune; protect cuts; provide nutrition and irrigation; thin shoots and rebuild canopy; protect plants and consider intercrops",
+              "Assess and prune orchard; protect cuts; provide nutrition/irrigation; thin shoots, rebuild canopy and protect plants.",
               "Apply fertilizer first and permanently avoid irrigation and pest management"
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -8281,7 +8281,7 @@
               "Only fertilizer cost in the first month",
               "Only tree height measured immediately after cutting",
               "Only the number of cut branches, without monitoring fruit response",
-              "Shoot emergence and canopy rebuilding, restored light penetration, fruit set/yield and fruit quality over subsequent years"
+              "Canopy rebuilding restores light, supports new shoots and improves later fruit set, yield and quality."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "An orchard owner asks how success of rejuvenation should be assessed. Which set of indicators best follows the source?",
@@ -9720,7 +9720,7 @@
             "correct": 1,
             "options": [
               "The chapter recommends IBA for fruit colour and salicylic acid for uniform ripening",
-              "The chapter discusses 2,4,5-T/ethrel for apple colour and ethylene/ethrel for uniform ripening in fruits such as mango, banana and sapota",
+              "2,4,5-T/ethrel is cited for apple colour; ethrel for uniform ripening in mango, banana and sapota.",
               "The chapter recommends only paclobutrazol for both tasks",
               "The source says colour and ripening are unaffected by PGRs"
             ],
@@ -9749,7 +9749,7 @@
             "options": [
               "GA3 25 ppm only at room temperature",
               "Ethrel 500 ppm after harvest to stop all ripening",
-              "Pre-harvest NAA about 40 ppm and storage at 2–5°C; calcium nitrate with BA is also reported for reducing PLW in mango",
+              "Litchi: pre-harvest NAA (~40 ppm) and 2–5°C storage; mango PLW may fall with calcium nitrate + BA.",
               "IBA 2,000 ppm in storage water"
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -9803,7 +9803,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 06",
             "correct": 0,
             "options": [
-              "GA3 is discussed for breaking seed/bud dormancy, while ethephon/NAA/calcium carbide are listed for pineapple flowering induction",
+              "GA3 is used for seed/bud dormancy; ethephon, NAA and calcium carbide induce pineapple flowering.",
               "Paclobutrazol is used only for seed germination",
               "IBA is listed as the main flowering inducer in pineapple",
               "Ethrel is the only substance for dormancy breaking and flowering across all crops"
@@ -9833,7 +9833,7 @@
             "correct": 1,
             "options": [
               "NAA is described only for seed germination in mango",
-              "Paclobutrazol is described both as a growth retardant and as a flowering-regulation treatment in mango cultivars",
+              "Paclobutrazol both retards growth and regulates flowering in mango cultivars.",
               "Ethylene chlorohydrin is recommended for controlling mango canopy size",
               "GA3 is described as the only PGR for reducing tree size and inducing mango flowering"
             ],
@@ -9891,7 +9891,7 @@
               "Only GA3 is described for all fruit-drop and colour uses",
               "Ethylene inhibitors are listed as the main fruit-drop treatment",
               "The same 5 g/tree paclobutrazol dose is given for both fruit drop and apple colour",
-              "Auxins such as NAA/2,4-D are used for fruit-drop reduction; separate colour-improvement treatments are described for apple"
+              "NAA/2,4-D reduce fruit drop; separate treatments improve apple colour."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A fruit producer wants to reduce drop in mango, citrus and sapota, while a separate apple block needs improved colour. Which strategy best distinguishes these goals?",
@@ -9916,7 +9916,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 06",
             "correct": 0,
             "options": [
-              "Silver nitrate/benzothiadiazole are ethylene inhibitors; GA is noted for extending shelf-life in sapota/mango; NAA is noted for litchi",
+              "Silver nitrate/benzothiadiazole inhibit ethylene; GA extends sapota/mango shelf-life; NAA is noted for litchi.",
               "GA is described as shortening shelf-life in all fruit crops",
               "All three are described as ethylene-releasing ripening agents",
               "Only NAA is used for apple and mango colour improvement"
@@ -9945,7 +9945,7 @@
             "correct": 1,
             "options": [
               "Brassinosteroids are described as growth-retardant herbicides",
-              "Brassinosteroids are polyhydroxy steroids; jasmonates include jasmonic acid/methyl jasmonate; salicylic acid is ortho-hydroxybenzoic acid",
+              "Brassinosteroids are polyhydroxy steroids; jasmonates include JA/methyl-JA; salicylic acid is ortho-hydroxybenzoic acid.",
               "All three are described as synthetic auxins",
               "Jasmonates are described as polyamines, and salicylic acid as ethylene"
             ],
@@ -9976,7 +9976,7 @@
             "options": [
               "Polyamines are identical to ethylene and have no developmental roles",
               "Polyamines act only by stopping all floral initiation",
-              "Polyamines can influence source–sink relationships and translocation of photoassimilates, supporting fruit length and pulp weight",
+              "Polyamines affect source–sink relations and assimilate movement, supporting fruit length and pulp weight.",
               "Polyamines are inorganic salts that contain no amino groups"
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -10005,7 +10005,7 @@
               "Strigolactones and nitrous oxide are not included in the chapter",
               "Strigolactones are fruit-ripening gases; nitrous oxide is a synthetic auxin",
               "Both are described only as inhibitors of fruit drop",
-              "Strigolactones inhibit shoot branching and influence AM fungal hyphal branching; nitrous oxide is linked with growth, germination, senescence, flowering and stomatal processes"
+              "Strigolactones inhibit shoot/AM-fungal branching; nitrous oxide affects growth, germination, senescence, flowering and stomata."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A researcher compares strigolactones and nitrous oxide in horticulture. Which pairing is accurate?",
@@ -11299,7 +11299,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 07",
             "correct": 0,
             "options": [
-              "Dehorning for rejuvenation, combined where appropriate with selective light pruning and thinning of older trees.",
+              "Dehorning rejuvenates; combine with selective light pruning and thinning of older trees.",
               "No pruning at any stage, including removal of dead branches.",
               "Only frequent root pruning during active flowering.",
               "Train every tree as a grape bower."
@@ -11440,7 +11440,7 @@
             "correct": 1,
             "options": [
               "Apply severe uniform pruning to every tree irrespective of region.",
-              "Use crop- and region-appropriate pruning, restore good cultural practices and develop strong crotches rather than applying indiscriminate severe cuts.",
+              "Use crop/region-specific pruning, good cultural practices and strong crotches; avoid indiscriminate severe cuts.",
               "Avoid all pruning and cultural interventions permanently.",
               "Train the guava as a T-trellised grapevine."
             ],
@@ -11469,7 +11469,7 @@
             "options": [
               "Dehorning of the fruiting canopy only.",
               "Use of bower training.",
-              "Root pruning as a means of regulating bahar, with careful exposure/pruning of roots and subsequent covering and irrigation.",
+              "Regulate bahar by exposing/pruning roots, then covering and irrigating.",
               "Thinning all flowers manually."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -11499,7 +11499,7 @@
               "Central leader is always shorter and gives the most light to the lower canopy.",
               "Open centre preserves a dominant central trunk and is used to increase shade.",
               "Both systems have identical architecture and light distribution.",
-              "Central leader offers a strong wind-resistant framework but can shade lower branches; open centre improves light penetration but changes the framework."
+              "Central leader is wind-resistant but can shade lower branches; open centre improves light."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A grower must choose between central-leader and open-centre trees. The site has heavy wind exposure but also requires good colour development in lower apple fruit. Which interpretation is most accurate?",
@@ -11524,7 +11524,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 07",
             "correct": 0,
             "options": [
-              "Bower is high yielding but expensive; telephone/T-trellis is used for table/wine grapes but is less productive than bower; Kniffin uses two wires and renewal spurs.",
+              "Bower: high yield/high cost; T-trellis suits table/wine grapes but yields less; Kniffin: two wires and renewal spurs.",
               "Bower is the cheapest and least productive; telephone always outyields it; Kniffin has no renewal wood.",
               "Bower is only for low-vigour vines; telephone has no wires; Kniffin uses a single stake.",
               "All three systems are described as identical in yield and structure."
@@ -11553,7 +11553,7 @@
             "correct": 1,
             "options": [
               "Both regions prune only in May–June.",
-              "Sub-tropical vines are pruned once in December–January; mild-tropical vines are pruned twice, with seasonal practices varying by region.",
+              "Subtropical vines: one prune (Dec–Jan); mild-tropical vines: two, timed by region.",
               "Sub-tropical vines are always pruned twice and mild-tropical vines once.",
               "The chapter says pruning timing is independent of crop and region."
             ],
@@ -11582,7 +11582,7 @@
             "options": [
               "Pruning has no effect on chilling or cold hardiness.",
               "Any pruning immediately improves cold hardiness.",
-              "Severe mid/late-summer pruning can delay chilling and cold hardiness, while untimely winter pruning may expose damaged tissue to frost injury.",
+              "Severe summer pruning may delay chilling/hardening; untimely winter pruning risks frost injury.",
               "The only risk is temporary fruit colour change."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -11612,7 +11612,7 @@
               "Heading back opens the canopy from the base; thinning out leaves stubs; dehorning removes only terminal buds.",
               "All three operations mean removal of dead wood.",
               "Heading back is root pruning; thinning out is pinching; dehorning is fruit thinning.",
-              "Heading back encourages secondary branches; thinning out opens the canopy; dehorning leaves short stubs for rejuvenation/top-working."
+              "Heading back promotes secondary branches; thinning opens canopy; dehorning leaves short rejuvenation/top-working stubs."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A technician is asked to differentiate heading back, thinning out and dehorning for three distinct objectives. Which mapping is correct?",
@@ -11637,7 +11637,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 07",
             "correct": 0,
             "options": [
-              "Maintain a balance of fruiting canes and renewal spurs/canes; prune spent fruiting canes back to renewal spurs.",
+              "Balance fruiting canes with renewal spurs; cut spent canes back to renewal spurs.",
               "Remove all renewal spurs and retain only old fruiting canes.",
               "Prune the entire vine to ground level after every crop.",
               "Retain only one unbranched leader without laterals."
@@ -11666,7 +11666,7 @@
             "correct": 1,
             "options": [
               "Every small wound must be coated with thick oil paint immediately.",
-              "Callus normally grows over wounds; large cuts may need protection, but inappropriate coverings can trap moisture or be toxic.",
+              "Callus covers wounds; large cuts need protection, but unsuitable coverings trap moisture or may be toxic.",
               "The text says wounds never heal naturally.",
               "All covering materials are equivalent and have no risk."
             ],
@@ -11695,7 +11695,7 @@
             "options": [
               "Trunkless forms are defined by a trunk height above 150 cm.",
               "High-trunk crowns are 40–50 cm and low-trunk crowns exceed 150 cm.",
-              "High-, average- and low-trunk forms are defined by trunk height; trunkless forms include berry bushes and some plum/cherry spreading types.",
+              "Trunk forms vary by height; trunkless forms include berry bushes and spreading plum/cherry types.",
               "Crown types are classified only by fruit colour."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -11724,7 +11724,7 @@
               "Both crops require identical severe winter pruning.",
               "Mango is described as needing heavy annual dormant pruning, while grape needs none.",
               "Grapevines should never be pruned in North India.",
-              "North Indian grapes are pruned in winter with renewal and fruiting canes retained, while mango evergreens generally need only light framework and sanitary pruning."
+              "North Indian grapes: winter pruning, retaining renewal/fruiting canes; evergreen mango: light framework/sanitary pruning."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A grower in North India is deciding whether to prune grapevines in winter and mango trees in the same period. Which distinction is supported?",
@@ -12961,7 +12961,7 @@
             "options": [
               "Add a single incompatible cultivar at one distant corner.",
               "Remove all pollinizers and increase only hive numbers.",
-              "Add compatible pollinizer varieties with overlapping bloom and distribute them systematically through the block.",
+              "Add compatible pollinizer varieties with overlapping bloom; distribute them through the block.",
               "Replace all apple trees with fig."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -13015,7 +13015,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 08",
             "correct": 0,
             "options": [
-              "Bombay Green and Dashehari are reported as better pollinizers for Dashehari and Chausa respectively.",
+              "Bombay Green is a better pollinizer for Dashehari; Dashehari is noted for Chausa.",
               "Conference for both cultivars.",
               "Non-Pareil for both cultivars.",
               "Advance for both cultivars."
@@ -13185,7 +13185,7 @@
             "options": [
               "Prune all flower-bearing branches immediately.",
               "Cover all blossoms with plastic bags.",
-              "Place flowering pollinizer branches as bouquets in water containers throughout the orchard and replace them regularly.",
+              "Place flowering pollinizer branches in water-filled bouquets across the orchard; replace regularly.",
               "Remove all bee colonies from the site."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -13268,7 +13268,7 @@
             "correct": 1,
             "options": [
               "Apple—10%; almond—one tree every fourth row; citrus—33%.",
-              "Apple—about 33% pollinizer plants; almond—one row of pollinizers for every two main-cultivar rows; citrus—10–15% in self-incompatible varieties.",
+              "Apple: ~33% pollinizers; almond: 1 pollinizer row per 2 main-cultivar rows; citrus: 10–15% in self-incompatible varieties.",
               "Apple—3–4 varieties; almond—33%; citrus—one row per two.",
               "All three are recommended at 25%."
             ],
@@ -13326,7 +13326,7 @@
               "It gives two Apis cerana and eight Apis mellifera colonies/ha.",
               "It recommends one colony of either species for every crop.",
               "It says colony number does not depend on crop or pollinizer ratio.",
-              "The chapter gives three colonies/ha for Apis cerana indica and two colonies/ha for Apis mellifera as a general reference."
+              "General reference: 3 colonies/ha for Apis cerana indica; 2 for Apis mellifera."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A pollination manager is comparing the two bee species specified for general colony recommendations. Which statement is accurate?",
@@ -13351,7 +13351,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 08",
             "correct": 0,
             "options": [
-              "Interplant compatible cultivars in a block and distribute them through the orchard; use additional colonies if pollinizer proportion remains low.",
+              "Distribute compatible cultivars through the block; add colonies if pollinizer proportion remains low.",
               "Plant a single cultivar and place one bee hive at the boundary.",
               "Use only floral bouquets but never compatible cultivars.",
               "Remove all alternative flowering plants from the entire district."
@@ -13381,7 +13381,7 @@
             "correct": 1,
             "options": [
               "All four crops are listed with fig wasps only.",
-              "Almond—honey bees, bumblebees, solitary bees and flies; pear—honey bees, bumblebees, solitary bees and hover flies; mango—flies, hover flies, honey bees, stingless bees and wasps; guava—honey bees, stingless bees, bumblebees and solitary bees.",
+              "Almond: honey/bumble/solitary bees, flies; pear: same + hover flies; mango: flies, hover/honey/stingless bees, wasps; guava: honey/stingless/bumble/solitary bees.",
               "Almond and pear are listed with nitidulid beetles only.",
               "Mango and guava are listed with oil-palm weevils."
             ],
@@ -13410,7 +13410,7 @@
             "options": [
               "Both methods mean adding more bee colonies.",
               "Bouquets are grafted on trunks; top-working uses detached branches in water.",
-              "Bouquets use detached flowering pollinizer branches in water containers; top-working grafts pollinizer branches onto selected main-cultivar trees.",
+              "Bouquets use detached flowering branches in water; top-working grafts pollinizer branches onto main-cultivar trees.",
               "Neither method is discussed in the chapter."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -13439,7 +13439,7 @@
               "Yield response alone determines one fixed hive density for all crops.",
               "All crops require exactly 3 colonies/ha regardless of area.",
               "The hives table is unrelated to crop identity.",
-              "A crop with a large reported yield response does not automatically imply one universal hive density; colony requirements also vary with flowering and planting conditions."
+              "High yield response does not set universal hive density; colony needs also vary with flowering and planting conditions."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A team is interpreting the bee-pollinated yield table and the hive table together. Which conclusion is best supported?",
@@ -14703,7 +14703,7 @@
               "Papaya with only French bean in every region.",
               "Ber with no annual intercrops.",
               "Aonla with only a single ornamental crop.",
-              "Sapota or mango as the base crop, teak in the fruit-tree line and horsegram/jowar/bajra in the interspaces."
+              "Sapota/mango as base trees, teak in fruit rows, horsegram/jowar/bajra in interspaces."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A farmer in Dharwad wants a perennial fruit-based system that can also provide annual field crops and a degree of insurance against field-crop failure. Which model is described?",
@@ -14786,7 +14786,7 @@
             "options": [
               "Only shade-free monocrops with no intercrops.",
               "Only rice and sugarcane.",
-              "Mung bean and cluster bean for arid conditions, or multi-tier combinations such as aonla–drumstick–senna–moth bean–cumin.",
+              "Arid options: mung/cluster bean; multi-tier mix: aonla–drumstick–senna–moth bean–cumin.",
               "Only potato and wheat."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -14840,7 +14840,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 09",
             "correct": 0,
             "options": [
-              "The canopy/root system is described as not interfering with annual crops, and crops such as jowar, pearl millet, moth bean and cluster bean are grown between trees.",
+              "Khejri's canopy/root system permits annual crops; jowar, pearl millet, moth and cluster bean grow between trees.",
               "Khejri is used only as a nursery rootstock.",
               "The system excludes all annual crops.",
               "The system requires a closed dense canopy that prevents intercrops."
@@ -14869,7 +14869,7 @@
             "correct": 1,
             "options": [
               "Replace all perennial crops with one annual monocrop.",
-              "Integrate annual or seasonal crops with widely spaced perennial fruit/plantation crops in multiple vertical and horizontal layers.",
+              "Combine annual/seasonal crops with widely spaced perennials in horizontal and vertical layers.",
               "Leave all interspaces unused until the orchard is removed.",
               "Grow only one crop at a time in the entire farm."
             ],
@@ -14927,7 +14927,7 @@
               "All three systems are based only on a single cereal crop.",
               "Mango is paired with French bean, papaya with teak and aonla with no intercrops.",
               "All are described as monocropping systems.",
-              "Mango uses companion crops such as bay/pepper/ginger; papaya can be paired with French bean; aonla permits filtered-light intercrops even after full canopy development."
+              "Mango: bay/pepper/ginger; papaya: French bean; aonla: filtered-light intercrops after canopy closure."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A planner compares mango, papaya and aonla systems. Which integrated description is accurate?",
@@ -14953,7 +14953,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 09",
             "correct": 0,
             "options": [
-              "Both systems diversify output and income; the mango system supports income in off-years, while the sapota/mango–teak system also buffers field-crop failure.",
+              "Both diversify income: mango supports off-year returns; sapota/mango–teak buffers field-crop losses.",
               "The systems are designed only to increase the main fruit tree's canopy height.",
               "Both systems exclude seasonal crops.",
               "The Handbook states that fruit-based intercropping has no economic role."
@@ -14983,7 +14983,7 @@
             "correct": 1,
             "options": [
               "Ber is primarily a wetland crop; aonla excludes all intercrops.",
-              "Ber is highlighted as drought hardy and associated with mung/moth/cluster bean intercrops; aonla is noted for filtered light and multi-tier combinations.",
+              "Ber: drought-hardy with mung/moth/cluster bean; aonla: filtered-light multi-tier intercrops.",
               "Ber uses grape trellises; aonla uses apple pollinizers.",
               "Both require only papaya–French bean combinations."
             ],
@@ -15066,7 +15066,7 @@
             "topic": "HANDBOOK OF HORTICULTURE · Pomology · Set 09",
             "correct": 0,
             "options": [
-              "Its canopy and root system are described as not interfering with annual crops because much of the root system lies below about 50–60 cm.",
+              "Its deep roots/canopy allow annual crops; much of the root system lies below 50–60 cm.",
               "Its roots are described as shallow and occupying the entire surface.",
               "It has a dense closed canopy that prevents all crops.",
               "The chapter recommends no crops between trees."
@@ -15124,7 +15124,7 @@
             "options": [
               "They eliminate the need for crop diversity.",
               "They are intended to lower the number of products from the same land.",
-              "They combine land, sunlight and labour use to generate multiple outputs and improve resource-use efficiency and household income.",
+              "They use land, sunlight and labour efficiently, generating multiple outputs and household income.",
               "They are based on using only a single vertical layer."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
@@ -15153,7 +15153,7 @@
               "Intercrops must be planted directly against fruit-tree trunks.",
               "No intercrops are permitted before fruit trees bear.",
               "All orchards should be converted to continuous monoculture.",
-              "Use the vacant interspaces of widely spaced perennial fruit trees for suitable seasonal/annual intercrops while respecting crop compatibility."
+              "Use compatible annual/seasonal crops in vacant spaces between widely spaced fruit trees."
             ],
             "book_tag": "ICAR, Handbook of Horticulture, Volume I",
             "question": "A farmer wants a system that provides annual crops while the perennial fruit component is being established. Which general principle from the chapter applies?",
