@@ -9737,6 +9737,17 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/", "/app"):
+            # Route Telegram WebApp launches to the canonical, versioned Mini App.
+            # This also upgrades previously sent /app buttons without asking users to find a new link.
+            target_url = MINI_APP_URL
+            if target_url.startswith("https://"):
+                self.send_response(302)
+                self.send_header("Location", target_url)
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                self.send_header("Pragma", "no-cache")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             page = r'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#07090e"><title>Horticulture Master</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
@@ -11777,4 +11788,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
