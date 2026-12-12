@@ -11877,18 +11877,22 @@ createEffects();loadHome();
                 all_questions=test.get("questions",[])
                 if not isinstance(all_questions,list) or not all_questions: self._json(400,{"error":"test_has_no_questions"}); return
                 handbook=bool(test.get("is_handbook_series"))
-                if handbook:
-                    try: requested_count=int(body.get("question_count",len(all_questions)))
-                    except (TypeError,ValueError): self._json(400,{"error":"invalid_question_count"}); return
-                    if requested_count not in (30,60) or requested_count>len(all_questions): self._json(400,{"error":"invalid_question_count","allowed":[30,60]}); return
-                    selected=list(all_questions) if requested_count==60 else random.sample(list(all_questions),30)
+                try: requested_count=int(body.get("question_count",len(all_questions)))
+                except (TypeError,ValueError): self._json(400,{"error":"invalid_question_count"}); return
+                if requested_count<1 or requested_count>len(all_questions):
+                    self._json(400,{"error":"invalid_question_count","maximum":len(all_questions)}); return
+                shuffle_questions=bool(body.get("shuffle_questions",False))
+                if requested_count<len(all_questions):
+                    selected=random.sample(list(all_questions),requested_count) if shuffle_questions else list(all_questions)[:requested_count]
                 else:
                     selected=list(all_questions)
+                if shuffle_questions:
+                    random.shuffle(selected)
                 for qi,q in enumerate(selected):
                     if not q.get("id"): q["id"]=str(q.get("question_id") or q.get("source_question_id") or qi+1)
                 try:
                     duration=int(body.get("duration_minutes",test.get("duration_minutes",120)))
-                    if duration<1 or duration>600: raise ValueError()
+                    if duration<0 or duration>600: raise ValueError()
                     base_marking=test.get("marking",{}) if isinstance(test.get("marking"),dict) else {}
                     default_positive=4 if handbook else 1
                     default_negative=1 if handbook else 0
@@ -11900,11 +11904,12 @@ createEffects();loadHome();
                     self._json(400,{"error":"invalid_duration_or_marking"}); return
                 settings={"mode":mode,"marking":{"correct":positive,"incorrect":negative},"question_ids":[str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i) for i,q in enumerate(selected)],"question_count":len(selected),"handbook":handbook}
                 now=int(time.time()); attempt=uuid.uuid4().hex
-                db.execute("INSERT INTO mock_attempts(attempt_id,test_id,uid,started_at,deadline_at,status,answers_json) VALUES(?,?,?,?,?,'running',?)",(attempt,test_id,uid,str(now),str(now+duration*60),json.dumps({"__settings__":settings},ensure_ascii=False)))
+                deadline=now+duration*60 if duration else 0
+                db.execute("INSERT INTO mock_attempts(attempt_id,test_id,uid,started_at,deadline_at,status,answers_json) VALUES(?,?,?,?,?,'running',?)",(attempt,test_id,uid,str(now),str(deadline),json.dumps({"__settings__":settings},ensure_ascii=False)))
             private_fields=("correct","answer","answer_key","explanation","book_reference","page_reference","reference_pages","source_title","source_date","source_reference","source_url","source_type","source_mode","source_note")
             safe_questions=[{k:v for k,v in q.items() if k not in private_fields} for q in selected]
             safe=self._with_question_photo_urls(safe_questions, uid)
-            self._json(201,{"attempt_id":attempt,"deadline":now+duration*60,"questions":safe,"mode":mode,"question_count":len(selected)}); return
+            self._json(201,{"attempt_id":attempt,"deadline":deadline,"questions":safe,"mode":mode,"question_count":len(selected)}); return
         if path in ("/api/mock/answer","/api/mock/submit"):
             aid=str(body.get("attempt_id",""))
             with self._db() as db:
@@ -11914,7 +11919,7 @@ createEffects();loadHome();
                 settings=saved.get("__settings__",{}) if isinstance(saved.get("__settings__"),dict) else {}
                 answers={k:v for k,v in saved.items() if k!="__settings__"}
                 if path.endswith("answer"):
-                    if int(time.time())>=int(row["deadline_at"]): path="/api/mock/submit"
+                    if int(row["deadline_at"] or 0)>0 and int(time.time())>=int(row["deadline_at"]): path="/api/mock/submit"
                     else:
                         qid=str(body.get("question_id","")); answer=body.get("answer")
                         testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
