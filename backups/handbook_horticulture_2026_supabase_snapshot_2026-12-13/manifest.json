@@ -24,5 +24,18 @@
       "sets": 8,
       "questions": 480
     }
-  ]
+  ],
+  "final_import_ready_json": "backups/handbook_horticulture_2026_supabase_snapshot_2026-12-13/HANDBOOK_HORTICULTURE_23_SETS_FINAL_OPTIMIZED_2026-12-13.json",
+  "option_optimization": {
+    "questions_reviewed": 1380,
+    "options_shortened": 146,
+    "scope": "Only visibly uneven overlong options were shortened; correct answer indices retained; other options were not padded."
+  },
+  "validation": {
+    "set_count": 23,
+    "question_count": 1380,
+    "page_number_hits_in_questions_options": 0,
+    "printed_page_metadata_retained": true,
+    "source_file": "Supabase public.mock_tests published records"
+  }
 }
