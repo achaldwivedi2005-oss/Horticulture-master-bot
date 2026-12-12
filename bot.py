@@ -10864,6 +10864,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                 safe_title=re.sub(r"[^A-Za-z0-9_-]+","_",title)[:50] or "Questions"
                 if fmt=="word":
                     if not HAS_DOCX: raise ValueError("MS Word export is unavailable")
+                    from docx.shared import Inches
                     document=docx.Document()
                     document.add_heading("Horticulture Master",0)
                     document.add_heading(title,1)
@@ -10873,6 +10874,18 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         if q.get("source_question_id"): document.add_paragraph("Question ID: "+str(q["source_question_id"]))
                         for meta_key,meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
                             if q.get(meta_key): document.add_paragraph(meta_label+": "+str(q[meta_key]))
+                        # Embed admin-uploaded question images stored as data URLs/base64 in the question JSON.
+                        photo_value=q.get("photo") or q.get("photo_data") or q.get("image_data")
+                        if isinstance(photo_value,str) and photo_value:
+                            try:
+                                encoded=photo_value.split(",",1)[1] if photo_value.startswith("data:image/") and "," in photo_value else photo_value
+                                if not photo_value.startswith(("http://","https://")):
+                                    image_bytes=base64.b64decode(encoded,validate=True)
+                                    if image_bytes:
+                                        image_stream=BytesIO(image_bytes)
+                                        document.add_picture(image_stream,width=Inches(4.8))
+                            except Exception as image_exc:
+                                logger.warning("Could not embed question image in Word export (Q%s): %s",index,image_exc)
                         for oi,opt in enumerate(q.get("options",[])):
                             document.add_paragraph(chr(65+oi)+". "+str(opt))
                         correct=q.get("correct",q.get("answer"))
@@ -10882,14 +10895,13 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                         p=document.add_paragraph(); p.add_run("Correct Answer: ").bold=True; p.add_run(answer)
                         if q.get("explanation"):
                             p=document.add_paragraph(); p.add_run("Explanation: ").bold=True; p.add_run(str(q["explanation"]))
-                        if q.get("book_reference") or q.get("page_reference"):
+                        if q.get("book_reference") or q.get("page_reference") or q.get("reference_pages"):
                             document.add_paragraph("Book reference: "+str(q.get("book_reference") or q.get("book_tag") or ""))
-                            document.add_paragraph("Printed page: "+str(q.get("page_reference") or "Not supplied"))
+                            page_text=q.get("page_reference") or (", ".join(str(x) for x in q.get("reference_pages",[])) if isinstance(q.get("reference_pages"),list) else "") or "Not supplied"
+                            document.add_paragraph("Printed page(s): "+str(page_text))
                         if q.get("source_reference") or q.get("source_date"):
                             document.add_paragraph("Official data source: "+str(q.get("source_title") or q.get("source_tag") or "")+
                                                    " · "+str(q.get("source_date") or "")+" · "+str(q.get("source_reference") or ""))
-                        for meta_key,meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
-                            if q.get(meta_key): document.add_paragraph(meta_label+": "+str(q[meta_key]))
                     document.save(output); filename=safe_title+"_Question_Bank.docx"; mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 else:
                     if not HAS_REPORTLAB: raise ValueError("PDF export is unavailable")
@@ -11415,4 +11427,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
