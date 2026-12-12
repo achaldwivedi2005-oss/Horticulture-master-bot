@@ -10850,6 +10850,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
                     row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(tid,)).fetchone()
                     if not row: self._json(404,{"error":"test_not_found"}); return
                     data=json.loads(row["data"] or "{}"); effective_duration=duration if duration is not None else int(data.get("duration_minutes",120) or 120); data.update({"title":title,"duration_minutes":effective_duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
+                    if kind=="test_series": data["access_tier_admin_set"]=True
                     for meta_key in ("series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
                         if meta_key in body: data[meta_key]=body.get(meta_key)
                     db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),str(int(time.time())),tid))
@@ -11542,7 +11543,7 @@ setTimeout(hideSplash,12000);createEffects();loadHome();
             test_id=str(body.get("test_id",""))
             with self._db() as db:
                 row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
-                if not row or row["status"] not in ("published","active","upcoming"): self._json(404,{"error":"test_unavailable"}); return
+                if not row or row["status"] not in ("published","active"): self._json(404,{"error":"test_unavailable"}); return
                 test=json.loads(row["data"])
                 now=int(time.time()); scheduled_at=int(test.get("scheduled_open_at") or 0)
                 if scheduled_at>now:
