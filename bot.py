@@ -66,6 +66,44 @@ from question_studio import (
 )
 from staging_handbook_seed import seed_staging_handbook_series_from_repo
 
+# Per-attempt answer validation cache. The attempt is bound to the test snapshot
+# loaded at /api/mock/start; a process restart safely falls back to the database.
+_MOCK_ATTEMPT_VALIDATION_CACHE = {}
+_MOCK_ATTEMPT_VALIDATION_LOCK = Lock()
+_MOCK_ATTEMPT_VALIDATION_CACHE_LIMIT = 2000
+
+
+def _cache_mock_attempt_questions(attempt_id, questions, deadline):
+    valid_ids = {}
+    for index, question in enumerate(questions or []):
+        if not isinstance(question, dict):
+            continue
+        question_id = str(question.get("id", index))
+        options = question.get("options", [])
+        valid_ids[question_id] = len(options) if isinstance(options, list) else 0
+    now = int(time.time())
+    with _MOCK_ATTEMPT_VALIDATION_LOCK:
+        expired = [key for key, value in _MOCK_ATTEMPT_VALIDATION_CACHE.items() if value[0] <= now]
+        for key in expired:
+            _MOCK_ATTEMPT_VALIDATION_CACHE.pop(key, None)
+        _MOCK_ATTEMPT_VALIDATION_CACHE[attempt_id] = (int(deadline), valid_ids)
+        while len(_MOCK_ATTEMPT_VALIDATION_CACHE) > _MOCK_ATTEMPT_VALIDATION_CACHE_LIMIT:
+            _MOCK_ATTEMPT_VALIDATION_CACHE.pop(next(iter(_MOCK_ATTEMPT_VALIDATION_CACHE)), None)
+
+
+def _get_mock_attempt_question_options(attempt_id):
+    now = int(time.time())
+    with _MOCK_ATTEMPT_VALIDATION_LOCK:
+        cached = _MOCK_ATTEMPT_VALIDATION_CACHE.get(attempt_id)
+        if not cached:
+            return None
+        if cached[0] <= now:
+            _MOCK_ATTEMPT_VALIDATION_CACHE.pop(attempt_id, None)
+            return None
+        return cached[1]
+
+
+
 # =========================================================
 # 📦 EXTERNAL DEPENDENCIES
 # =========================================================
@@ -11047,8 +11085,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 questions=test.get("questions",[]); duration=max(1,min(600,int(test.get("duration_minutes",120))))
                 now=int(time.time()); attempt=uuid.uuid4().hex
                 db.execute("INSERT INTO mock_attempts(attempt_id,test_id,uid,started_at,deadline_at,status,answers_json) VALUES(?,?,?,?,?,'running','{}')",(attempt,test_id,uid,str(now),str(now+duration*60)))
+            deadline=now+duration*60
+            _cache_mock_attempt_questions(attempt,questions,deadline)
             safe=[self._decorate_question({k:v for k,v in q.items() if k not in ("correct","answer","answer_key")}) for q in questions]
-            self._json(201,{"attempt_id":attempt,"deadline":now+duration*60,"questions":safe}); return
+            self._json(201,{"attempt_id":attempt,"deadline":deadline,"questions":safe}); return
         if path in ("/api/mock/answer","/api/mock/submit"):
             aid=str(body.get("attempt_id",""))
             with self._db() as db:
@@ -11059,11 +11099,19 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     if int(time.time())>=int(row["deadline_at"]): path="/api/mock/submit"
                     else:
                         qid=str(body.get("question_id","")); answer=body.get("answer")
-                        testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone(); live_questions=json.loads(testrow["data"]).get("questions",[])
-                        valid_ids={str(q.get("id",i)):q for i,q in enumerate(live_questions)}
-                        if qid not in valid_ids or (answer is not None and not isinstance(answer,(int,list))): self._json(400,{"error":"invalid_answer"}); return
-                        options=valid_ids[qid].get("options",[]); choices=answer if isinstance(answer,list) else ([] if answer is None else [answer])
-                        if any(not isinstance(choice,int) or choice<0 or choice>=len(options) for choice in choices): self._json(400,{"error":"invalid_answer_option"}); return
+                        option_counts=_get_mock_attempt_question_options(aid)
+                        if option_counts is None:
+                            # Cache miss after a process restart: load once, then reuse
+                            # the attempt's validation snapshot for subsequent answers.
+                            testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
+                            if not testrow:
+                                self._json(404,{"error":"test_unavailable"}); return
+                            live_questions=json.loads(testrow["data"]).get("questions",[])
+                            _cache_mock_attempt_questions(aid,live_questions,int(row["deadline_at"]))
+                            option_counts=_get_mock_attempt_question_options(aid) or {}
+                        if qid not in option_counts or (answer is not None and not isinstance(answer,(int,list))): self._json(400,{"error":"invalid_answer"}); return
+                        choices=answer if isinstance(answer,list) else ([] if answer is None else [answer])
+                        if any(not isinstance(choice,int) or choice<0 or choice>=option_counts[qid] for choice in choices): self._json(400,{"error":"invalid_answer_option"}); return
                         answers[qid]=answer
                         db.execute("UPDATE mock_attempts SET answers_json=? WHERE attempt_id=?",(json.dumps(answers),aid))
                         self._json(200,{"saved":True,"deadline":int(row["deadline_at"])}); return
