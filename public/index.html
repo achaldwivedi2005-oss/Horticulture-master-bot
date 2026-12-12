@@ -286,4 +286,4 @@ function showProfile(){navActive(3);let avatar=userPhoto?'<span class="prime-ava
 function createEffects(){const root=document.getElementById("snow");if(root)root.replaceChildren()}
 async function loadAnnouncements(){try{let d=await api("/api/announcements"),a=d.announcements||[];let old=document.getElementById("announcementTicker");if(old)old.remove();if(!a.length)return;let el=document.createElement("div");el.id="announcementTicker";el.className="ticker";let msgs=a.map(x=>'<span>'+esc(x.message)+'</span>').join("");el.innerHTML='<span class="ticker-label">📢 NOTICE</span><div class="ticker-window"><div class="ticker-track">'+msgs+msgs+'</div></div>';document.querySelector(".top")?.after(el)}catch(e){}}
 setTimeout(hideSplash,12000);createEffects();loadHome();
-</script><script src="handbook-series.js?v=20261212-4"></script></body></html>
+</script><script src="handbook-series.js?v=20261212-5"></script></body></html>
