@@ -156,7 +156,7 @@ ADMIN_ID = 5183668353
 ADMIN_USERNAME = "Akash_dwivedii"          # official admin handle
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GIMINI_API_KEY", "")  # accept legacy Render typo
-MINI_APP_URL = "https://horticulture-master-miniapp.onrender.com/?v=37.2"  # canonical V37.2 Mini App URL
+MINI_APP_URL = "https://horticulture-master-miniapp.onrender.com/?v=37.3"  # canonical V37.3 Mini App URL
 
 CHANNEL_USERNAME = "@Horticulturemaster"
 GROUP_USERNAME = "@horticulturmasterquiz"
@@ -11757,6 +11757,11 @@ def main():
             me = await application.bot.get_me()
             bot_username = me.username
             logger.info("Bot username: @%s", bot_username)
+            logger.info(
+                "TELEGRAM_MAIN_APP_STATUS: username=@%s has_main_web_app=%s",
+                bot_username,
+                getattr(me, "has_main_web_app", None),
+            )
         except Exception:
             logger.exception("STARTUP: Telegram authentication failed")
             raise
