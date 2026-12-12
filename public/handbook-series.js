@@ -18,6 +18,12 @@
     .hm-import-meter>i{display:block;height:100%;width:0;background:linear-gradient(90deg,#72c991,#f3d16f);transition:width .2s}
     .hm-series-card{border-color:#9f7a304d}
     .bhjs-folder{position:relative;overflow:hidden;border:1px solid #d4b257aa;background:linear-gradient(135deg,#102c1d 0%,#182d21 52%,#35280e 100%);box-shadow:0 0 0 1px #e3c46a22,0 12px 30px #0007;margin:14px 0 20px}
+    .hm-book-subgroups{display:grid;gap:12px;margin-top:12px}
+    .hm-book-subgroup{border:1px solid #c5a65c55;border-radius:12px;padding:10px;background:#071b1275}
+    .hm-book-subgroup-title{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px 0 8px;color:#ffe7a4;font-weight:900}
+    .hm-book-subgroup-title small{color:#b5cdbb;font-size:10px;white-space:nowrap}
+    .hm-book-folder details>summary{cursor:pointer;padding:10px 12px;border:1px solid #d4b25766;border-radius:10px;background:#ffffff08;color:#f6e4b2;font-weight:900}
+    .hm-book-folder details[open]>summary{margin-bottom:12px;border-color:#d4b257aa}
     .bhjs-ribbon{position:relative;display:flex;align-items:center;gap:10px;overflow:hidden;color:#ffe7a4;font-weight:950;letter-spacing:.08em;font-size:12px;text-shadow:0 0 10px #f4d37a88;padding:8px 0}
     .bhjs-ribbon:before{content:"🌿";font-size:23px;filter:drop-shadow(0 0 6px #a8e97899)}
     .bhjs-ribbon:after{content:"";position:absolute;inset:0;transform:translateX(-120%);background:linear-gradient(105deg,transparent 35%,#fff8d088 49%,transparent 62%);animation:bhjsSweep 4s ease-in-out infinite;pointer-events:none}
@@ -202,6 +208,25 @@
       '<p class="muted">Basic Horticulture — Jitendra Singh · CUET / ICAR JRF / SRF / NET</p>'+
       '<details><summary>📁 Open folder · View all eight sets</summary>'+cards+'</details></section>';
   }
+  function renderHandbookFolder(rows){
+    const ordered=rows.slice().sort((a,b)=>Number(a.series_order||999)-Number(b.series_order||999)||Number(a.set_number||999)-Number(b.set_number||999));
+    const groups=[["Basic Horticulture","General Horticulture"],["Pomology","Fruit Science"],["Olericulture","Vegetable Science"]];
+    const used=new Set();
+    const sections=groups.map(function(pair){
+      const name=pair[0],category=pair[1];
+      const items=ordered.filter(function(t){return !used.has(String(t.id))&&(t.series_group===name||t.series_category===category);});
+      if(!items.length)return "";
+      items.forEach(function(t){used.add(String(t.id));});
+      return '<div class="hm-book-subgroup"><div class="hm-book-subgroup-title"><b>'+safe(name)+'</b><small>'+items.length+' SETS</small></div>'+items.map(renderTestCard).join("")+'</div>';
+    }).join("");
+    const other=ordered.filter(function(t){return !used.has(String(t.id));});
+    const otherHtml=other.length?'<div class="hm-book-subgroup"><div class="hm-book-subgroup-title"><b>Other Handbook Sets</b><small>'+other.length+' SETS</small></div>'+other.map(renderTestCard).join("")+'</div>':"";
+    const questionCount=ordered.reduce(function(total,t){return total+Number(t.questions_count||t.question_count||60);},0);
+    return '<section class="panel bhjs-folder hm-book-folder"><div class="bhjs-ribbon">HANDBOOK OF HORTICULTURE</div>'+
+      '<div class="bhjs-folder-meta"><span class="bhjs-draft-chip">TEST SERIES</span><span class="pill">'+ordered.length+' SETS · '+questionCount.toLocaleString("en-IN")+' QUESTIONS</span><span class="pill">ICAR JRF / SRF / NET</span></div>'+
+      '<p class="muted">Handbook of Horticulture · Basic Horticulture, Pomology and Olericulture</p>'+
+      '<details><summary>📁 Open folder · View all '+ordered.length+' sets</summary><div class="hm-book-subgroups">'+sections+otherHtml+'</div></details></section>';
+  }
   window.showTests=function(kind="full_mock"){
     if(kind!=="test_series")return oldShowTests(kind);
     navActive(1);
@@ -213,15 +238,8 @@
       const all=source.filter(t=>t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE"));
       const legacy=source.filter(t=>!(t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE"))&&t.series_code!=="BASIC_HORTICULTURE_JITENDRA_SINGH_2026");
       window.hmHandbookTests=Object.fromEntries(all.concat(jitendra).map(t=>[t.id,t]));
-      const isFreeSet=t=>t.access_tier==="public"&&((t.series_group==="Basic Horticulture"&&Number(t.set_number)===1)||(t.series_group==="Pomology"&&Number(t.set_number)===1));
-      const free=all.filter(isFreeSet);
-      const groups=[["Basic Horticulture","General Horticulture"],["Pomology","Fruit Science"],["Olericulture","Vegetable Science"]];
-      let out=jitendra.length?renderJitendraFolder(jitendra):"";
-      out+=free.map(renderTestCard).join("");
-      for(const [name,cat] of groups){
-        const rows=all.filter(t=>t.series_category===cat&&!isFreeSet(t)).sort((a,b)=>Number(a.series_order||999)-Number(b.series_order||999)||Number(a.set_number||999)-Number(b.set_number||999));
-        if(rows.length)out+='<h3 class="sectionhead">'+name+'</h3>'+rows.map(renderTestCard).join("");
-      }
+      let out=all.length?renderHandbookFolder(all):"";
+      out+=jitendra.length?renderJitendraFolder(jitendra):"";
       if(!out)out='<div class="panel"><b>No published Test Series are available yet.</b></div>';
       if(legacy.length){
         const legacyGroups=[["Fruit Science","Fruit Science"],["Vegetable Science","Vegetable Science"],["General Horticulture","General Horticulture"]];
