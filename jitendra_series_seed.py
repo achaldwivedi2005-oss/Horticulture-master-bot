@@ -77,7 +77,7 @@ def _load_records():
         raw_b64 = _COMPRESSED_B64.get(str(set_number)) or _COMPRESSED_B64.get(set_number)
         if not raw_b64:
             raise ValueError(f"Missing compressed source for set {set_number}.")
-        compressed = base64.b64decode(raw_b64, validate=True)
+        compressed = base64.b64decode("".join(str(raw_b64).split()), validate=True)
         expected = _EXPECTED_SHA[set_number]
         if hashlib.sha256(compressed).hexdigest() != expected["gzip"]:
             raise ValueError(f"Compressed checksum failed for set {set_number}.")
