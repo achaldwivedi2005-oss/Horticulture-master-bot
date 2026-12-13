@@ -210,6 +210,51 @@ def extract_matching_structure(question: str | list[str]) -> dict[str, Any] | No
     }
 
 
+def _is_sequence_answer_choice(value: str) -> bool:
+   """Recognize a complete numeric ordering such as 2 → 3 → 4 → 1."""
+   text = _clean_line(value)
+   numbers = re.findall(r"\d+", text)
+   residue = re.sub(r"\d+|[→➜➝>,;\/\-–]|\s", "", text)
+   if residue or not 3 <= len(numbers) <= 5 or len(set(numbers)) != len(numbers):
+       return False
+   return set(numbers) == {str(number) for number in range(1, len(numbers) + 1)}
+
+
+def normalize_sequence_question(
+   question: str, options: list[Any], correct: int | None
+) -> tuple[str, list[str], int | None]:
+   """Repair sequence MCQs where action steps were accidentally parsed as choices.
+
+   A valid repair requires exactly four complete ordering choices. The remaining
+   option-like lines are moved into the stem in their original appearance order.
+   If the answer key points to a step rather than an ordering choice, the item is
+   rejected instead of silently changing its answer.
+   """
+   text = str(question or "").strip()
+   clean_options = [_clean_line(value) for value in (options or []) if _clean_line(value)]
+   if not re.search(r"\b(?:arrange|sequence|order)\b", text, re.I) or len(clean_options) <= 4:
+       return text, clean_options, correct
+
+   sequence_indices = [
+       index for index, option in enumerate(clean_options)
+       if _is_sequence_answer_choice(option)
+   ]
+   step_indices = [index for index in range(len(clean_options)) if index not in sequence_indices]
+   if len(sequence_indices) != 4 or not 2 <= len(step_indices) <= 5:
+       return text, clean_options, correct
+
+   if isinstance(correct, int) and not isinstance(correct, bool) and correct >= 0:
+       if correct not in sequence_indices:
+           return text, [], None
+       correct = sequence_indices.index(correct)
+
+   steps = [clean_options[index] for index in step_indices]
+   if not all(step.casefold() in text.casefold() for step in steps):
+       step_block = "\n".join(f"{index}. {step}" for index, step in enumerate(steps, 1))
+       text += "\n\nSteps to arrange:\n" + step_block
+   return text, [clean_options[index] for index in sequence_indices], correct
+
+
 def parse_question_block(lines: list[str], question_number: int | None = None) -> dict[str, Any] | None:
     question_lines: list[str] = []
     options: list[str] = []
@@ -283,6 +328,8 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
                 matching_question = True
             elif re.search(r"\bstatements?\b|consider the following", head):
                 section_mode = "statements"
+            elif re.search(r"\b(?:arrange|sequence|order)\b", head):
+                section_mode = "sequence"
         if section_mode and instruction_pattern.search(line):
             question_lines.append(line)
             section_mode = None
@@ -294,6 +341,10 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
             section_mode_done = True
         elif section_mode == "statements" and option_match and _is_statement_answer_choice(line, option_match.group(5)):
             # A) answer choices must not be swallowed into the statement stem.
+            section_mode = None
+            section_mode_done = True
+        elif section_mode == "sequence" and option_match and _is_sequence_answer_choice(option_match.group(5)):
+            # Numbered action steps stay in the stem; complete permutations are choices.
             section_mode = None
             section_mode_done = True
         if section_mode and option_match:
@@ -339,6 +390,9 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
         question = _format_matching_stem(question)
     options = [_clean_line(re.sub(r"[✓✔☑✅]", "", item)) for item in options]
     options = [item for item in options if item]
+    question, options, answer = normalize_sequence_question(question, options, answer)
+    if re.search(r"\b(?:arrange|sequence|order)\b", question, re.I) and len(options) > 4:
+        return None
 
     if not question or len(options) < 2:
         return None
@@ -539,7 +593,7 @@ def build_generation_prompt(topic: str, count: int, level: str, formats: list[st
         "matching": "Match List-I with List-II",
         "assertion_reason": "Assertion and Reason with standard four choices",
         "four_statement": "Exactly four numbered statements and correct-combination options",
-        "sequence": "Sequence/order/arrangement questions",
+        "sequence": "Sequence/order questions: put all numbered action steps in the question stem and provide exactly four complete candidate sequences as choices A-D",
         "multiple_correct": "Multiple statements with one correct combination option (single correct option index)",
         "case_based": "Application or case-based MCQs",
         "fill_blank": "Fill in the blank MCQs",
@@ -557,8 +611,10 @@ def build_generation_prompt(topic: str, count: int, level: str, formats: list[st
         f"{source_rule}"
         'Return ONLY valid JSON: {"questions":[{"question":"...",'
         '"options":["...","...","...","..."],"correct":0,"explanation":"..."}]}. '
-        "The correct value is a zero-based option index. Exactly one correct answer per MCQ. "
-        "Never include answer key letters inside the question. Keep all statements, matching lists and options complete. "
+        "Every generated MCQ must have exactly four answer options, A-D, with exactly one correct answer. "
+        "For sequence/order questions, place every numbered action or process step in the question stem; the four options must each be a complete alternative ordering of those step numbers. "
+        "Never place an individual action step in the options, never mix step descriptions with sequence combinations, and never return more or fewer than four choices. "
+        "The correct value is a zero-based option index. Never include answer key letters inside the question. Keep all statements, matching lists and options complete. "
         "Do not repeat or paraphrase any existing question supplied below. "
         f"Existing-question exclusion set (do not reproduce): {json.dumps([_similarity_text(q)[:220] for q in (existing_questions or [])[:500]], ensure_ascii=False)}\n"
         f"Additional admin instructions: {custom_prompt[:4000]}\n"
@@ -588,7 +644,10 @@ def validate_generated_questions(value: Any, count: int) -> list[dict[str, Any]]
         correct = item.get("correct")
         if not q or not isinstance(options, list) or len(options) < 2:
             continue
-        if not isinstance(correct, int) or not 0 <= correct < len(options):
+        if not isinstance(correct, int) or isinstance(correct, bool) or not 0 <= correct < len(options):
+            continue
+        q, options, correct = normalize_sequence_question(q, options, correct)
+        if len(options) != 4 or not isinstance(correct, int) or not 0 <= correct < 4:
             continue
         clean.append({"question": q, "options": [str(x).strip() for x in options],
                       "correct": correct, "explanation": str(item.get("explanation") or "").strip()})

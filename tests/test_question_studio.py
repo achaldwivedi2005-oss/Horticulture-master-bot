@@ -6,7 +6,8 @@ from docx import Document
 from docx.shared import RGBColor
 from question_studio import (
     parse_question_text, is_duplicate, build_generation_prompt, extract_docx_text,
-    BulkQuestionEditError, prepare_bulk_question_updates,
+    BulkQuestionEditError, prepare_bulk_question_updates, normalize_sequence_question,
+    validate_generated_questions,
 )
 
 
@@ -162,6 +163,54 @@ Choose the correct answer from the options given below:
         self.assertIn("M.111", q["question"])
         self.assertEqual(q["options"][1], "B, A, C, D")
 
+    def test_sequence_steps_stay_in_stem_and_only_four_orders_become_options(self):
+        raw = """Q34. Arrange the papaya post-harvest steps in the correct operational sequence.
+1. Harvest fruits at the colour-break stage.
+2. Apply hot-water treatment followed by hydro-cooling.
+3. Grade by size and pack in cushioned cartons.
+4. Store or ship under recommended temperature and humidity.
+(1) 2 → 3 → 4 → 1
+(2) 4 → 2 → 3 → 1
+(3) 1 → 2 → 3 → 4
+(4) 2 → 4 → 3 → 1
+Answer: 3
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(len(q["options"]), 4)
+        self.assertEqual(q["correct"], 2)
+        self.assertIn("1. Harvest fruits", q["question"])
+        self.assertIn("4. Store or ship", q["question"])
+        self.assertTrue(all("Harvest fruits" not in option for option in q["options"]))
+
+    def test_interleaved_sequence_steps_are_moved_into_stem_and_answer_index_is_remapped(self):
+        question = "Arrange the following operations in the correct sequence."
+        options = [
+            "2 → 3 → 4 → 1",
+            "Harvest carefully at colour break",
+            "4 → 2 → 3 → 1",
+            "Store or ship at recommended conditions",
+            "3 → 2 → 1 → 4",
+            "Apply hot water dip and hydro-cooling",
+            "Grade by uniform size and pack",
+            "2 → 4 → 3 → 1",
+        ]
+        repaired_question, repaired_options, repaired_correct = normalize_sequence_question(
+            question, options, 4
+        )
+        self.assertEqual(len(repaired_options), 4)
+        self.assertEqual(repaired_options[2], "3 → 2 → 1 → 4")
+        self.assertEqual(repaired_correct, 2)
+        self.assertIn("1. Harvest carefully", repaired_question)
+        self.assertIn("4. Grade by uniform size", repaired_question)
+
+    def test_generated_questions_require_four_choices(self):
+        generated = {"questions": [{
+            "question": "Which fruit is a berry?",
+            "options": ["Apple", "Guava", "Mango"],
+            "correct": 1,
+        }]}
+        self.assertEqual(validate_generated_questions(generated, 1), [])
+
     def test_prime_statement_questions_without_choose_line_keep_a_to_d_options(self):
         raw = """Q4. Statement 1: Guava is predominantly self-pollinated.
 Statement 2: Seedless cultivars are autotriploids.
@@ -314,6 +363,9 @@ D) Banana
         prompt = build_generation_prompt("Guava", 10, "Hard", ["matching"], source_text="Book text")
         self.assertIn("ONLY the supplied source text", prompt)
         self.assertIn("Book text", prompt)
+        sequence_prompt = build_generation_prompt("Papaya", 5, "Hard", ["sequence"])
+        self.assertIn("exactly four", sequence_prompt.lower())
+        self.assertIn("numbered action", sequence_prompt.lower())
 
     def test_bulk_edit_updates_answers_explanations_and_metadata(self):
         rows = [

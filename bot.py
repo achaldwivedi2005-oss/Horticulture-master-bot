@@ -61,7 +61,7 @@ from telegram.request import HTTPXRequest
 
 from question_studio import (
     parse_question_text, extract_pdf_text, extract_docx_text, extract_matching_structure,
-    build_generation_prompt, validate_generated_questions, is_duplicate,
+    build_generation_prompt, validate_generated_questions, is_duplicate, normalize_sequence_question,
     BulkQuestionEditError, prepare_bulk_question_updates,
 )
 
@@ -1956,9 +1956,23 @@ def normalize_matching_question(question, options, answer_idx):
     else:
         answer_idx = 0
     return question, compact_options[:4], answer_idx
+def format_math_display(value):
+    """Convert common LaTeX math fragments to readable Telegram Unicode."""
+    text = str(value or "")
+    text = re.sub(r"\^\s*\\circ\s*\\text\{\s*([A-Za-z]+)\s*\}", r"°\1", text)
+    text = re.sub(r"\\text\{\s*([^{}]+?)\s*\}", r"\1", text)
+    replacements = {
+        r"\circ": "°", r"\times": "×", r"\rightarrow": "→",
+        r"\leq": "≤", r"\geq": "≥", r"\pm": "±", r"\%": "%",
+    }
+    for source, target in replacements.items():
+        text = text.replace(source, target)
+    return re.sub(r"\\([%#&_])", r"\1", text)
+
+
 def format_quiz_prompt_text(value):
     """Keep assertion/reason and numbered statements readable in Telegram."""
-    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = format_math_display(value).replace("\r\n", "\n").replace("\r", "\n")
     text = re.sub(r"\s+(Reason\s*\(R\)\s*:)", r"\n\n\1", text, flags=re.I)
     text = re.sub(r"\s+(Statements?\s*:)", r"\n\n\1", text, flags=re.I)
     text = re.sub(r"(?<!^)(?<!\n)(\s+)([1-9][.)]\s+)", r"\n\n\2", text)
@@ -2096,6 +2110,9 @@ def parse_question(block):
     if matching_data:
         question = matching_data["question"]
     question, options, answer_idx = normalize_matching_question(question, options, answer_idx)
+    question, options, answer_idx = normalize_sequence_question(question, options, answer_idx)
+    if re.search(r"\b(?:arrange|sequence|order)\b", question, re.I) and len(options) > 4:
+        return None
     if len(options) > 10:
         options = options[:10]
     if not question or len(options) < 2:
@@ -4982,19 +4999,26 @@ def prepare_quiz_for_run(quiz):
     questions = []
     for original in quiz.get("questions", []):
         try:
-            opts = [str(o).strip()[:100] for o in (original.get("options") or []) if str(o).strip()]
+            question_text = str(original.get("question", "Question")).strip() or "Question"
+            raw_options = [str(o).strip() for o in (original.get("options") or []) if str(o).strip()]
+            raw_correct = int(original.get("correct", 0))
+            question_text, raw_options, normalized_correct = normalize_sequence_question(
+                question_text, raw_options, raw_correct
+            )
+            if len(raw_options) > 4:
+                logger.warning("Skipping malformed question with more than four options: %s", question_text[:100])
+                continue
+            opts = [format_math_display(option)[:100] for option in raw_options]
             if len(opts) < 2:
                 continue
-            if len(opts) > 10:
-                opts = opts[:10]
-            correct = int(original.get("correct", 0))
+            correct = int(normalized_correct if normalized_correct is not None else raw_correct)
             if correct < 0 or correct >= len(opts):
                 correct = 0
             q = {
-                "question": str(original.get("question", "Question")).strip() or "Question",
+                "question": format_math_display(question_text),
                 "options": opts,
                 "correct": correct,
-                "explanation": str(original.get("explanation") or "Correct Answer!")[:200],
+                "explanation": format_math_display(original.get("explanation") or "Correct Answer!")[:200],
             }
             if original.get("photo"):
                 q["photo"] = original["photo"]
@@ -5245,7 +5269,7 @@ async def group_timer(sid, context, seconds):
         session = group_sessions.get(sid)
         if not session or not session.get("running"):
             return
-        await asyncio.sleep(3)
+        await asyncio.sleep(1)
         session = group_sessions.get(sid)
         if not session or not session.get("running"):
             return
@@ -5262,6 +5286,26 @@ async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
     if await is_banned(answer.user.id):
         return
     uid = answer.user.id
+    info = active_polls.get(answer.poll_id)
+    if not info:
+        return
+    sid = info["sid"]
+    session = group_sessions.get(sid)
+    if not session or not session.get("running"):
+        return
+    idx = info.get("index", session["index"])
+    if idx >= len(session["questions"]):
+        return
+    # Keep a separate roster of all distinct voters, even when channel/Prime
+    # eligibility prevents their answer from contributing to the scored table.
+    participant_roster = session.setdefault("participants", {})
+    participant_roster[str(uid)] = {
+        "name": answer.user.full_name,
+        "username": getattr(answer.user, "username", None) or "",
+        "first_seen": participant_roster.get(str(uid), {}).get("first_seen", time.time()),
+    }
+    needs_save = True
+
     # Everyone in group can play after joining channel (admin can turn channel force off)
     if system_data.get("feat_channel_force", True):
         if not await is_channel_member(context, uid):
@@ -5270,7 +5314,7 @@ async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
                     uid,
                     f"⚠️ *To play Live Quiz, join our official channel first.*\n\n"
                     f"📢 {CHANNEL_LINK}\n\n"
-                    f"After joining, answer again. Name appears in report only if you are a channel member.\n\n"
+                    f"Your name is saved in the participant roster. Channel verification is required for the scored leaderboard.\n\n"
                     f"*Horticulture Master Prime* ⭐",
                     parse_mode="Markdown",
                     disable_web_page_preview=True
@@ -5297,16 +5341,6 @@ async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
                 except Exception:
                     pass
                 return
-    info = active_polls.get(answer.poll_id)
-    if not info:
-        return
-    sid = info["sid"]
-    session = group_sessions.get(sid)
-    if not session:
-        return
-    idx = info.get("index", session["index"])
-    if idx >= len(session["questions"]):
-        return
     q = session["questions"][idx]
     quiz = quizzes.get(session["quiz_id"], {})
     quiz_subject = quiz.get("subject", "Uncategorized")
@@ -5634,6 +5668,10 @@ async def finish_group(sid, context):
             "fast": p.get("fast_count", 0), "time": p.get("time_taken", 0.0)
         } for uid, p in players.items()]
         ranking.sort(key=lambda x: (-x["score"], x["time"]))
+        participant_registry = session.setdefault("participants", {})
+        for participant in ranking:
+            participant_registry.setdefault(str(participant["uid"]), {"name": participant["name"]})
+        participant_count = len(participant_registry) or len(ranking)
 
         # ---- DETAILED CHAT LEADERBOARD (with options) ----
         mode = system_data.get("default_leaderboard_mode", "top10")
@@ -5647,7 +5685,7 @@ async def finish_group(sid, context):
             f"📚 *{escape_markdown(quiz.get('subject', 'Uncategorized'))}* - *{escape_markdown(quiz.get('topic', 'General'))}*",
             f"❓ Questions: *{len(session['questions'])}*",
             f"⏱ Timer: *{quiz.get('timer', 30)}s* | Marking: *+{quiz.get('mark_correct', 4):g} / {quiz.get('mark_wrong', -1):g}*",
-            f"👥 Participants: *{len(ranking)}*",
+            f"👥 Participants: *{participant_count}*",
             "",
             f"🏆 *LEADERBOARD (Top {show_count})*",
             ""
@@ -5692,15 +5730,16 @@ async def finish_group(sid, context):
     except Exception as e:
         logger.error(f"Error during finish_group calculations: {e}")
 
-    # MS Word report
-    await send_effect(context, session["chat_id"], "quiz_complete")
-    await send_effect(context, session["chat_id"], "leaderboard")
+    # Deliver the full report immediately after the final leaderboard.
     if system_data.get("feat_ms_word_reports", True):
-        await send_effect(context, session["chat_id"], "report_card")
         try:
             await create_word_report(session, quiz, ranking, context)
         except Exception as e:
             logger.error(f"Failed to call create_word_report: {e}")
+    await send_effect(context, session["chat_id"], "quiz_complete")
+    await send_effect(context, session["chat_id"], "leaderboard")
+    if system_data.get("feat_ms_word_reports", True):
+        await send_effect(context, session["chat_id"], "report_card")
 
     try:
         end_msg = quiz.get("end_message", "")
@@ -5797,7 +5836,7 @@ def document_url_for_target(target, title_contains):
     defaults = {"whatsapp": WHATSAPP_LINK, "channel": CHANNEL_LINK, "group": GROUP_LINK}
     return defaults.get(title_contains.lower(), "")
 
-def sync_create_word_report(quiz, session_questions, ranking):
+def sync_create_word_report(quiz, session_questions, ranking, participants=None):
     try:
         from docx import Document
         from docx.shared import Inches, Pt, RGBColor
@@ -5807,6 +5846,23 @@ def sync_create_word_report(quiz, session_questions, ranking):
         return None
     try:
         doc = Document()
+        participant_names_by_id = {}
+        if isinstance(participants, dict):
+            for participant_id, participant in participants.items():
+                name = str((participant or {}).get("name", "") if isinstance(participant, dict) else participant).strip()
+                if name:
+                    participant_names_by_id[str(participant_id)] = name
+        elif isinstance(participants, list):
+            for index, participant in enumerate(participants):
+                name = str((participant or {}).get("name", "") if isinstance(participant, dict) else participant).strip()
+                if name:
+                    participant_names_by_id[str(index)] = name
+        for player in ranking:
+            player_id = str(player.get("uid", ""))
+            player_name = str(player.get("name", "")).strip()
+            if player_name and player_id not in participant_names_by_id:
+                participant_names_by_id[player_id or f"rank-{len(participant_names_by_id)}"] = player_name
+        participant_names = list(participant_names_by_id.values())
         document_cfg = get_document_settings()
         report_cfg = document_cfg["types"]["word_report"]
         student_cfg = document_cfg["types"]["student_report_card"]
@@ -5869,7 +5925,7 @@ def sync_create_word_report(quiz, session_questions, ranking):
             ("Timer / Q", f"{quiz.get('timer', 30)} Seconds", "Date", current_date),
             ("Time", current_time, "Marking Correct", f"+{quiz.get('mark_correct', 4):g}"),
             ("Marking Wrong", f"{quiz.get('mark_wrong', -1):g}", "Speed Bonus", f"≤ {SPEED_BONUS_TIME}s"),
-            ("Participants", str(len(ranking)), "", "")
+            ("Participants", str(len(participant_names) or len(ranking)), "", "")
         ]
         for i, row_data in enumerate(m_data):
             row = meta_table.rows[i]
@@ -5879,6 +5935,32 @@ def sync_create_word_report(quiz, session_questions, ranking):
             r2 = row.cells[2].paragraphs[0].add_run(row_data[2] + " :" if row_data[2] else "")
             r2.bold = True
             row.cells[3].paragraphs[0].add_run(str(row_data[3]))
+
+        if participant_names:
+            doc.add_paragraph()
+            roster_heading = doc.add_paragraph()
+            roster_heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            roster_title = roster_heading.add_run("PARTICIPANT ROSTER")
+            roster_title.bold = True
+            roster_title.font.size = Pt(11)
+            roster_title.font.color.rgb = RGBColor(0, 100, 0)
+            roster_table = doc.add_table(rows=1, cols=4)
+            roster_headers = ["No. / Name", "No. / Name", "No. / Name", "No. / Name"]
+            for column, label in enumerate(roster_headers):
+                header_cell = roster_table.rows[0].cells[column]
+                header_cell.text = label
+                set_cell_background(header_cell, "DCEBDD")
+                for run in header_cell.paragraphs[0].runs:
+                    run.bold = True
+                    run.font.size = Pt(8)
+            for start in range(0, len(participant_names), 4):
+                cells = roster_table.add_row().cells
+                for offset in range(4):
+                    index = start + offset
+                    cells[offset].text = f"{index + 1}. {participant_names[index]}" if index < len(participant_names) else ""
+                    for paragraph in cells[offset].paragraphs:
+                        for run in paragraph.runs:
+                            run.font.size = Pt(8)
 
         doc.add_paragraph()
 
@@ -5929,13 +6011,6 @@ def sync_create_word_report(quiz, session_questions, ranking):
         cell_sig.width = Inches(2.6)
         set_cell_background(cell_sig, "F0F5F1")
         branding_file = get_document_asset_path("report_branding")
-        if branding_file and os.path.isfile(branding_file):
-            p_brand = cell_sig.paragraphs[0]
-            p_brand.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            try:
-                p_brand.add_run().add_picture(branding_file, width=Inches(1.0))
-            except Exception:
-                pass
 
         cell_note = footer_table.rows[0].cells[2]
         set_cell_background(cell_note, "F0F5F1")
@@ -6103,7 +6178,10 @@ def sync_create_student_report_card(uid):
         return None
 
 async def create_word_report(session, quiz, ranking, context):
-    output = await asyncio.to_thread(sync_create_word_report, quiz, session["questions"], ranking)
+    participant_roster = session.get("participants", {})
+    output = await asyncio.to_thread(
+        sync_create_word_report, quiz, session["questions"], ranking, participant_roster
+    )
     if not output:
         try:
             await context.bot.send_message(session["chat_id"], "⚠️ MS Word report could not be generated (python-docx missing?).")
@@ -6120,7 +6198,7 @@ async def create_word_report(session, quiz, ranking, context):
         filename=filename,
         caption=(
             f"📄 *Horticulture Master Prime — Full Report*\n\n"
-            f"👥 Participants: {len(ranking)}\n"
+            f"👥 Participants: {len(participant_roster) or len(ranking)}\n"
             f"🏆 Complete Leaderboard + Marking + Time included\n\n"
             f"Conducted by *Horticulture Master Team*"
         ),
