@@ -267,11 +267,11 @@
     }).filter(Boolean);
   }
   window.parseMatchingItems=function(block){
-    var raw=cleanQuestionText(block).replace(/List[\s-]*I{1,2}(?:\s*\([^)]*\))?\s*:/ig,"").trim();
+    var raw=cleanQuestionText(block).replace(/List[\s-]*(?:II|I|1|2)(?:\s*\([^)]*\))?\s*:?/ig,"").trim();
     return parseMarkerItems(raw);
   };
   function listHeadings(raw){
-    var re=/List\s*[-–—]?\s*(I{1,2}|1|2)\s*(?:\(([^)]*)\))?\s*:/gi,m,items=[];
+    var re=/List\s*[-–—]?\s*(II|I|1|2)\s*(?:\(([^)]*)\))?\s*:?\s*/gi,m,items=[];
     while((m=re.exec(raw))!==null){
       var kind=/^(?:II|2)$/i.test(m[1])?2:1;
       items.push({kind:kind,index:m.index,end:re.lastIndex,label:(m[2]||"").trim()});
@@ -281,7 +281,7 @@
   function parseInterleavedMatchingRows(raw){
     var rows=[],lines=cleanQuestionText(raw).split("\n");
     lines.forEach(function(line){
-      var m=line.match(/^\s*([A-D])\s*[.)]\s*(.*?)\s+[-–—]\s+(I{1,5}|[1-9])\s*\.?\s*(.*?)\s*$/i);
+      var m=line.match(/^\s*([A-D])\s*[.)]\s*(.*?)\s+[-–—]\s+(IV|III|II|I|[1-9])\s*\.?\s*(.*?)\s*$/i);
       if(!m)return;
       var left=String(m[2]||"").trim().replace(/[.\s]+$/,""),right=String(m[4]||"").trim();
       if(left&&right)rows.push({left:left,right:right,left_marker:m[1].toUpperCase(),right_marker:m[3].toUpperCase()});
