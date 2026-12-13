@@ -1027,6 +1027,7 @@ async def init_db():
                         "title": str(quiz_data.get("title") or quiz_data.get("quiz_title") or "")[:100],
                         "subject": str(quiz_data.get("subject") or "")[:80],
                         "question_count": len(raw_questions),
+                        "first_question": str((raw_questions[0] or {}).get("question") or (raw_questions[0] or {}).get("text") or "")[:140] if raw_questions and isinstance(raw_questions[0], dict) else "",
                     })
                     if len(raw_questions) != 100:
                         continue
