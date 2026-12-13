@@ -305,10 +305,10 @@
         (coverage?'<small>'+safe(coverage)+'</small>':"")+
         '<button class="btn" style="width:100%;margin-top:4px" onclick="configureHandbookTest(this.dataset.id)" data-id="'+safe(id)+'">Open Set '+String(t.set_number).padStart(2,"0")+' →</button></div>';
     }).join("");
-    return '<section class="panel bhjs-folder"><div class="bhjs-ribbon">BASIC HORTICULTURE BY JITENDRA SINGH</div>'+
+    return '<div class="hm-folder-divider"></div><section class="panel bhjs-folder hm-top-level-folder"><div class="bhjs-ribbon">🍃 BASIC HORTICULTURE BY JITENDRA SINGH</div>'+
       '<div class="bhjs-folder-meta"><span class="bhjs-draft-chip">PREMIUM · TEST SERIES</span><span class="pill">8 SETS · 600 QUESTIONS</span><span class="pill">75 QUESTIONS / SET</span></div>'+
       '<p class="muted">Basic Horticulture — Jitendra Singh · CUET / ICAR JRF / SRF / NET</p>'+
-      '<details><summary>📁 Open folder · View all eight sets</summary>'+cards+'</details></section>';
+      '<details><summary>📁 Basic Horticulture by Jitendra Singh · View all 8 sets</summary>'+cards+'</details></section>';
   }
   function renderOlericultureMasterFolder(rows){
     const ordered=(rows||[]).slice().sort((a,b)=>Number(a.set_number||999)-Number(b.set_number||999));
@@ -325,11 +325,12 @@
         (t.coverage?'<small>'+safe(t.coverage)+'</small>':"")+
         '<button class="btn" style="width:100%;margin-top:4px" data-id="'+safe(id)+'" onclick="configureHandbookTest(this.dataset.id)">Open Set '+String(t.set_number).padStart(2,"0")+' →</button></div>';
     }).join("");
-    return '<section class="hm-master-test-folder">'+
-      '<div class="hm-master-title"><span>✦ MASTER TEST SERIES ✦</span><small>'+ordered.length+' SETS · '+total.toLocaleString("en-IN")+' QUESTIONS</small></div>'+
-      '<p class="muted" style="margin:7px 0">Advanced subject-wise practice · Exam Mode · Practice Mode · Custom marking, shuffle and timer controls</p>'+
-      '<details open><summary>📂 Olericulture Series · View all '+ordered.length+' sets</summary>'+
-        '<div class="hm-olericulture-inner"><div class="hm-olericulture-heading"><span>🥬 OLERICULTURE SERIES</span><small>'+ordered.length+' SETS</small></div>'+
+    return '<div class="hm-folder-divider"></div><section class="panel bhjs-folder hm-top-level-folder hm-master-test-folder">'+
+      '<div class="bhjs-ribbon">🍃 MASTER TEST SERIES</div>'+
+      '<div class="bhjs-folder-meta"><span class="bhjs-draft-chip">PREMIUM · TEST SERIES</span><span class="pill">'+ordered.length+' SETS · '+total.toLocaleString("en-IN")+' QUESTIONS</span><span class="pill">75 QUESTIONS / SET</span></div>'+
+      '<p class="muted" style="margin:7px 0">Advanced Olericulture · Vegetable Science & Breeding · ICAR JRF / SRF / NET</p>'+
+      '<details><summary>🍃 Master Test Series · View all '+ordered.length+' sets</summary>'+
+        '<div class="hm-olericulture-inner"><div class="hm-olericulture-heading"><span>🍃 OLERICULTURE SERIES</span><small>'+ordered.length+' SETS</small></div>'+
           '<p class="muted" style="margin:6px 0 10px">Vegetable Science & Breeding · CUET / ICAR JRF / SRF / CSIR-UGC NET</p>'+cards+
         '</div></details></section>';
   }
@@ -350,7 +351,7 @@
     return '<section class="panel bhjs-folder hm-book-folder"><div class="bhjs-ribbon">HANDBOOK OF HORTICULTURE</div>'+
       '<div class="bhjs-folder-meta"><span class="bhjs-draft-chip">TEST SERIES</span><span class="pill">'+ordered.length+' SETS · '+questionCount.toLocaleString("en-IN")+' QUESTIONS</span><span class="pill">ICAR JRF / SRF / NET</span></div>'+
       '<p class="muted">Handbook of Horticulture · Basic Horticulture, Pomology and Olericulture</p>'+
-      '<details open><summary>📂 Handbook folders · View all '+ordered.length+' sets</summary><div class="hm-book-subgroups">'+sections+otherHtml+'</div></details></section>';
+      '<details><summary>📁 Handbook of Horticulture · View all '+ordered.length+' sets</summary><div class="hm-book-subgroups">'+sections+otherHtml+'</div></details></section>';
   }
   window.showTests=function(kind="full_mock"){
     if(kind!=="test_series")return oldShowTests(kind);
@@ -472,12 +473,12 @@ window.configureHandbookTest=function(id){
  const m=t.marking||{},count=Number(t.questions_count||t.question_count||75),ribbon=seriesRibbon(t);
  const presets='<option value="4,1">+4 / −1 · ICAR default</option><option value="1,0.25">+1 / −0.25</option><option value="1,0">+1 / 0</option><option value="custom">Custom marking</option>';
  setPage('<button class="back" onclick="showTests(&quot;test_series&quot;)">← Test Series</button>'+
- '<div class="hm-series-head"><span class="hm-book-ribbon">✦ '+E(ribbon)+' ✦</span><span class="pill">'+E(t.series_group||"Horticulture")+' · SET '+E(t.set_number)+'</span></div>'+
+ '<div class="hm-series-head"><span class="hm-book-ribbon">'+(/MASTER TEST SERIES/i.test(ribbon)?"🍃 ":"✦ ")+E(ribbon)+(/MASTER TEST SERIES/i.test(ribbon)?"":" ✦")+'</span><span class="pill">'+E(t.series_group||"Horticulture")+' · SET '+E(t.set_number)+'</span></div>'+
  '<h2>'+E(t.title)+'</h2><p class="muted">Choose Exam/Practice mode, question count, timer, marking and shuffle settings.</p>'+
- '<div class="panel"><h3>Test mode</h3><label class="testrow"><span><b>Exam Mode</b><small class="muted">Answers stay hidden while attempting. The full answer key and references appear after submission.</small></span><input type="radio" name="hm_mode" value="exam" checked onchange="updateHandbookModeNote()"></label>'+
- '<label class="testrow"><span><b>Practice Mode</b><small class="muted">Correct answer turns green; a wrong selection turns red with instant explanation and reference.</small></span><input type="radio" name="hm_mode" value="practice" onchange="updateHandbookModeNote()"></label><div id="hmModeNote" class="hm-mode-note" role="status" aria-live="polite">EXAM MODE selected — answers are revealed after submission.</div></div>'+
+ '<div class="panel"><h3>Test mode</h3><label class="testrow hm-mode-label-active practice"><span><b>Practice Mode</b><small class="muted">Correct answer turns green; a wrong selection turns red with instant explanation and reference.</small></span><input type="radio" name="hm_mode" value="practice" checked onchange="updateHandbookModeNote()"></label>'+
+ '<label class="testrow exam"><span><b>Exam Mode</b><small class="muted">Answers stay hidden while attempting. The full answer key and references appear after submission.</small></span><input type="radio" name="hm_mode" value="exam" onchange="updateHandbookModeNote()"></label><div id="hmModeNote" class="hm-mode-note practice" role="status" aria-live="polite">PRACTICE MODE selected — answers are shown after each response.</div></div>'+
  '<div class="panel"><h3>Number of questions</h3><select id="hmQuestionCount" class="field"><option value="all">All '+count+' questions</option><option value="30">30 questions · Random selection</option><option value="50">50 questions · Random selection</option></select>'+
- '<h3 style="margin-top:14px">Time limit (minutes)</h3><input id="hmDuration" class="field" type="number" min="0" max="600" value="'+Number(t.duration_minutes==null?0:t.duration_minutes)+'"><small class="muted">Enter 0 to turn the timer off.</small>'+
+ '<h3 style="margin-top:14px">Custom timer (minutes)</h3><input id="hmDuration" class="field" type="number" min="0" max="600" value="0"><small class="muted">Default: OFF · Enter minutes only when you want a timer.</small>'+
  '<h3 style="margin-top:14px">Marking scheme</h3><select id="hmMarkPreset" class="field" onchange="document.getElementById(&quot;hmCustomMarks&quot;).style.display=this.value===&quot;custom&quot;?&quot;grid&quot;:&quot;none&quot;">'+presets+'</select>'+
  '<div id="hmCustomMarks" class="formgrid" style="display:none;margin-top:10px"><label>Correct answer marks<input id="hmCorrectMarks" class="field" type="number" min="0" max="100" step="0.25" value="'+Number(m.correct==null?4:m.correct)+'"></label><label>Incorrect answer penalty<input id="hmWrongMarks" class="field" type="number" min="0" max="100" step="0.25" value="'+Number(m.incorrect==null?1:m.incorrect)+'"></label></div></div>'+
  '<div class="panel"><h3>Shuffle settings</h3><label class="testrow"><span><b>Shuffle questions</b><small class="muted">Randomise the order of selected questions.</small></span><input id="hmShuffleQuestions" type="checkbox"></label><label class="testrow"><span><b>Shuffle options</b><small class="muted">Randomise options while preserving the correct answer mapping.</small></span><input id="hmShuffleOptions" type="checkbox"></label></div>'+
@@ -486,17 +487,17 @@ window.configureHandbookTest=function(id){
  window.updateHandbookModeNote();
 };
 window.updateHandbookModeNote=function(){
- const selected=(document.querySelector('input[name="hm_mode"]:checked')||{}).value||"exam";
+ const selected=(document.querySelector('input[name="hm_mode"]:checked')||{}).value||"practice";
  const note=document.getElementById("hmModeNote");
- document.querySelectorAll('input[name="hm_mode"]').forEach(function(input){const label=input.closest("label");if(label)label.classList.toggle("hm-mode-label-active",!!input.checked);});if(note){note.textContent=selected==="practice"?"PRACTICE MODE selected — after each answer you will immediately see the correct option, explanation and reference.":"EXAM MODE selected — no answers are revealed while attempting; the full answer key, explanations and references appear only after all selected questions are submitted.";note.classList.toggle("practice",selected==="practice");}
+ document.querySelectorAll('input[name="hm_mode"]').forEach(function(input){const label=input.closest("label");if(label){label.classList.toggle("hm-mode-label-active",!!input.checked);label.classList.toggle("practice",!!input.checked&&input.value==="practice");label.classList.toggle("exam",!!input.checked&&input.value==="exam");}});if(note){note.textContent=selected==="practice"?"PRACTICE MODE selected — after each answer you will immediately see the correct option, explanation and reference.":"EXAM MODE selected — no answers are revealed while attempting; the full answer key, explanations and references appear only after all selected questions are submitted.";note.classList.toggle("practice",selected==="practice");note.classList.toggle("exam",selected==="exam");}
 };
 window.startHandbookTest=async function(){
  const id=window.hmSelectedTestId,t=(window.hmHandbookTests||{})[id];if(!t){alert("Select a Test Series set first.");return;}
- const mode=(document.querySelector('input[name="hm_mode"]:checked')||{}).value||"exam";
+ const mode=(document.querySelector('input[name="hm_mode"]:checked')||{}).value||"practice";
  const countChoice=document.getElementById("hmQuestionCount").value||"all";
  const count=countChoice==="all"?Number(t.questions_count||t.question_count||75):Number(countChoice);
  const rawDuration=document.getElementById("hmDuration").value;
- const duration=rawDuration===""?Number(t.duration_minutes==null?0:t.duration_minutes):Number(rawDuration);
+ const duration=rawDuration===""?0:Number(rawDuration);
  const preset=document.getElementById("hmMarkPreset").value||"4,1";let positive=4,penalty=1;
  if(preset==="custom"){positive=Number(document.getElementById("hmCorrectMarks").value);penalty=Number(document.getElementById("hmWrongMarks").value);}
  else{const a=preset.split(",");positive=Number(a[0]);penalty=Number(a[1]);}
