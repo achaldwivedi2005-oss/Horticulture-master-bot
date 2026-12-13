@@ -514,20 +514,37 @@ window.startHandbookTest=async function(){
   renderQuestion();clearInterval(timer);if(deadline>0){timer=setInterval(updateTimer,1000);updateTimer();}
  }catch(e){if(e.message==="prime_membership_required")showPrimePlans();else alert(e.message||"Could not start this test.");}
 };
+function seriesCorrectIndexes(fb,options){
+ if(!fb)return [];
+ if(Array.isArray(fb.correct_indexes))return fb.correct_indexes.map(Number).filter(Number.isInteger);
+ if(Number.isInteger(fb.correct_index))return [fb.correct_index];
+ const raw=String(fb.correct_answer||fb.correct_option||"").trim();
+ if(/^[A-D](?:\\s*[,/;]\\s*[A-D])*$/.test(raw.toUpperCase()))return raw.toUpperCase().match(/[A-D]/g).map(function(letter){return letter.charCodeAt(0)-65;});
+ const normalized=raw.replace(/\\s+/g," ").trim().toLowerCase();
+ const matched=(options||[]).map(function(option,index){return String(option||"").replace(/\\s+/g," ").trim().toLowerCase()===normalized?index:-1;}).filter(function(index){return index>=0;});
+ return matched;
+}
 const priorRender=window.renderQuestion;
 window.renderQuestion=function(){
  if(!window.hmCurrentMode)return priorRender();
  const q=questions[current];if(!q)return;
- const key=String(q.id==null?current:q.id),chosen=answers[key],practice=window.hmCurrentMode==="practice",fb=(window.hmFeedbackById||{})[key];
+ const key=String(q.id==null?current:q.id),chosen=answers[key],practice=window.hmCurrentMode==="practice",fb=(window.hmFeedbackById||{})[key],pending=!!((window.hmAnswerPending||{})[key]);
+ const correct=seriesCorrectIndexes(fb,q.options||[]);
+ const selected=Array.isArray(chosen)?chosen.map(Number):(chosen===undefined?[]:[Number(chosen)]);
  const stem=typeof questionContentMarkup==="function"?questionContentMarkup(q):'<div class="qtext">'+E(q.question||q.text||"")+'</div>';
  const opts=(q.options||[]).map(function(o,i){
-  let st="";if(fb&&Number(fb.correct_index)===i)st=' style="border-color:#91e5a3;background:#173b27"';else if(fb&&Number(chosen)===i)st=' style="border-color:#e58f80;background:#3a201e"';
-  return '<button class="option '+(String(chosen)===String(i)?"selected":"")+'"'+st+(practice&&chosen!==undefined?' disabled':'')+' onclick="chooseAnswer('+current+','+i+')">'+String.fromCharCode(65+i)+'. '+E(o)+'</button>';
+  let st="";
+  if(fb&&correct.indexOf(i)>=0)st=' style="border-color:#58cf8c;background:#123c2a;color:#d9ffe9;box-shadow:inset 0 0 0 1px #58cf8c55"';
+  else if(fb&&selected.indexOf(i)>=0)st=' style="border-color:#ef8c83;background:#3d2021;color:#ffe3e0;box-shadow:inset 0 0 0 1px #ef8c8355"';
+  else if(!fb&&selected.indexOf(i)>=0)st=' style="border-color:#d9b965;background:#302a1b;color:#fff0bb"';
+  const disabled=practice&&(!!fb||pending);
+  return '<button class="option '+(selected.indexOf(i)>=0?"selected":"")+'"'+st+(disabled?' disabled':'')+' onclick="chooseAnswer('+current+','+i+')">'+String.fromCharCode(65+i)+'. '+E(o)+'</button>';
  }).join("");
  let feedback="";
- if(practice&&fb)feedback='<div class="panel" style="margin-top:12px;border-color:'+(fb.correct?'#75d69b':'#e58f80')+'"><b>'+(fb.correct?'Correct answer ✓':'Incorrect answer')+'</b><p>Correct option: '+E(fb.correct_answer||"")+'</p>'+
+ if(practice&&pending)feedback='<div class="panel hm-answer-feedback" style="margin-top:12px"><b>Checking answer…</b><p class="muted">Your response is being checked.</p></div>';
+ else if(practice&&fb)feedback='<div class="panel hm-answer-feedback '+(fb.correct?'is-correct':'is-wrong')+'" style="margin-top:12px;border-color:'+(fb.correct?'#58cf8c':'#ef8c83')+'"><b>'+(fb.correct?'Correct answer ✓':'Incorrect answer')+'</b><p>Correct option: '+E(fb.correct_answer||correct.map(function(index){return q.options[index]||"";}).join(", ")||"")+'</p>'+
   (fb.explanation?'<p><b>Explanation:</b> '+E(fb.explanation)+'</p>':'')+hmReferenceHtml(fb)+'</div>';
- setPage('<button class="back" onclick="showTests(&quot;test_series&quot;)">← Test Series</button><div class="hm-test-toolbar"><div class="hm-test-identity"><span class="hm-test-eyebrow">'+(practice?'PRACTICE MODE':'EXAM MODE')+' · TEST SERIES</span><strong title="'+E(window.hmCurrentTestTitle||"HANDBOOK OF HORTICULTURE")+'">'+E(window.hmCurrentTestTitle||"HANDBOOK OF HORTICULTURE")+'</strong><small>QUESTION '+(current+1)+' OF '+questions.length+'</small></div><div class="hm-test-clock-card" id="hmTimerCard"><div class="hm-timer-ring" id="hmTimerRing"></div><div class="hm-test-clock-copy"><span>TIME LEFT</span><b id="clock">--:--</b></div></div></div><div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div>'+
+ setPage('<button class="back" onclick="showTests(&quot;test_series&quot;)">← Test Series</button><div class="hm-test-toolbar"><div class="hm-test-identity"><span class="hm-test-eyebrow">'+(practice?'PRACTICE MODE':'EXAM MODE')+' · TEST SERIES</span><strong title="'+E(window.hmCurrentTestTitle||"HORTICULTURE TEST SERIES")+'">'+E(window.hmCurrentTestTitle||"HORTICULTURE TEST SERIES")+'</strong><small>QUESTION '+(current+1)+' OF '+questions.length+'</small></div><div class="hm-test-clock-card" id="hmTimerCard"><div class="hm-timer-ring" id="hmTimerRing"></div><div class="hm-test-clock-copy"><span>TIME LEFT</span><b id="clock">--:--</b></div></div></div><div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div>'+
   '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+'</div>'+stem+opts+feedback+
   '<div class="testrow" style="margin-top:18px"><button class="btn secondary" onclick="moveQuestion(-1)" '+(current===0?'disabled':'')+'>← Previous</button><button class="btn" onclick="moveQuestion(1)">'+(current===questions.length-1?'Review':'Next →')+'</button></div>'+
   '<div class="section"><div class="sectionhead"><h2>Question palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map(function(x,i){const k=String(x.id==null?i:x.id);return '<button class="pal '+(answers[k]!==undefined?'done ':'')+(i===current?'current':'')+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>';}).join("")+'</div></div>'+
@@ -537,9 +554,10 @@ const priorChoose=window.chooseAnswer;
 window.chooseAnswer=async function(i,a){
  if(!window.hmCurrentMode)return priorChoose(i,a);
  const q=questions[i],key=String(q.id==null?i:q.id),practice=window.hmCurrentMode==="practice";if(practice&&answers[key]!==undefined)return;
- answers[key]=a;
+ answers[key]=a;window.hmAnswerPending=window.hmAnswerPending||{};if(practice)window.hmAnswerPending[key]=true;renderQuestion();
  try{const r=await api("/api/mock/answer",{attempt_id:attemptId,question_id:key,answer:a});if(practice){window.hmFeedbackById=window.hmFeedbackById||{};window.hmFeedbackById[key]=r;}}
- catch(e){alert(e.message||"Could not save the answer.");}renderQuestion();
+ catch(e){delete answers[key];alert(e.message||"Could not save the answer.");}
+ finally{if(window.hmAnswerPending)delete window.hmAnswerPending[key];renderQuestion();}
 };
 const priorSubmit=window.submitTest;
 window.submitTest=async function(confirmIt){
@@ -549,8 +567,8 @@ window.submitTest=async function(confirmIt){
   const d=await api("/api/mock/submit",{attempt_id:attemptId}),r=d.result||{},review=Array.isArray(d.answer_review)?d.answer_review:(Array.isArray(r.answer_review)?r.answer_review:[]);
   const reviewHtml=review.map(function(q,i){
    const selected=Array.isArray(q.user_answer)?q.user_answer:(q.user_answer==null?[]:[q.user_answer]);
-   const correct=Number.isInteger(q.correct_index)?q.correct_index:"ABCD".indexOf(String(q.correct_answer||"").trim().toUpperCase());
-   const opts=(q.options||[]).map(function(o,j){const style=correct===j?'background:#173b27;border:1px solid #78d99c':(selected.includes(j)?'background:#3a201e;border:1px solid #e58f80':'');return '<div style="padding:5px 8px;border-radius:7px;'+style+'">'+String.fromCharCode(65+j)+'. '+E(o)+'</div>';}).join("");
+   const correct=seriesCorrectIndexes(q,q.options||[]);
+   const opts=(q.options||[]).map(function(o,j){const style=correct.indexOf(j)>=0?'background:#123c2a;border:1px solid #58cf8c;color:#d9ffe9':(selected.includes(j)?'background:#3d2021;border:1px solid #ef8c83;color:#ffe3e0':'');return '<div style="padding:5px 8px;border-radius:7px;'+style+'">'+String.fromCharCode(65+j)+'. '+E(o)+'</div>';}).join("");
    return '<div class="panel" style="margin:10px 0"><b>Q'+(i+1)+(q.is_correct?' · Correct ✓':(q.user_answer==null?' · Unattempted':' · Review'))+'</b>'+questionContentMarkup(q)+opts+
     '<p><b>Correct answer:</b> '+E(q.correct_answer||"")+'</p>'+(q.explanation?'<p><b>Explanation:</b> '+E(q.explanation)+'</p>':'')+
     hmReferenceHtml(q)+'</div>';
