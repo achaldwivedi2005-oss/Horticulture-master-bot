@@ -9794,7 +9794,13 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             profile.update(stored)
             stored_date=str(stored.get("last_study_date") or "")
             stored_streak=int(stored.get("streak",0) or 0)
-            if legacy_date>stored_date:
+            # Recover the exact rollover case caused by the old split-store
+            # implementation: SQL already says "today / 1", while the legacy
+            # bot still has yesterday's higher consecutive streak.
+            if stored_date==today and legacy_date==yesterday:
+                last=today
+                old_streak=max(stored_streak,legacy_streak+1)
+            elif legacy_date>stored_date:
                 last=legacy_date
                 old_streak=legacy_streak
             elif stored_date>legacy_date:
@@ -9958,7 +9964,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             stored_date=str(stored_profile.get("last_study_date") or "")
             legacy_streak=int(legacy_profile.get("streak",0) or 0)
             stored_streak=int(stored_profile.get("streak",0) or 0)
-            if legacy_date>stored_date:
+            if stored_date==datetime.datetime.now(IST_TZ).date().isoformat() and legacy_date==(datetime.datetime.now(IST_TZ).date()-datetime.timedelta(days=1)).isoformat():
+                profile["last_study_date"]=stored_date
+                profile["streak"]=max(stored_streak,legacy_streak+1)
+            elif legacy_date>stored_date:
                 profile["last_study_date"]=legacy_date
                 profile["streak"]=legacy_streak
             elif legacy_date==stored_date and legacy_date:
