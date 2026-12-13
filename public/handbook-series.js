@@ -33,6 +33,14 @@
     .bhjs-set-row small{display:block;color:#b5cdbb;line-height:1.45}
     .bhjs-draft-chip{display:inline-flex;border:1px solid #e5bb5d88;border-radius:999px;padding:4px 9px;color:#ffe5a1;background:#3b2d12;font-size:10px;font-weight:900;letter-spacing:.05em}
     .bhjs-supplement-note{color:#ffd997;font-size:11px;line-height:1.45;border-left:3px solid #d5aa54;padding:7px 9px;background:#d5aa5410;border-radius:7px}
+    .hm-master-test-folder{position:relative;isolation:isolate;overflow:hidden;margin:14px 0 10px;padding:12px;border:1px solid #e5c46d;border-radius:14px;background:linear-gradient(125deg,#30240b,#102a1c 48%,#35290f);box-shadow:0 0 0 1px #f5d47a22,0 0 16px #d8b65a55,0 10px 26px #0008}
+    .hm-master-test-folder:before{content:"";position:absolute;inset:-30% -70%;z-index:-1;pointer-events:none;background:linear-gradient(105deg,transparent 42%,#fff5c455 50%,transparent 58%);transform:translateX(-60%);animation:hmMasterShine 5.2s ease-in-out infinite}
+    @keyframes hmMasterShine{0%,62%,100%{transform:translateX(-60%);opacity:0}72%{opacity:.75}94%{transform:translateX(60%);opacity:0}}
+    .hm-master-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;color:#ffe7a4;font-weight:950;letter-spacing:.1em;text-shadow:0 0 9px #e5c46d99}
+    .hm-master-title small{font-size:10px;letter-spacing:.04em;color:#f2d88c}
+    .hm-master-test-folder details>summary{cursor:pointer;margin-top:10px;padding:11px 12px;border:1px solid #f1d27b88;border-radius:10px;background:linear-gradient(110deg,#3b2c10,#183322);color:#ffedbd;font-weight:900;box-shadow:0 0 10px #e6c46d22}
+    .hm-olericulture-inner{margin-top:10px;padding:10px;border:1px solid #a7d98b55;border-radius:12px;background:#06170f88}
+    .hm-olericulture-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#c7f0a8;font-weight:900}
   `;
   if (!document.getElementById("hmHandbookStyles")) { const st=document.createElement("style");st.id="hmHandbookStyles";st.textContent=BADGE_CSS;document.head.appendChild(st); }
   const safe=(v)=>typeof esc==="function"?esc(String(v??"")):String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -210,7 +218,28 @@
       '<p class="muted">Basic Horticulture — Jitendra Singh · CUET / ICAR JRF / SRF / NET</p>'+
       '<details><summary>📁 Open folder · View all eight sets</summary>'+cards+'</details></section>';
   }
-  function renderHandbookFolder(rows){
+  function renderOlericultureMasterFolder(rows){
+    const ordered=(rows||[]).slice().sort((a,b)=>Number(a.set_number||999)-Number(b.set_number||999));
+    if(!ordered.length)return "";
+    const total=ordered.reduce((sum,t)=>sum+Number(t.questions_count||t.question_count||75),0);
+    const cards=ordered.map(function(t){
+      const id=String(t.id||"");
+      return '<div class="bhjs-set-row">'+
+        '<b>'+safe(t.title||("Olericulture · Set "+String(t.set_number).padStart(2,"0")))+'</b>'+
+        '<small>'+Number(t.questions_count||t.question_count||75)+' questions · Timer OFF by default · Custom timer available</small>'+
+        '<small>'+safe(t.difficulty_label||"ICAR JRF / SRF / CSIR-UGC NET")+' · '+safe(t.exam_level||"CUET / ICAR JRF / SRF / NET")+'</small>'+
+        (t.coverage?'<small>'+safe(t.coverage)+'</small>':"")+
+        '<button class="btn" style="width:100%;margin-top:4px" data-id="'+safe(id)+'" onclick="configureHandbookTest(this.dataset.id)">Open Set '+String(t.set_number).padStart(2,"0")+' →</button></div>';
+    }).join("");
+    return '<section class="hm-master-test-folder">'+
+      '<div class="hm-master-title"><span>✦ MASTER TEST SERIES ✦</span><small>'+ordered.length+' SETS · '+total.toLocaleString("en-IN")+' QUESTIONS</small></div>'+
+      '<p class="muted" style="margin:7px 0">Advanced subject-wise practice · Exam Mode · Practice Mode · Custom marking, shuffle and timer controls</p>'+
+      '<details><summary>📁 Open Master Test Series</summary>'+
+        '<div class="hm-olericulture-inner"><div class="hm-olericulture-heading"><span>🥬 OLERICULTURE SERIES</span><small>'+ordered.length+' SETS</small></div>'+
+          '<p class="muted" style="margin:6px 0 10px">Vegetable Science & Breeding · CUET / ICAR JRF / SRF / CSIR-UGC NET</p>'+cards+
+        '</div></details></section>';
+  }
+  function renderHandbookFolder(rows,masterRows){
     const ordered=rows.slice().sort((a,b)=>Number(a.series_order||999)-Number(b.series_order||999)||Number(a.set_number||999)-Number(b.set_number||999));
     const groups=[["Basic Horticulture","General Horticulture"],["Pomology","Fruit Science"],["Olericulture","Vegetable Science"]];
     const used=new Set();
@@ -219,7 +248,7 @@
       const items=ordered.filter(function(t){return !used.has(String(t.id))&&(t.series_group===name||t.series_category===category);});
       if(!items.length)return "";
       items.forEach(function(t){used.add(String(t.id));});
-      return '<div class="hm-book-subgroup"><div class="hm-book-subgroup-title"><b>'+safe(name)+'</b><small>'+items.length+' SETS</small></div>'+items.map(renderTestCard).join("")+'</div>';
+      return '<div class="hm-book-subgroup"><div class="hm-book-subgroup-title"><b>'+safe(name)+'</b><small>'+items.length+' SETS</small></div>'+items.map(renderTestCard).join("")+(name==="Basic Horticulture"?renderOlericultureMasterFolder(masterRows):"")+'</div>';
     }).join("");
     const other=ordered.filter(function(t){return !used.has(String(t.id));});
     const otherHtml=other.length?'<div class="hm-book-subgroup"><div class="hm-book-subgroup-title"><b>Other Handbook Sets</b><small>'+other.length+' SETS</small></div>'+other.map(renderTestCard).join("")+'</div>':"";
@@ -237,10 +266,12 @@
       const el=document.getElementById("testlist");if(!el)return;
       const source=d.tests||[];
       const jitendra=source.filter(isJitendraSeries);
+      const olericulture=source.filter(t=>t.is_olericulture_series||t.series_code==="OLERICULTURE_VSC_2026");
       const all=source.filter(t=>t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE"));
-      const legacy=source.filter(t=>!(t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE"))&&!isJitendraSeries(t));
-      window.hmHandbookTests=Object.fromEntries(all.concat(jitendra).map(t=>[t.id,t]));
-      let out=all.length?renderHandbookFolder(all):"";
+      const legacy=source.filter(t=>!(t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE"))&&!isJitendraSeries(t)&&!olericulture.includes(t));
+      window.hmHandbookTests=Object.fromEntries(all.concat(jitendra,olericulture).map(t=>[t.id,t]));
+      let out=all.length?renderHandbookFolder(all,olericulture):"";
+      if(!all.length&&olericulture.length)out+=renderOlericultureMasterFolder(olericulture);
       out+=jitendra.length?renderJitendraFolder(jitendra):"";
       if(!out)out='<div class="panel"><b>No published Test Series are available yet.</b></div>';
       if(legacy.length){
@@ -269,8 +300,9 @@
 "use strict";
 const E=function(v){return typeof esc==="function"?esc(String(v==null?"":v)):String(v==null?"":v).replace(/[&<>"']/g,function(c){return({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]);});};
 const isJitendra=function(t){return !!(t&&(t.series_code==="BASIC_HORTICULTURE_JITENDRA_SINGH_2026"||(String(t.book_author||"").toLowerCase().includes("jitendra singh")&&String(t.book_title||t.book_tag||"").toLowerCase().includes("basic horticulture"))));};
+const isOlericulture=function(t){return !!(t&&(t.is_olericulture_series||t.series_code==="OLERICULTURE_VSC_2026"));};
 const isBook=function(t){return !!(t&&(t.is_handbook_series||String(t.series_badge||"").toUpperCase().includes("HANDBOOK")||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE")||isJitendra(t)));};
-const seriesRibbon=function(t){return isJitendra(t)?"BASIC HORTICULTURE BY JITENDRA SINGH":"HANDBOOK OF HORTICULTURE";};
+const seriesRibbon=function(t){return isJitendra(t)?"BASIC HORTICULTURE BY JITENDRA SINGH":(isOlericulture(t)?"OLERICULTURE · MASTER TEST SERIES":"HANDBOOK OF HORTICULTURE");};
 function hmReferenceHtml(q){
  const row=q||{};
  const sourceType=String(row.source_type||row.source_mode||"").toLowerCase();
@@ -342,7 +374,7 @@ window.configureHandbookTest=function(id){
  '<div class="panel"><h3>Test mode</h3><label class="testrow"><span><b>Exam Mode</b><small class="muted">Answers stay hidden while attempting. The full answer key and references appear after submission.</small></span><input type="radio" name="hm_mode" value="exam" checked onchange="updateHandbookModeNote()"></label>'+
  '<label class="testrow"><span><b>Practice Mode</b><small class="muted">Correct answer turns green; a wrong selection turns red with instant explanation and reference.</small></span><input type="radio" name="hm_mode" value="practice" onchange="updateHandbookModeNote()"></label><div id="hmModeNote" class="hm-mode-note" role="status" aria-live="polite">EXAM MODE selected — answers are revealed after submission.</div></div>'+
  '<div class="panel"><h3>Number of questions</h3><select id="hmQuestionCount" class="field"><option value="all">All '+count+' questions</option><option value="30">30 questions · Random selection</option><option value="50">50 questions · Random selection</option></select>'+
- '<h3 style="margin-top:14px">Time limit (minutes)</h3><input id="hmDuration" class="field" type="number" min="0" max="600" value="'+Number(t.duration_minutes==null?120:t.duration_minutes)+'"><small class="muted">Enter 0 to turn the timer off.</small>'+
+ '<h3 style="margin-top:14px">Time limit (minutes)</h3><input id="hmDuration" class="field" type="number" min="0" max="600" value="'+Number(t.duration_minutes==null?0:t.duration_minutes)+'"><small class="muted">Enter 0 to turn the timer off.</small>'+
  '<h3 style="margin-top:14px">Marking scheme</h3><select id="hmMarkPreset" class="field" onchange="document.getElementById(&quot;hmCustomMarks&quot;).style.display=this.value===&quot;custom&quot;?&quot;grid&quot;:&quot;none&quot;">'+presets+'</select>'+
  '<div id="hmCustomMarks" class="formgrid" style="display:none;margin-top:10px"><label>Correct answer marks<input id="hmCorrectMarks" class="field" type="number" min="0" max="100" step="0.25" value="'+Number(m.correct==null?4:m.correct)+'"></label><label>Incorrect answer penalty<input id="hmWrongMarks" class="field" type="number" min="0" max="100" step="0.25" value="'+Number(m.incorrect==null?1:m.incorrect)+'"></label></div></div>'+
  '<div class="panel"><h3>Shuffle settings</h3><label class="testrow"><span><b>Shuffle questions</b><small class="muted">Randomise the order of selected questions.</small></span><input id="hmShuffleQuestions" type="checkbox"></label><label class="testrow"><span><b>Shuffle options</b><small class="muted">Randomise options while preserving the correct answer mapping.</small></span><input id="hmShuffleOptions" type="checkbox"></label></div>'+
@@ -361,7 +393,7 @@ window.startHandbookTest=async function(){
  const countChoice=document.getElementById("hmQuestionCount").value||"all";
  const count=countChoice==="all"?Number(t.questions_count||t.question_count||75):Number(countChoice);
  const rawDuration=document.getElementById("hmDuration").value;
- const duration=rawDuration===""?Number(t.duration_minutes||120):Number(rawDuration);
+ const duration=rawDuration===""?Number(t.duration_minutes==null?0:t.duration_minutes):Number(rawDuration);
  const preset=document.getElementById("hmMarkPreset").value||"4,1";let positive=4,penalty=1;
  if(preset==="custom"){positive=Number(document.getElementById("hmCorrectMarks").value);penalty=Number(document.getElementById("hmWrongMarks").value);}
  else{const a=preset.split(",");positive=Number(a[0]);penalty=Number(a[1]);}
