@@ -167,12 +167,12 @@
       if(exam){if(selected)classes+=" selected";}
       else if(graded){if(correctIndexes(q).indexOf(optionIndex)>=0)classes+=" pyq-option-correct";else if(selected)classes+=" pyq-option-wrong";}
       else if(selected)classes+=" selected";
-      return '<button class="'+classes+'" '+(disabled?'disabled':"")+' onclick="selectPYQOption('+optionIndex+')">'+String.fromCharCode(65+optionIndex)+'. '+esc(option)+'</button>';
+      return '<button class="'+classes+'" '+(disabled?'disabled':"")+' onclick="selectPYQOption('+optionIndex+')">'+window.questionOptionMarkup(option,optionIndex)+'</button>';
     }).join("");
     var feedback="";
     if(!exam&&graded){
       var right=isRight(q,answer);
-      feedback='<div class="panel hm-answer-feedback '+(right?'is-correct':'is-wrong')+'" style="margin-top:12px"><b style="color:'+(right?'#8ee0b0':'#f2aaa3')+'">'+(right?'Correct answer ✓':'Incorrect')+'</b><p class="pyq-answer-line"><b>Correct:</b> '+esc(correctText(q))+'</p>'+(q.explanation?'<p class="pyq-answer-line">'+esc(q.explanation)+'</p>':'')+'</div>';
+      feedback='<div class="panel hm-answer-feedback '+(right?'is-correct':'is-wrong')+'" style="margin-top:12px"><b style="color:'+(right?'#8ee0b0':'#f2aaa3')+'">'+(right?'Correct answer ✓':'Incorrect')+'</b><p class="pyq-answer-line"><b>Correct:</b> '+esc(correctText(q))+'</p>'+(q.explanation?'<p class="pyq-answer-line">'+esc(cleanQuestionText(q.explanation))+'</p>':'')+window.questionReferenceMarkup(q)+'</div>';
     }
     var title=session.topic,kind=session.sourceKind==="mini"?"MINI QUIZ":"PREVIOUS YEAR QUESTIONS";
     var clock=session.deadline?formatPYQClock(Math.max(0,session.deadline-Math.floor(Date.now()/1000))):"Timer OFF";
@@ -217,17 +217,48 @@
         var correct=correctIndexes(q).indexOf(j)>=0,chosen=isSelected(answer,j);
         return '<div class="pyq-answer-line" style="color:'+(correct?'#8ee0b0':(chosen?'#f2aaa3':'#d3dce8'))+'">'+(correct?'✓ ':'')+(chosen&&!correct?'Your choice · ':"")+String.fromCharCode(65+j)+'. '+esc(option)+'</div>';
       }).join("");
-      return '<details class="pyq-review-item"><summary>Q'+(index+1)+' · <span style="color:'+color+'">'+status+'</span></summary>'+questionContentMarkup(q)+'<p class="pyq-answer-line"><b>Your answer:</b> '+esc(answerText(q,answer))+'</p><p class="pyq-answer-line"><b>Correct answer:</b> '+esc(correctText(q))+'</p>'+optionLines+(q.explanation?'<p class="pyq-answer-line"><b>Explanation:</b> '+esc(q.explanation)+'</p>':"")+'</details>';
+      return '<details class="pyq-review-item"><summary>Q'+(index+1)+' · <span style="color:'+color+'">'+status+'</span></summary>'+questionContentMarkup(q)+'<p class="pyq-answer-line"><b>Your answer:</b> '+esc(answerText(q,answer))+'</p><p class="pyq-answer-line"><b>Correct answer:</b> '+esc(correctText(q))+'</p>'+optionLines+(q.explanation?'<p class="pyq-answer-line"><b>Explanation:</b> '+esc(cleanQuestionText(q.explanation))+'</p>':"")+window.questionReferenceMarkup(q)+'</details>';
     }).join("");
     setPage('<button class="back" onclick="showPYQResults()">← Result</button><h2>Answer Review</h2><p class="muted">Correct answers are highlighted in green; incorrect selections are highlighted in red.</p>'+cards);
   };
   window.showPYQResults=function(){renderResults();};
 
+  function cleanQuestionText(value){
+    return String(value||"").replace(/\r\n?/g,"\n")
+      .replace(/<?\s*PARSED\s+TEXT\s+FOR\s+PAGE\s*:?\s*\d+\s*(?:\/|OF)\s*\d+\s*>?/gi," ")
+      .replace(/[ \t]+\n/g,"\n").replace(/\n[ \t]+/g,"\n")
+      .replace(/[ \t]{2,}/g," ").replace(/\n{3,}/g,"\n\n").trim();
+  }
+  window.cleanQuestionText=cleanQuestionText;
+  function readableQuestionText(value){
+    var raw=cleanQuestionText(value);
+    var labels=raw.match(/(?:^|\s)[A-D]\s*[.)]\s+/gi);
+    if(labels&&labels.length>=2)raw=raw.replace(/[ \t]+([B-D])\s*[.)]\s+/gi,"\n$1. ");
+    return raw.trim();
+  }
+  window.readableQuestionText=readableQuestionText;
+  window.questionOptionMarkup=function(option,index){
+    return '<span class="option-letter">'+String.fromCharCode(65+Number(index||0))+'.</span><span class="option-text">'+esc(cleanQuestionText(option))+'</span>';
+  };
+  window.questionReferenceMarkup=function(q){
+    q=q||{};
+    var raw=String(q.question||q.text||"");
+    var pdf=raw.match(/PARSED\s+TEXT\s+FOR\s+PAGE\s*:?\s*(\d+)\s*(?:\/|OF)\s*(\d+)/i);
+    var pieces=[],book=q.book_reference||q.book_title||q.book_tag||q.source_title||"";
+    if(book)pieces.push("Source: "+String(book));
+    var printed=q.page_reference||q.printed_page||q.printed_page_number||"";
+    if(!printed&&Array.isArray(q.reference_pages)&&q.reference_pages.length)printed=q.reference_pages.join(", ");
+    if(!printed&&q.page_number)printed=q.page_number;
+    if(printed)pieces.push("Page reference: "+String(printed));
+    if(pdf)pieces.push("PDF page: "+pdf[1]+" / "+pdf[2]);
+    if(!pieces.length)return "";
+    return '<div class="pyq-page-reference">📖 '+esc(pieces.join(" · "))+'</div>';
+  };
   function parseMarkerItems(raw){
-    raw=String(raw||"").replace(/\r\n?/g,"\n").trim();
-    var regex=/\(\s*(A|B|C|D|IV|III|II|I|IX|VIII|VII|VI|V|X|\d+)\s*\)|(?:^|[\s,;])([A-D]|IV|III|II|I|IX|VIII|VII|VI|V|X|\d+)\s*[.)]\s*/gi;
+    raw=cleanQuestionText(raw);
+    var regex=/(?:^|[\s,;])([A-D]|IV|III|II|I|IX|VIII|VII|VI|V|X|\d+)\s*[.)]\s*/gi;
     var found=[],match;
-    while((match=regex.exec(raw))!==null)found.push({marker:(match[1]||match[2]).toUpperCase(),start:match.index,end:regex.lastIndex});
+    while((match=regex.exec(raw))!==null)found.push({marker:match[1].toUpperCase(),start:match.index,end:regex.lastIndex});
     if(found.length<2)return [];
     return found.map(function(item,index){
       var end=index+1<found.length?found[index+1].start:raw.length;
@@ -236,47 +267,90 @@
     }).filter(Boolean);
   }
   window.parseMatchingItems=function(block){
-    var raw=String(block||"").replace(/List[\s-]*I{1,2}(?:\s*\([^)]*\))?\s*:/ig,"").trim();
+    var raw=cleanQuestionText(block).replace(/List[\s-]*I{1,2}(?:\s*\([^)]*\))?\s*:/ig,"").trim();
     return parseMarkerItems(raw);
   };
+  function listHeadings(raw){
+    var re=/List\s*[-–—]?\s*(I{1,2}|1|2)\s*(?:\(([^)]*)\))?\s*:/gi,m,items=[];
+    while((m=re.exec(raw))!==null){
+      var kind=/^(?:II|2)$/i.test(m[1])?2:1;
+      items.push({kind:kind,index:m.index,end:re.lastIndex,label:(m[2]||"").trim()});
+    }
+    return items;
+  }
+  function parseInterleavedMatchingRows(raw){
+    var rows=[],lines=cleanQuestionText(raw).split("\n");
+    lines.forEach(function(line){
+      var m=line.match(/^\s*([A-D])\s*[.)]\s*(.*?)\s+[-–—]\s+(I{1,5}|[1-9])\s*\.?\s*(.*?)\s*$/i);
+      if(!m)return;
+      var left=String(m[2]||"").trim().replace(/[.\s]+$/,""),right=String(m[4]||"").trim();
+      if(left&&right)rows.push({left:left,right:right,left_marker:m[1].toUpperCase(),right_marker:m[3].toUpperCase()});
+    });
+    return rows;
+  }
   window.matchingRowsForQuestion=function(q){
+    q=q||{};
     var pairs=q.matching_rows||q.matching||q.pairs||[];
     if(Array.isArray(pairs)&&pairs.length)return pairs;
     var leftList=q.list1||q.list_i||q.listI||[],rightList=q.list2||q.list_ii||q.listII||[];
     if(Array.isArray(leftList)&&Array.isArray(rightList)&&leftList.length&&rightList.length){
       return leftList.map(function(value,index){return{left:value,right:rightList[index]||"",left_marker:String.fromCharCode(65+index),right_marker:String(index+1)};});
     }
-    var raw=String(q.question||q.text||"").replace(/\r\n?/g,"\n");
-    var leftMatch=raw.match(/(?:^|\n)\s*List[\s-]*I(?:\s*\([^)]*\))?\s*:\s*/i);
-    var rightMatch=raw.match(/(?:^|\n)\s*List[\s-]*II(?:\s*\([^)]*\))?\s*:\s*/i);
-    if(!leftMatch||!rightMatch||rightMatch.index<=leftMatch.index)return [];
-    var leftStart=leftMatch.index+leftMatch[0].length,rightStart=rightMatch.index+rightMatch[0].length;
-    var leftItems=parseMarkerItems(raw.slice(leftStart,rightMatch.index));
-    var rightTail=raw.slice(rightStart),stop=rightTail.search(/\s+(?:Choose|Select)\s+(?:the\s+)?(?:correct|most appropriate)|\n\s*(?:Which|Match the correct)/i);
-    var rightItems=parseMarkerItems(stop>=0?rightTail.slice(0,stop):rightTail);
-    if(!leftItems.length||!rightItems.length)return [];
-    return Array.from({length:Math.min(leftItems.length,rightItems.length)},function(_,index){
-      return{left:leftItems[index].text,right:rightItems[index].text,left_marker:leftItems[index].marker,right_marker:rightItems[index].marker};
-    });
+    var raw=String(q.question||q.text||"").replace(/\r\n?/g,"\n"),headers=listHeadings(raw);
+    if(headers.length>=2){
+      var first=headers.findIndex(function(x){return x.kind===1;}),second=headers.findIndex(function(x){return x.kind===2;});
+      if(first>=0&&second>=0&&headers[second].index>headers[first].index){
+        var leftHeader=headers[first],rightHeader=headers[second];
+        var leftItems=parseMarkerItems(raw.slice(leftHeader.end,rightHeader.index));
+        var rightTail=raw.slice(rightHeader.end),stop=rightTail.search(/\n\s*(?:Choose|Select|Which|Match\s+the\s+correct)\b/i);
+        var rightItems=parseMarkerItems(stop>=0?rightTail.slice(0,stop):rightTail);
+        if(leftItems.length&&rightItems.length){
+          return Array.from({length:Math.min(leftItems.length,rightItems.length)},function(_,index){
+            return{left:leftItems[index].text,right:rightItems[index].text,left_marker:leftItems[index].marker,right_marker:rightItems[index].marker};
+          });
+        }
+      }
+    }
+    var interleaved=parseInterleavedMatchingRows(raw);
+    if(interleaved.length>=2)return interleaved;
+    return [];
   };
   window.matchingTableMarkup=function(q){
     var rows=window.matchingRowsForQuestion(q);if(!rows.length)return "";
-    var leftTitle=q.list1_title||"List I",rightTitle=q.list2_title||"List II";
+    var headers=listHeadings(String(q.question||q.text||""));
+    var leftHeading=headers.find(function(x){return x.kind===1;}),rightHeading=headers.find(function(x){return x.kind===2;});
+    var leftTitle=q.list1_title||(leftHeading&&leftHeading.label?"List I ("+leftHeading.label+")":"List I");
+    var rightTitle=q.list2_title||(rightHeading&&rightHeading.label?"List II ("+rightHeading.label+")":"List II");
     return '<div class="matching-table"><div class="matching-head"><span>'+esc(leftTitle)+'</span><span>'+esc(rightTitle)+'</span></div>'+rows.map(function(row,index){
-      return '<div class="matching-row"><div class="matching-cell"><strong>'+esc(row.left_marker||row.a_marker||String.fromCharCode(65+index))+'.</strong> '+esc(row.left??row.list1??row.a??"")+'</div><div class="matching-cell"><strong>'+esc(row.right_marker||row.number||row.b_marker||String(index+1))+'.</strong> '+esc(row.right??row.list2??row.b??"")+'</div></div>';
+      return '<div class="matching-row"><div class="matching-cell"><strong>'+esc(row.left_marker||row.a_marker||String.fromCharCode(65+index))+'.</strong> '+esc(cleanQuestionText(row.left??row.list1??row.a??""))+'</div><div class="matching-cell"><strong>'+esc(row.right_marker||row.number||row.b_marker||String(index+1))+'.</strong> '+esc(cleanQuestionText(row.right??row.list2??row.b??""))+'</div></div>';
     }).join("")+'</div>';
   };
   window.questionContentMarkup=function(q){
-    var raw=String(q.question||q.text||"").replace(/\r\n?/g,"\n"),rows=window.matchingRowsForQuestion(q),prompt=raw;
-    if(rows.length){
-      var leftMatch=raw.match(/(?:^|\n)\s*List[\s-]*I(?:\s*\([^)]*\))?\s*:\s*/i);
-      var rightMatch=raw.match(/(?:^|\n)\s*List[\s-]*II(?:\s*\([^)]*\))?\s*:\s*/i);
-      if(leftMatch&&rightMatch){
-        var rightStart=rightMatch.index+rightMatch[0].length,tail=raw.slice(rightStart),cut=tail.search(/\s+(?:Choose|Select)\s+(?:the\s+)?(?:correct|most appropriate)|\n\s*(?:Which|Match the correct)/i);
-        var suffix=cut>=0?tail.slice(cut).trim():"";
-        prompt=[raw.slice(0,leftMatch.index).trim(),suffix].filter(Boolean).join("\n");
+    q=q||{};
+    var original=String(q.question||q.text||"").replace(/\r\n?/g,"\n"),raw=cleanQuestionText(original),family=String(q.format_family||"").toLowerCase();
+    if(family==="sequence"&&Array.isArray(q.sequence_items)&&q.sequence_items.length){
+      var prompt=readableQuestionText(raw.split("\n")[0]||""),direction=String(q.sequence_direction||"as stated in the question");
+      var rows=q.sequence_items.map(function(item,index){
+        var label=String(item.label||String.fromCharCode(65+index)),value=cleanQuestionText(item.value||item.text||"");
+        return '<div class="sequence-question-row"><b>'+esc(label)+'.</b><span>'+esc(value)+'</span></div>';
+      }).join("");
+      var table='<div class="sequence-question-table"><div class="sequence-question-head"><b>SEQUENCE ITEMS</b><small>Order: '+esc(direction)+'</small></div>'+rows+'</div>';
+      return questionImageMarkup(q)+'<div class="qtext">'+esc(prompt).replace(/\n/g,"<br>")+'</div>'+table;
+    }
+    var matches=window.matchingRowsForQuestion(q),prompt=raw;
+    if(matches.length){
+      var headers=listHeadings(raw),leftHeader=headers.find(function(x){return x.kind===1;}),rightHeader=headers.find(function(x){return x.kind===2;});
+      if(leftHeader&&rightHeader){
+        var afterRight=raw.slice(rightHeader.end),chooseMatch=afterRight.match(/\n?\s*(?:Choose|Select|Which|Match\s+the\s+correct)\b[\s\S]*$/i);
+        var suffix=chooseMatch?chooseMatch[0].trim():"";
+        prompt=[raw.slice(0,leftHeader.index).trim(),suffix].filter(Boolean).join("\n");
+      }else{
+        prompt=raw.split("\n").filter(function(line){
+          return !/List\s*[-–—]?\s*(?:I{1,2}|1|2)\s*(?:\([^)]*\))?\s*:/i.test(line)&&!parseInterleavedMatchingRows(line).length;
+        }).join("\n").trim();
       }
     }
-    return questionImageMarkup(q)+'<div class="qtext">'+esc(prompt).replace(/\n/g,"<br>")+(rows.length?window.matchingTableMarkup(q):"")+'</div>';
+    prompt=readableQuestionText(prompt);
+    return questionImageMarkup(q)+'<div class="qtext">'+esc(prompt).replace(/\n/g,"<br>")+'</div>'+(matches.length?window.matchingTableMarkup(q):"");
   };
 })();
