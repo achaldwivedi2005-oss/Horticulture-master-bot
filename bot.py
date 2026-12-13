@@ -64,6 +64,7 @@ from question_studio import (
     build_generation_prompt, validate_generated_questions, is_duplicate, normalize_sequence_question,
     BulkQuestionEditError, prepare_bulk_question_updates,
 )
+from jitendra_series_seed import seed_jitendra_series
 
 # =========================================================
 # 📦 EXTERNAL DEPENDENCIES
@@ -156,7 +157,7 @@ ADMIN_ID = 5183668353
 ADMIN_USERNAME = "Akash_dwivedii"          # official admin handle
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GIMINI_API_KEY", "")  # accept legacy Render typo
-MINI_APP_URL = "https://horticulture-master-miniapp.onrender.com/staging-app.html?v=38.8"  # canonical V38.8 staging Mini App URL
+MINI_APP_URL = "https://horticulture-master-miniapp.onrender.com/?v=38.9"  # canonical root Mini App URL
 
 CHANNEL_USERNAME = "@Horticulturemaster"
 GROUP_USERNAME = "@horticulturmasterquiz"
@@ -12176,6 +12177,11 @@ def main():
             logger.exception("STARTUP: load_all_data failed")
             raise
         logger.info("STARTUP: database loaded; preparing bot")
+        try:
+            seed_result = seed_jitendra_series(connect_database)
+            logger.info("JITENDRA_SERIES_SEED: %s", seed_result)
+        except Exception:
+            logger.exception("JITENDRA_SERIES_SEED_FAILED: existing bot data was left intact")
         ai_assistant_settings()
         seed_bundled_branding_assets()
         if needs_save:
