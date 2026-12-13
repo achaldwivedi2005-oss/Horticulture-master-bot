@@ -44,3 +44,23 @@
 .stat-link{cursor:pointer;transition:transform .16s ease,border-color .16s ease,background-color .16s ease}
 .stat-link:active{transform:scale(.97)}
 .stat-link:focus-visible{outline:2px solid #e7c56d;outline-offset:3px}
+
+/* Clearer question typography, matching columns, options and page locators. */
+#app .qtext{font-size:18px!important;line-height:1.68!important;letter-spacing:.005em;color:#f4f6fb}
+#app .matching-table{width:100%;grid-template-columns:minmax(0,1fr);margin:14px 0 16px}
+#app .matching-head,#app .matching-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+#app .matching-head span{font-size:12px;line-height:1.35;padding:10px 9px}
+#app .matching-cell{font-size:14px;line-height:1.55;padding:11px 9px;overflow-wrap:anywhere}
+#app .matching-cell strong{color:#f4d27b}
+#app .option .option-letter{display:inline-block;min-width:25px;font-weight:900;color:#f3d17a}
+#app .option .option-text{display:inline;line-height:1.55;overflow-wrap:anywhere}
+#app .option{font-size:14px;line-height:1.55;padding:14px 13px}
+#app .pyq-page-reference{margin-top:10px;padding:10px 12px;border:1px solid #927b48;border-left:3px solid #e7c56d;border-radius:10px;background:#171b22;color:#f3d99b;font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+#app .sequence-question-table{margin:12px 0;padding:10px;border:1px solid #8f7947;border-radius:12px;background:#151b24}
+#app .sequence-question-head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:#ffe7a4;margin-bottom:5px}
+#app .sequence-question-head small{font-weight:500;color:#b5c3d3}
+#app .sequence-question-row{display:grid;grid-template-columns:34px minmax(0,1fr);gap:9px;align-items:start;padding:10px;border-top:1px solid #ffffff18;font-size:14px;line-height:1.55}
+#app .sequence-question-row b{color:#f4d98d}
+.nav-streak-symbol{position:relative;display:inline-block;font-size:19px!important;line-height:21px}
+.nav-streak-symbol b{position:absolute;top:-6px;right:-12px;display:inline-flex;align-items:center;justify-content:center;min-width:15px;height:15px;padding:0 3px;border:1px solid #fff0bd;border-radius:10px;background:#d7a83e;color:#17130a;font-size:9px;line-height:13px;font-weight:950;font-variant-numeric:tabular-nums;box-shadow:0 0 8px #e7c56d55}
+@media(max-width:380px){#app .qtext{font-size:17px!important}#app .matching-cell{font-size:13px;padding:9px 7px}}
