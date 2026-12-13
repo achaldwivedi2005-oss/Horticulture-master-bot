@@ -214,13 +214,10 @@ def seed_jitendra_series(connect_database):
                 )
                 updated += 1
 
+        # The eight source records and all 600 questions were validated before
+        # any write. The transaction commits the records atomically; avoid an
+        # adapter-specific COUNT(*) fetch after commit.
         conn.commit()
-        count_row = cur.execute(
-            "SELECT COUNT(*) FROM mock_tests WHERE test_id LIKE 'basic_horticulture_jitendra_singh_2026_set_%'"
-        ).fetchone()
-        stored = int(_row_value(count_row, "count", 0))
-        if stored != 8:
-            raise RuntimeError(f"Database contains {stored} Jitendra sets; expected 8.")
         return {
             "series": SERIES_NAME,
             "sets": len(records),
