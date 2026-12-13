@@ -293,11 +293,13 @@
   const oldShowTests=window.showTests;
   function renderJitendraFolder(rows){
     const ordered=rows.slice().sort((a,b)=>Number(a.set_number||999)-Number(b.set_number||999));
-    const cards=ordered.map(function(t){
+    const cards=ordered.map(function(t,index){
       const id=String(t.id||"");
+      const serial=Number((window.hmSeriesDisplayNumbers||{})[id]||index+1);
+      const serialLabel=String(serial).padStart(2,"0")+". ";
       const coverage=String(t.coverage||"");
       const supplement=Number(t.set_number)===8?'<div class="bhjs-supplement-note">Source note: Set 8 includes supplementary practical-reference questions for Chapter 27, printed pp. 385–413, because those scan pages were missing from the supplied copy.</div>':"";
-      return '<div class="bhjs-set-row"><b>'+safe(t.title||("Set "+String(t.set_number).padStart(2,"0")) )+'</b>'+
+      return '<div class="bhjs-set-row"><b><span class="hm-list-number">'+serialLabel+'</span>'+safe(t.title||("Set "+String(t.set_number).padStart(2,"0")) )+'</b>'+
         '<small>'+safe(t.printed_page_coverage||"Printed page coverage not recorded")+' · '+Number(t.questions_count||75)+' questions · '+Number(t.duration_minutes||120)+' min default</small>'+
         '<small>'+safe(t.difficulty_label||"CUET / ICAR JRF / SRF / NET")+'</small>'+
         (coverage?'<small>'+safe(coverage)+'</small>':"")+supplement+
@@ -312,10 +314,12 @@
     const ordered=(rows||[]).slice().sort((a,b)=>Number(a.set_number||999)-Number(b.set_number||999));
     if(!ordered.length)return "";
     const total=ordered.reduce((sum,t)=>sum+Number(t.questions_count||t.question_count||75),0);
-    const cards=ordered.map(function(t){
+    const cards=ordered.map(function(t,index){
       const id=String(t.id||"");
+      const serial=Number((window.hmSeriesDisplayNumbers||{})[id]||index+1);
+      const serialLabel=String(serial).padStart(2,"0")+". ";
       return '<div class="bhjs-set-row">'+
-        '<b>'+safe(t.title||("Olericulture · Set "+String(t.set_number).padStart(2,"0")))+'</b>'+
+        '<b><span class="hm-list-number">'+serialLabel+'</span>'+safe(t.title||("Olericulture · Set "+String(t.set_number).padStart(2,"0")))+'</b>'+
         '<small>'+Number(t.questions_count||t.question_count||75)+' questions · Timer OFF by default · Custom timer available</small>'+
         '<small>'+safe(t.difficulty_label||"ICAR JRF / SRF / CSIR-UGC NET")+' · '+safe(t.exam_level||"CUET / ICAR JRF / SRF / NET")+'</small>'+
         (t.coverage?'<small>'+safe(t.coverage)+'</small>':"")+
@@ -324,7 +328,7 @@
     return '<section class="hm-master-test-folder">'+
       '<div class="hm-master-title"><span>✦ MASTER TEST SERIES ✦</span><small>'+ordered.length+' SETS · '+total.toLocaleString("en-IN")+' QUESTIONS</small></div>'+
       '<p class="muted" style="margin:7px 0">Advanced subject-wise practice · Exam Mode · Practice Mode · Custom marking, shuffle and timer controls</p>'+
-      '<details><summary>📁 Open Master Test Series</summary>'+
+      '<details open><summary>📂 Olericulture Series · View all '+ordered.length+' sets</summary>'+
         '<div class="hm-olericulture-inner"><div class="hm-olericulture-heading"><span>🥬 OLERICULTURE SERIES</span><small>'+ordered.length+' SETS</small></div>'+
           '<p class="muted" style="margin:6px 0 10px">Vegetable Science & Breeding · CUET / ICAR JRF / SRF / CSIR-UGC NET</p>'+cards+
         '</div></details></section>';
@@ -346,7 +350,7 @@
     return '<section class="panel bhjs-folder hm-book-folder"><div class="bhjs-ribbon">HANDBOOK OF HORTICULTURE</div>'+
       '<div class="bhjs-folder-meta"><span class="bhjs-draft-chip">TEST SERIES</span><span class="pill">'+ordered.length+' SETS · '+questionCount.toLocaleString("en-IN")+' QUESTIONS</span><span class="pill">ICAR JRF / SRF / NET</span></div>'+
       '<p class="muted">Handbook of Horticulture · Basic Horticulture, Pomology and Olericulture</p>'+
-      '<details><summary>📁 Open folder · View all '+ordered.length+' sets</summary><div class="hm-book-subgroups">'+sections+otherHtml+'</div></details></section>';
+      '<details open><summary>📂 Handbook folders · View all '+ordered.length+' sets</summary><div class="hm-book-subgroups">'+sections+otherHtml+'</div></details></section>';
   }
   window.showTests=function(kind="full_mock"){
     if(kind!=="test_series")return oldShowTests(kind);
@@ -355,6 +359,22 @@
     api("/api/test-series").then(d=>{
       const el=document.getElementById("testlist");if(!el)return;
       const source=d.tests||[];
+      const rank=function(t){
+        if(t.is_olericulture_series||t.series_code==="OLERICULTURE_VSC_2026")return 1;
+        if(isJitendraSeries(t))return 4;
+        if(t.series_group==="Basic Horticulture")return 0;
+        if(t.series_group==="Pomology"||t.series_category==="Fruit Science")return 2;
+        if(t.series_group==="Olericulture"||t.series_category==="Vegetable Science")return 3;
+        return 5;
+      };
+      const orderedForNumbers=source.slice().sort(function(a,b){
+        return rank(a)-rank(b)
+          ||Number(a.series_order||999)-Number(b.series_order||999)
+          ||Number(a.set_number||999)-Number(b.set_number||999)
+          ||String(a.title||"").localeCompare(String(b.title||""));
+      });
+      window.hmSeriesDisplayNumbers=Object.create(null);
+      orderedForNumbers.forEach(function(t,index){window.hmSeriesDisplayNumbers[String(t.id)]=index+1;});
       const jitendra=source.filter(isJitendraSeries);
       const olericulture=source.filter(t=>t.is_olericulture_series||t.series_code==="OLERICULTURE_VSC_2026");
       const all=source.filter(t=>t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE"));
