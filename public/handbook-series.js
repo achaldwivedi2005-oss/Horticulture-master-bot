@@ -298,11 +298,10 @@
       const serial=Number((window.hmSeriesDisplayNumbers||{})[id]||index+1);
       const serialLabel=String(serial).padStart(2,"0")+". ";
       const coverage=String(t.coverage||"");
-      const supplement=Number(t.set_number)===8?'<div class="bhjs-supplement-note">Source note: Set 8 includes supplementary practical-reference questions for Chapter 27, printed pp. 385–413, because those scan pages were missing from the supplied copy.</div>':"";
       return '<div class="bhjs-set-row"><b><span class="hm-list-number">'+serialLabel+'</span>'+safe(t.title||("Set "+String(t.set_number).padStart(2,"0")) )+'</b>'+
         '<small>'+safe(t.printed_page_coverage||"Printed page coverage not recorded")+' · '+Number(t.questions_count||75)+' questions · '+Number(t.duration_minutes||120)+' min default</small>'+
         '<small>'+safe(t.difficulty_label||"CUET / ICAR JRF / SRF / NET")+'</small>'+
-        (coverage?'<small>'+safe(coverage)+'</small>':"")+supplement+
+        (coverage?'<small>'+safe(coverage)+'</small>':"")+
         '<button class="btn" style="width:100%;margin-top:4px" onclick="configureHandbookTest(this.dataset.id)" data-id="'+safe(id)+'">Open Set '+String(t.set_number).padStart(2,"0")+' →</button></div>';
     }).join("");
     return '<section class="panel bhjs-folder"><div class="bhjs-ribbon">BASIC HORTICULTURE BY JITENDRA SINGH</div>'+
@@ -333,7 +332,7 @@
           '<p class="muted" style="margin:6px 0 10px">Vegetable Science & Breeding · CUET / ICAR JRF / SRF / CSIR-UGC NET</p>'+cards+
         '</div></details></section>';
   }
-  function renderHandbookFolder(rows,masterRows){
+  function renderHandbookFolder(rows){
     const ordered=rows.slice().sort((a,b)=>Number(a.series_order||999)-Number(b.series_order||999)||Number(a.set_number||999)-Number(b.set_number||999));
     const groups=[["Basic Horticulture","General Horticulture"],["Pomology","Fruit Science"],["Olericulture","Vegetable Science"]];
     const used=new Set();
@@ -342,7 +341,7 @@
       const items=ordered.filter(function(t){return !used.has(String(t.id))&&(t.series_group===name||t.series_category===category);});
       if(!items.length)return "";
       items.forEach(function(t){used.add(String(t.id));});
-      return '<div class="hm-book-subgroup"><div class="hm-book-subgroup-title"><b>'+safe(name)+'</b><small>'+items.length+' SETS</small></div>'+items.map(renderTestCard).join("")+(name==="Basic Horticulture"?renderOlericultureMasterFolder(masterRows):"")+'</div>';
+      return '<div class="hm-book-subgroup"><div class="hm-book-subgroup-title"><b>'+safe(name)+'</b><small>'+items.length+' SETS</small></div>'+items.map(function(t){return renderTestCard(t,Number((window.hmSeriesDisplayNumbers||{})[String(t.id)]||0));}).join("")+'</div>';
     }).join("");
     const other=ordered.filter(function(t){return !used.has(String(t.id));});
     const otherHtml=other.length?'<div class="hm-book-subgroup"><div class="hm-book-subgroup-title"><b>Other Handbook Sets</b><small>'+other.length+' SETS</small></div>'+other.map(renderTestCard).join("")+'</div>':"";
@@ -359,30 +358,22 @@
     api("/api/test-series").then(d=>{
       const el=document.getElementById("testlist");if(!el)return;
       const source=d.tests||[];
-      const rank=function(t){
-        if(t.is_olericulture_series||t.series_code==="OLERICULTURE_VSC_2026")return 1;
-        if(isJitendraSeries(t))return 4;
-        if(t.series_group==="Basic Horticulture")return 0;
-        if(t.series_group==="Pomology"||t.series_category==="Fruit Science")return 2;
-        if(t.series_group==="Olericulture"||t.series_category==="Vegetable Science")return 3;
-        return 5;
-      };
-      const orderedForNumbers=source.slice().sort(function(a,b){
-        return rank(a)-rank(b)
-          ||Number(a.series_order||999)-Number(b.series_order||999)
-          ||Number(a.set_number||999)-Number(b.set_number||999)
-          ||String(a.title||"").localeCompare(String(b.title||""));
-      });
+      const isMaster=function(t){return !!(t.is_olericulture_series||t.series_code==="OLERICULTURE_VSC_2026"||String(t.series_badge||"").toUpperCase().includes("MASTER TEST SERIES")||String(t.brand_tag||"").toUpperCase().includes("MASTER TEST SERIES"));};
+      const jitendra=source.filter(isJitendraSeries).sort(function(a,b){return Number(a.set_number||999)-Number(b.set_number||999);});
+      const olericulture=source.filter(isMaster).sort(function(a,b){return Number(a.set_number||999)-Number(b.set_number||999);});
+      const all=source.filter(t=>(t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE"))&&!isMaster(t));
+      const handbookOrdered=all.slice().sort(function(a,b){return Number(a.series_order||999)-Number(b.series_order||999)||Number(a.set_number||999)-Number(b.set_number||999);});
+      const basicOrdered=jitendra.slice();
+      const masterOrdered=olericulture.slice();
       window.hmSeriesDisplayNumbers=Object.create(null);
-      orderedForNumbers.forEach(function(t,index){window.hmSeriesDisplayNumbers[String(t.id)]=index+1;});
-      const jitendra=source.filter(isJitendraSeries);
-      const olericulture=source.filter(t=>t.is_olericulture_series||t.series_code==="OLERICULTURE_VSC_2026");
-      const all=source.filter(t=>t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE"));
+      handbookOrdered.forEach(function(t,index){window.hmSeriesDisplayNumbers[String(t.id)]=index+1;});
+      basicOrdered.forEach(function(t,index){window.hmSeriesDisplayNumbers[String(t.id)]=24+index;});
+      masterOrdered.forEach(function(t,index){window.hmSeriesDisplayNumbers[String(t.id)]=index+1;});
       const legacy=source.filter(t=>!(t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE"))&&!isJitendraSeries(t)&&!olericulture.includes(t));
       window.hmHandbookTests=Object.fromEntries(all.concat(jitendra,olericulture).map(t=>[t.id,t]));
-      let out=all.length?renderHandbookFolder(all,olericulture):"";
-      if(!all.length&&olericulture.length)out+=renderOlericultureMasterFolder(olericulture);
-      out+=jitendra.length?renderJitendraFolder(jitendra):"";
+      let out=all.length?renderHandbookFolder(all):"";
+      if(jitendra.length)out+=renderJitendraFolder(jitendra);
+      if(olericulture.length)out+=renderOlericultureMasterFolder(olericulture);
       if(!out)out='<div class="panel"><b>No published Test Series are available yet.</b></div>';
       if(legacy.length){
         const legacyGroups=[["Fruit Science","Fruit Science"],["Vegetable Science","Vegetable Science"],["General Horticulture","General Horticulture"]];
