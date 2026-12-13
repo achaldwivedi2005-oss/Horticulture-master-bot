@@ -1099,7 +1099,7 @@ async def init_db():
                         quiz_data.get("book_title"), quiz_id,
                     )
                     identity = " ".join(str(value or "") for value in identity_fields).lower()
-                    if re.search(r"\\bpomegranate\\b", identity):
+                    if re.search(r"\bpomegranate\b", identity):
                         parsed_pomegranate.append((quiz_id, quiz_data, raw_questions))
                 keeper = next(
                     (item for item in parsed_pomegranate if item[0] == keeper_id and len(item[2]) == 48),
@@ -1119,12 +1119,8 @@ async def init_db():
                 kept_exam = str(keep_data.get("exam") or "")[:40] or None
                 raw_year = keep_data.get("year")
                 keep_year = int(raw_year) if str(raw_year or "").isdigit() and 1900 <= int(raw_year) <= 2100 else None
-                # Rebuild the same stable question IDs from the approved 48-Q source.
-                c.execute(
-                    "DELETE FROM practice_questions WHERE substr(question_id,1,?)=?",
-                    (len(keep_prefix), keep_prefix),
-                )
-                inserted_keep = 0
+                # Validate all 48 replacement questions before changing any old rows.
+                prepared_keep = []
                 for index, question in enumerate(keep_questions):
                     if not isinstance(question, dict):
                         continue
@@ -1142,13 +1138,20 @@ async def init_db():
                         "explanation": str(question.get("explanation") or ""),
                         "source_question_id": question.get("source_question_id") or question.get("question_id"),
                     })
-                    c.execute(
-                        "INSERT OR REPLACE INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",
-                        (keep_prefix + str(index + 1), kept_topic, kept_exam, keep_year, "mcq", json.dumps(item, ensure_ascii=False), now, "premium", 1 if question.get("is_golden") else 0),
-                    )
-                    inserted_keep += 1
-                if inserted_keep != 48:
+                    prepared_keep.append((keep_prefix + str(index + 1), item, 1 if question.get("is_golden") else 0))
+                if len(prepared_keep) != 48:
                     raise RuntimeError("Pomegranate replacement source did not yield exactly 48 valid MCQs; cleanup was not applied.")
+                # Rebuild the same stable question IDs from the approved 48-Q source.
+                c.execute(
+                    "DELETE FROM practice_questions WHERE substr(question_id,1,?)=?",
+                    (len(keep_prefix), keep_prefix),
+                )
+                for question_id, item, is_golden in prepared_keep:
+                    c.execute(
+                        "INSERT INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(question_id) DO UPDATE SET topic=excluded.topic,exam=excluded.exam,year=excluded.year,question_type=excluded.question_type,question_json=excluded.question_json,created_at=excluded.created_at,access_tier=excluded.access_tier,is_golden=excluded.is_golden",
+                        (question_id, kept_topic, kept_exam, keep_year, "mcq", json.dumps(item, ensure_ascii=False), now, "premium", is_golden),
+                    )
+                inserted_keep = len(prepared_keep)
                 keep_assignments_value = keep_data.get("miniapp_assignments")
                 keep_assignments = sorted({str(value) for value in keep_assignments_value if value in ("test_series", "mini_quiz", "pyq", "mock_test")}) if isinstance(keep_assignments_value, list) else []
                 if "mini_quiz" not in keep_assignments:
