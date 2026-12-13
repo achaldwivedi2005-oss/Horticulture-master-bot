@@ -25,3 +25,22 @@
 .hm-mode-label-active{border-color:#62d994!important;background:linear-gradient(120deg,#123d2a,#173b2b)!important;color:#d9ffe9!important;box-shadow:0 0 14px #41c77d38}
 @media(max-width:390px){.hm-test-toolbar{gap:7px;padding:9px 8px}.hm-test-identity strong{font-size:12px}.hm-test-clock-card{gap:6px;padding:4px 6px}.hm-timer-ring{width:36px;height:36px;flex-basis:36px}.hm-timer-ring:before{width:28px;height:28px}.hm-test-clock-copy{min-width:82px}.hm-test-clock-copy b{min-width:82px;font-size:15px}}
 @media(prefers-reduced-motion:reduce){.hm-test-toolbar:after{animation:none!important}}
+
+/* Unified test-mode colours and folder separators. */
+.pyq-mode-choice button#hmPracticeBtn.active,
+.pyq-mode-choice button#pyqPracticeBtn.active{border-color:#58cf8c!important;background:linear-gradient(135deg,#123d2a,#174a33)!important;color:#d9ffe9!important;box-shadow:0 0 0 1px #58cf8c55,0 0 14px #58cf8c35!important}
+.pyq-mode-choice button#hmExamBtn.active,
+.pyq-mode-choice button#pyqExamBtn.active{border-color:#ef8c83!important;background:linear-gradient(135deg,#452323,#351c20)!important;color:#ffe3e0!important;box-shadow:0 0 0 1px #ef8c8355,0 0 14px #ef8c8330!important}
+.hm-mode-label-active.practice{border-color:#58cf8c!important;background:linear-gradient(120deg,#123d2a,#174a33)!important;color:#d9ffe9!important;box-shadow:0 0 13px #58cf8c30}
+.hm-mode-label-active.exam{border-color:#ef8c83!important;background:linear-gradient(120deg,#452323,#351c20)!important;color:#ffe3e0!important;box-shadow:0 0 13px #ef8c8330}
+.hm-mode-note.practice{border-left:3px solid #58cf8c;background:#123d2a;color:#d9ffe9;padding:9px 11px;border-radius:8px}
+.hm-mode-note.exam{border-left:3px solid #ef8c83;background:#3d2021;color:#ffe3e0;padding:9px 11px;border-radius:8px}
+.hm-folder-divider{height:1px;width:100%;margin:18px 0 15px;background:linear-gradient(90deg,transparent,#8e7445 14%,#d7bb7a 50%,#8e7445 86%,transparent);opacity:.9}
+.hm-top-level-folder{margin:12px 0 18px!important}
+.hm-top-level-folder details>summary{margin-top:10px}
+.hm-top-level-folder details[open]>summary{margin-bottom:12px}
+.hm-answer-correct,.option.hm-answer-correct{border-color:#58cf8c!important;background:linear-gradient(110deg,#123d2a,#174a33)!important;color:#d9ffe9!important}
+.hm-answer-wrong,.option.hm-answer-wrong{border-color:#ef8c83!important;background:linear-gradient(110deg,#452323,#351c20)!important;color:#ffe3e0!important}
+.stat-link{cursor:pointer;transition:transform .16s ease,border-color .16s ease,background-color .16s ease}
+.stat-link:active{transform:scale(.97)}
+.stat-link:focus-visible{outline:2px solid #e7c56d;outline-offset:3px}
