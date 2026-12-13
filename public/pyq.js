@@ -12,8 +12,8 @@
   function selectedIndexes(answer){return Array.isArray(answer)?answer.map(Number):(answer===undefined||answer===null?[]:[Number(answer)]);}
   function sameSet(a,b){var x=a.slice().sort(function(m,n){return m-n;}),y=b.slice().sort(function(m,n){return m-n;});return x.length===y.length&&x.every(function(v,i){return v===y[i];});}
   function isRight(q,answer){return sameSet(correctIndexes(q),selectedIndexes(answer));}
-  function answerText(q,answer){return selectedIndexes(answer).map(function(i){return (q.options||[])[i]||"";}).filter(Boolean).join(" · ")||"Not attempted";}
-  function correctText(q){return correctIndexes(q).map(function(i){return (q.options||[])[i]||"";}).filter(Boolean).join(" · ");}
+  function answerText(q,answer){return selectedIndexes(answer).map(function(i){return cleanQuestionText((q.options||[])[i]||"");}).filter(Boolean).join(" · ")||"Not attempted";}
+  function correctText(q){return correctIndexes(q).map(function(i){return cleanQuestionText((q.options||[])[i]||"");}).filter(Boolean).join(" · ");}
   function isSelected(answer,index){return selectedIndexes(answer).indexOf(index)>=0;}
   function showError(id,message){var element=document.getElementById(id);if(element)element.textContent=message;}
   function pyqSettingsPage(topic,total,kind){
@@ -215,7 +215,7 @@
       var answer=session.answers[String(index)],attempted=answer!==undefined&&selectedIndexes(answer).length>0,right=attempted&&isRight(q,answer),status=!attempted?"Skipped":(right?"Correct":"Incorrect"),color=!attempted?"#c0c8d4":(right?"#8ee0b0":"#f2aaa3");
       var optionLines=(q.options||[]).map(function(option,j){
         var correct=correctIndexes(q).indexOf(j)>=0,chosen=isSelected(answer,j);
-        return '<div class="pyq-answer-line" style="color:'+(correct?'#8ee0b0':(chosen?'#f2aaa3':'#d3dce8'))+'">'+(correct?'✓ ':'')+(chosen&&!correct?'Your choice · ':"")+String.fromCharCode(65+j)+'. '+esc(option)+'</div>';
+        return '<div class="pyq-answer-line" style="color:'+(correct?'#8ee0b0':(chosen?'#f2aaa3':'#d3dce8'))+'">'+(correct?'✓ ':'')+(chosen&&!correct?'Your choice · ':"")+String.fromCharCode(65+j)+'. '+esc(cleanQuestionText(option))+'</div>';
       }).join("");
       return '<details class="pyq-review-item"><summary>Q'+(index+1)+' · <span style="color:'+color+'">'+status+'</span></summary>'+questionContentMarkup(q)+'<p class="pyq-answer-line"><b>Your answer:</b> '+esc(answerText(q,answer))+'</p><p class="pyq-answer-line"><b>Correct answer:</b> '+esc(correctText(q))+'</p>'+optionLines+(q.explanation?'<p class="pyq-answer-line"><b>Explanation:</b> '+esc(cleanQuestionText(q.explanation))+'</p>':"")+window.questionReferenceMarkup(q)+'</details>';
     }).join("");
