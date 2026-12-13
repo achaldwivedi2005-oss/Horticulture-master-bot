@@ -2215,7 +2215,15 @@ def parse_many(text):
         structured_questions = structured.get("questions", [])
         structured_answered = sum(1 for q in structured_questions if "correct" in q and not q.get("answer_missing"))
         legacy_answered = sum(1 for q in deduped if "correct" in q and not q.get("answer_missing"))
-        if structured_questions and len(structured_questions) >= len(deduped) and structured_answered >= legacy_answered:
+        has_structured_sequence = any(
+            re.search(r"\b(?:arrange|sequence|order)\b", str(q.get("question", "")), re.I)
+            and len(q.get("options", [])) == 4
+            for q in structured_questions
+        )
+        if structured_questions and (
+            has_structured_sequence
+            or (len(structured_questions) >= len(deduped) and structured_answered >= legacy_answered)
+        ):
             for index, question in enumerate(structured_questions):
                 if index < len(deduped):
                     for key in ("tag","book_tag","chapter_tag","timer","image_index","photo","photo_source","photo_title","photo_credit","photo_license","photo_source_url"):
@@ -6562,8 +6570,10 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
             f"Use these selected formats and distribute them across the quiz: {', '.join(formats)}.\n{chosen_formats}\n"
             "Rotate formats; do not make every question direct unless only direct is selected.\n"
             "For each question use Q1. ... then A) ... D) ..., Correct Answer: A, Explanation: ... .\n"
+            "For every question, provide exactly four options labelled A-D and one unambiguous correct answer.\n"
+            "For sequence/order questions, place all numbered action steps in the stem and use exactly four complete sequence permutations as the only answer options.\n"
             "For statement/matching/assertion formats, preserve the complete statements/lists and provide four plausible options.\n"
-            "Exactly one unambiguous correct answer per question. Do not guess facts, repeat questions, or invent citations.\n"
+            "Do not guess facts, repeat questions, or invent citations.\n"
             "Do not add image markup or non-question commentary.\n"
             + (f"Additional admin instructions: {custom}\\n" if custom else "")
         )
@@ -6607,7 +6617,15 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
             return
 
         # Never retain questions whose correct answer was not actually identified.
-        qs=[q for q in qs if isinstance(q,dict) and not q.get("answer_missing") and isinstance(q.get("correct"),int) and 0<=q.get("correct",-1)<len(q.get("options",[]))]
+        qs = [
+            q for q in qs
+            if isinstance(q, dict)
+            and not q.get("answer_missing")
+            and isinstance(q.get("correct"), int)
+            and not isinstance(q.get("correct"), bool)
+            and len(q.get("options", [])) == 4
+            and 0 <= q.get("correct", -1) < 4
+        ]
         existing_questions=[]
         for existing_quiz in quizzes.values():
             existing_questions.extend(existing_quiz.get("questions",[]))
