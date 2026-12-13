@@ -10045,27 +10045,60 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         return str(user.get("id")) == str(self.admin_id)
 
     def _record_study(self, uid, user, points=0, played=0):
+        global needs_save
         now=datetime.datetime.now(IST_TZ)
         today=now.date().isoformat()
         yesterday=(now.date()-datetime.timedelta(days=1)).isoformat()
+        # Merge legacy Telegram-bot activity with Mini App SQL activity. This
+        # prevents a new API profile or redeploy from resetting a consecutive streak.
+        legacy_profile=users_data.get(str(uid)) or users_data.get(uid) or {}
+        legacy_date=str(legacy_profile.get("last_play_date") or legacy_profile.get("last_study_date") or "")
+        legacy_streak=int(legacy_profile.get("streak",0) or 0)
         with self._db() as db:
             row=db.execute("SELECT data FROM users WHERE uid=?",(uid,)).fetchone()
-            try: profile=json.loads(row["data"] or "{}") if row else {}
-            except Exception: profile={}
-            old_streak=int(profile.get("streak",0) or 0)
-            last=str(profile.get("last_study_date") or "")
+            try: stored=json.loads(row["data"] or "{}") if row else {}
+            except Exception: stored={}
+            profile=dict(legacy_profile)
+            profile.update(stored)
+            stored_date=str(stored.get("last_study_date") or "")
+            stored_streak=int(stored.get("streak",0) or 0)
+            # Recover the previous reset bug: SQL can say today/1 while the
+            # legacy store still contains yesterday's higher streak.
+            if stored_date==today and legacy_date==yesterday:
+                last=today
+                old_streak=max(stored_streak,legacy_streak+1)
+            elif legacy_date>stored_date:
+                last=legacy_date
+                old_streak=legacy_streak
+            elif stored_date>legacy_date:
+                last=stored_date
+                old_streak=stored_streak
+            else:
+                last=stored_date or legacy_date
+                old_streak=max(stored_streak,legacy_streak)
             if last==today: streak=old_streak
             elif last==yesterday: streak=old_streak+1
             elif not last: streak=max(1,old_streak)
             else: streak=1
             profile["streak"]=streak
             profile["last_study_date"]=today
-            profile["xp"]=int(profile.get("xp",0) or 0)+max(0,int(points))
-            profile["played"]=int(profile.get("played",0) or 0)+max(0,int(played))
+            profile["xp"]=max(int(stored.get("xp",0) or 0),int(legacy_profile.get("xp",0) or 0))+max(0,int(points))
+            profile["played"]=max(int(stored.get("played",0) or 0),int(legacy_profile.get("played",0) or 0))+max(0,int(played))
             profile.setdefault("name",str(user.get("first_name") or "Horticulture Learner")[:80])
             if user.get("username"): profile["username"]=str(user.get("username"))[:40]
             if row: db.execute("UPDATE users SET data=? WHERE uid=?",(json.dumps(profile,ensure_ascii=False),uid))
-            else: db.execute("INSERT INTO users(uid,data) VALUES(?,?)",(uid,json.dumps(profile,ensure_ascii=False)))
+            else: db.execute("INSERT INTO users(uid,data) VALUES(?,?)",(uid,json.dumps(profile,ensure_ascii=False),))
+            # Mirror Mini App progress into the legacy in-memory profile too,
+            # because Telegram quiz handlers still update that store.
+            legacy_target=users_data.setdefault(str(uid),{})
+            legacy_target["streak"]=streak
+            legacy_target["last_play_date"]=today
+            legacy_target["last_study_date"]=today
+            legacy_target["xp"]=profile["xp"]
+            legacy_target["played"]=profile["played"]
+            legacy_target.setdefault("name",profile["name"])
+            if user.get("username"): legacy_target["username"]=str(user.get("username"))[:40]
+            needs_save=True
 
     def _with_question_photo_urls(self, questions, uid):
         """Expose Telegram photo file_ids to the Mini App through short-lived signed URLs."""
@@ -10665,8 +10698,25 @@ createEffects();loadHome();
                 snow_row=db.execute("SELECT data FROM system WHERE key='miniapp_snow'").fetchone(); stars_row=db.execute("SELECT data FROM system WHERE key='miniapp_stars'").fetchone()
             # Admin receives Prime entitlements in the Mini App without a paid membership row.
             miniapp_prime=self._is_admin(user) or bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
-            try: profile=json.loads(profile_row["data"] or "{}") if profile_row else {}
-            except Exception: profile={}
+            try: stored_profile=json.loads(profile_row["data"] or "{}") if profile_row else {}
+            except Exception: stored_profile={}
+            legacy_profile=users_data.get(str(uid)) or users_data.get(uid) or {}
+            profile=dict(legacy_profile)
+            profile.update(stored_profile)
+            legacy_date=str(legacy_profile.get("last_play_date") or legacy_profile.get("last_study_date") or "")
+            stored_date=str(stored_profile.get("last_study_date") or "")
+            legacy_streak=int(legacy_profile.get("streak",0) or 0)
+            stored_streak=int(stored_profile.get("streak",0) or 0)
+            today_ist=datetime.datetime.now(IST_TZ).date()
+            if stored_date==today_ist.isoformat() and legacy_date==(today_ist-datetime.timedelta(days=1)).isoformat():
+                profile["last_study_date"]=stored_date
+                profile["streak"]=max(stored_streak,legacy_streak+1)
+            elif legacy_date>stored_date:
+                profile["last_study_date"]=legacy_date
+                profile["streak"]=legacy_streak
+            elif legacy_date==stored_date and legacy_date:
+                profile["last_study_date"]=stored_date
+                profile["streak"]=max(legacy_streak,stored_streak)
             phone = str(profile.get("phone_number") or "")
             phone_verified = bool(profile.get("phone_verified") and phone)
             phone_masked = ("•••• " + phone[-4:]) if phone_verified and len(phone) >= 4 else ""
