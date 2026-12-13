@@ -1032,7 +1032,7 @@ async def init_db():
                         quiz_data.get("quiz_title"),
                     )
                     identity = " ".join(str(value or "") for value in identity_fields).lower()
-                    if not re.search(r"\\bpomegranate\\b", identity):
+                    if not re.search(r"\bpomegranate\b", identity):
                         continue
                     safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", quiz_id)
                     mini_prefix = "quizstudio_" + safe_id + "_mini_quiz_"
