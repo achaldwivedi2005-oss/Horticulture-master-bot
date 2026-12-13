@@ -1009,6 +1009,7 @@ async def init_db():
                 quiz_rows = c.execute("SELECT quiz_id,data FROM quizzes").fetchall()
                 removed_sources = 0
                 removed_questions = 0
+                mini_source_diagnostics = []
                 for quiz_row in quiz_rows:
                     quiz_id = str(quiz_row["quiz_id"])
                     try:
@@ -1020,6 +1021,13 @@ async def init_db():
                     if "mini_quiz" not in assigned:
                         continue
                     raw_questions = quiz_data.get("questions") if isinstance(quiz_data.get("questions"), list) else []
+                    mini_source_diagnostics.append({
+                        "quiz_id": quiz_id[:80],
+                        "topic": str(quiz_data.get("topic") or "")[:100],
+                        "title": str(quiz_data.get("title") or quiz_data.get("quiz_title") or "")[:100],
+                        "subject": str(quiz_data.get("subject") or "")[:80],
+                        "question_count": len(raw_questions),
+                    })
                     if len(raw_questions) != 100:
                         continue
                     # Match the quiz identity/metadata, not question text, so
@@ -1030,6 +1038,13 @@ async def init_db():
                         quiz_data.get("subject"),
                         quiz_data.get("crop"),
                         quiz_data.get("quiz_title"),
+                        quiz_data.get("quiz_name"),
+                        quiz_data.get("name"),
+                        quiz_data.get("category"),
+                        quiz_data.get("crop_name"),
+                        quiz_data.get("source_title"),
+                        quiz_data.get("book_title"),
+                        quiz_id,
                     )
                     identity = " ".join(str(value or "") for value in identity_fields).lower()
                     if not re.search(r"\bpomegranate\b", identity):
@@ -1052,9 +1067,10 @@ async def init_db():
                     (datetime.datetime.now(IST_TZ).isoformat(),),
                 )
                 logger.info(
-                    "POMEGRANATE MINI QUIZ CLEANUP v39 complete: retired_sources=%s removed_question_rows=%s",
+                    "POMEGRANATE MINI QUIZ CLEANUP v39 complete: retired_sources=%s removed_question_rows=%s mini_quiz_sources=%s",
                     removed_sources,
                     removed_questions,
+                    json.dumps(mini_source_diagnostics, ensure_ascii=False)[:4000],
                 )
             except Exception:
                 logger.exception("POMEGRANATE MINI QUIZ CLEANUP v39 failed; version 38 will retry on next startup")
