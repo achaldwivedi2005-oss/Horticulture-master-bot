@@ -300,7 +300,7 @@
       const coverage=Number(t.set_number)===8&&/scan|missing/i.test(String(t.coverage||""))?"":String(t.coverage||"");
       const printedCoverage=Number(t.set_number)===8&&/scan|missing/i.test(String(t.printed_page_coverage||""))?"":String(t.printed_page_coverage||"Printed page coverage not recorded");
       return '<div class="bhjs-set-row"><b><span class="hm-list-number">'+serialLabel+'</span>'+safe(t.title||("Set "+String(t.set_number).padStart(2,"0")) )+'</b>'+
-        '<small>'+safe(printedCoverage)+' · '+Number(t.questions_count||75)+' questions · '+Number(t.duration_minutes||120)+' min default</small>'+
+        '<small>'+safe(printedCoverage)+' · '+Number(t.questions_count||75)+' questions · '+Timer OFF by default · Custom timer available</small>'+
         '<small>'+safe(t.difficulty_label||"CUET / ICAR JRF / SRF / NET")+'</small>'+
         (coverage?'<small>'+safe(coverage)+'</small>':"")+
         '<button class="btn" style="width:100%;margin-top:4px" onclick="configureHandbookTest(this.dataset.id)" data-id="'+safe(id)+'">Open Set '+String(t.set_number).padStart(2,"0")+' →</button></div>';
@@ -356,7 +356,7 @@
   window.showTests=function(kind="full_mock"){
     if(kind!=="test_series")return oldShowTests(kind);
     navActive(1);
-    setPage('<button class="back" onclick="home()">← Home</button><div class="hero-actions"><button class="btn secondary" onclick="showTests(\'full_mock\')">Full Mock Tests</button><button class="btn" onclick="showTests(\'test_series\')">Test Series</button></div><div class="sectionhead"><h2>📚 Horticulture Test Series</h2><span class="pill">ICAR JRF / SRF / NET</span></div><div id="testlist"><div class="panel">Loading test series…</div></div>'+(isAdmin?'<div class="panel"><b>Admin controls</b><button class="btn" style="width:100%;margin-top:8px" onclick="adminPanel()">Manage and upload series</button><button class="btn secondary" style="width:100%;margin-top:8px" onclick="manageSeriesLocks()">Category access locks</button></div>':""));
+    setPage('<button class="back" onclick="home()">← Home</button><div class="hero-actions"><button class="btn secondary" onclick="showTests(\'all\')">All</button><button class="btn secondary" onclick="showTests(\'full_mock\')">Mock Tests</button><button class="btn" onclick="showTests(\'test_series\')">Test Series</button><button class="btn secondary" onclick="showPYQ()">PYQ</button></div><div class="sectionhead"><h2>📚 Horticulture Test Series</h2><span class="pill">ICAR JRF / SRF / NET</span></div><div id="testlist"><div class="panel">Loading test series…</div></div>'+(isAdmin?'<div class="panel"><b>Admin controls</b><button class="btn" style="width:100%;margin-top:8px" onclick="adminPanel()">Manage and upload series</button><button class="btn secondary" style="width:100%;margin-top:8px" onclick="manageSeriesLocks()">Category access locks</button></div>':""));
     api("/api/test-series").then(d=>{
       const el=document.getElementById("testlist");if(!el)return;
       const source=d.tests||[];
