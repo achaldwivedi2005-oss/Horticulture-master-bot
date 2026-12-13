@@ -9838,6 +9838,70 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(asset_bytes)
             return
+        # The standalone staging preview is opened outside Telegram as well as in the
+        # Mini App. Let it read a strictly metadata-only catalogue without initData,
+        # but only on the isolated API-only staging service. Attempts, questions,
+        # answer keys and every other endpoint remain Telegram-authenticated.
+        staging_catalog_enabled = all(
+            str(os.getenv(name, "")).strip().lower() in ("1", "true", "yes")
+            for name in ("STAGING_WAIT_FOR_BOT_TOKEN", "DISABLE_TELEGRAM_POLLING")
+        )
+        if path == "/api/test-series" and staging_catalog_enabled:
+            with self._db() as db:
+                rows = db.execute(
+                    "SELECT test_id,status,data FROM mock_tests "
+                    "WHERE status IN ('published','active','upcoming')"
+                ).fetchall()
+                lock_rows = db.execute(
+                    "SELECT category,locked FROM test_series_category_locks"
+                ).fetchall()
+            locks = {str(row["category"]): bool(row["locked"]) for row in lock_rows}
+            items = []
+            allowed_fields = (
+                "title", "series_name", "series_code", "series_group",
+                "series_category", "series_order", "set_number", "difficulty_label",
+                "exam_level", "access_tier", "series_badge", "brand_tag",
+                "is_handbook_series", "book_title", "book_tag", "book_author",
+                "duration_minutes", "coverage", "chapter_tag",
+                "printed_page_coverage",
+            )
+            for row in rows:
+                try:
+                    item = json.loads(row["data"] or "{}")
+                except Exception:
+                    continue
+                if item.get("test_type") != "test_series":
+                    continue
+                is_jitendra_book = (
+                    item.get("series_code") == "BASIC_HORTICULTURE_JITENDRA_SINGH_2026"
+                )
+                if locks.get(str(item.get("series_category") or ""), False) and not is_jitendra_book:
+                    continue
+                if item.get("source_quiz_id") and item.get("is_locked", False):
+                    continue
+                public_item = {key: item[key] for key in allowed_fields if key in item}
+                test_id = str(row["test_id"])
+                public_item["id"] = test_id
+                public_item["status"] = str(row["status"])
+                public_item["test_type"] = "test_series"
+                public_item["questions_count"] = (
+                    len(item.get("questions", []))
+                    if isinstance(item.get("questions"), list)
+                    else int(item.get("question_count") or 0)
+                )
+                if test_id.startswith("hm_handbook_2026_"):
+                    public_item["is_handbook_series"] = True
+                items.append(public_item)
+            category_order = {"Fruit Science": 0, "General Horticulture": 1, "Vegetable Science": 2}
+            items.sort(key=lambda item: (
+                category_order.get(str(item.get("series_category", "")), 9),
+                int(item.get("series_order", 999999) or 999999),
+                int(item.get("set_number", 999999) or 999999),
+                str(item.get("title", "")),
+            ))
+            self._json(200, {"tests": items, "catalog_read_only": True})
+            return
+
         user = self._user()
         if not user:
             self._json(401, {"error": "invalid_or_expired_init_data"}); return
