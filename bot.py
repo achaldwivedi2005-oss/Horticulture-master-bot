@@ -9842,9 +9842,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         # Mini App. Let it read a strictly metadata-only catalogue without initData,
         # but only on the isolated API-only staging service. Attempts, questions,
         # answer keys and every other endpoint remain Telegram-authenticated.
-        staging_catalog_enabled = all(
-            str(os.getenv(name, "")).strip().lower() in ("1", "true", "yes")
-            for name in ("STAGING_WAIT_FOR_BOT_TOKEN", "DISABLE_TELEGRAM_POLLING")
+        staging_catalog_enabled = (
+            str(os.getenv("DISABLE_TELEGRAM_POLLING", "")).strip().lower()
+            in ("1", "true", "yes")
         )
         if path == "/api/test-series" and staging_catalog_enabled:
             with self._db() as db:
