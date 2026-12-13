@@ -1075,6 +1075,116 @@ async def init_db():
                 )
             except Exception:
                 logger.exception("POMEGRANATE MINI QUIZ CLEANUP v40 failed; version 38 will retry on next startup")
+        # Keep the approved 48-question Pomegranate Mini Quiz and permanently
+        # retire the other saved Pomegranate quiz sources (22 + AI 20 + AI 10).
+        pomegranate_mini_replace_v41 = c.execute("SELECT 1 FROM schema_migrations WHERE version=41").fetchone()
+        if not pomegranate_mini_replace_v41:
+            try:
+                quiz_rows = c.execute("SELECT quiz_id,data FROM quizzes").fetchall()
+                parsed_pomegranate = []
+                keeper_id = "5183668353_1796906748222"
+                for quiz_row in quiz_rows:
+                    quiz_id = str(quiz_row["quiz_id"])
+                    try:
+                        quiz_data = json.loads(quiz_row["data"] or "{}")
+                    except Exception:
+                        continue
+                    raw_questions = quiz_data.get("questions") if isinstance(quiz_data.get("questions"), list) else []
+                    identity_fields = (
+                        quiz_data.get("topic"), quiz_data.get("title"),
+                        quiz_data.get("subject"), quiz_data.get("crop"),
+                        quiz_data.get("quiz_title"), quiz_data.get("quiz_name"),
+                        quiz_data.get("name"), quiz_data.get("category"),
+                        quiz_data.get("crop_name"), quiz_data.get("source_title"),
+                        quiz_data.get("book_title"), quiz_id,
+                    )
+                    identity = " ".join(str(value or "") for value in identity_fields).lower()
+                    if re.search(r"\\bpomegranate\\b", identity):
+                        parsed_pomegranate.append((quiz_id, quiz_data, raw_questions))
+                keeper = next(
+                    (item for item in parsed_pomegranate if item[0] == keeper_id and len(item[2]) == 48),
+                    None,
+                )
+                if keeper is None:
+                    keeper_candidates = [item for item in parsed_pomegranate if len(item[2]) == 48]
+                    if len(keeper_candidates) == 1:
+                        keeper = keeper_candidates[0]
+                if keeper is None:
+                    raise RuntimeError("The saved 48-question Pomegranate replacement source was not found; cleanup was not applied.")
+                keep_id, keep_data, keep_questions = keeper
+                now = str(int(time.time()))
+                keep_safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", keep_id)
+                keep_prefix = "quizstudio_" + keep_safe_id + "_mini_quiz_"
+                kept_topic = str(keep_data.get("topic") or keep_data.get("subject") or "Pomegranate")[:80]
+                kept_exam = str(keep_data.get("exam") or "")[:40] or None
+                raw_year = keep_data.get("year")
+                keep_year = int(raw_year) if str(raw_year or "").isdigit() and 1900 <= int(raw_year) <= 2100 else None
+                # Rebuild the same stable question IDs from the approved 48-Q source.
+                c.execute(
+                    "DELETE FROM practice_questions WHERE substr(question_id,1,?)=?",
+                    (len(keep_prefix), keep_prefix),
+                )
+                inserted_keep = 0
+                for index, question in enumerate(keep_questions):
+                    if not isinstance(question, dict):
+                        continue
+                    options = question.get("options") if isinstance(question.get("options"), list) else []
+                    correct = question.get("correct", question.get("answer", question.get("answer_key")))
+                    if isinstance(correct, str) and len(correct) == 1 and correct.upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+                        correct = ord(correct.upper()) - 65
+                    if not isinstance(correct, (int, list)) or not options:
+                        continue
+                    item = dict(question)
+                    item.update({
+                        "question": str(question.get("question") or question.get("text") or ""),
+                        "options": options,
+                        "correct": correct,
+                        "explanation": str(question.get("explanation") or ""),
+                        "source_question_id": question.get("source_question_id") or question.get("question_id"),
+                    })
+                    c.execute(
+                        "INSERT OR REPLACE INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",
+                        (keep_prefix + str(index + 1), kept_topic, kept_exam, keep_year, "mcq", json.dumps(item, ensure_ascii=False), now, "premium", 1 if question.get("is_golden") else 0),
+                    )
+                    inserted_keep += 1
+                if inserted_keep != 48:
+                    raise RuntimeError("Pomegranate replacement source did not yield exactly 48 valid MCQs; cleanup was not applied.")
+                keep_assignments_value = keep_data.get("miniapp_assignments")
+                keep_assignments = sorted({str(value) for value in keep_assignments_value if value in ("test_series", "mini_quiz", "pyq", "mock_test")}) if isinstance(keep_assignments_value, list) else []
+                if "mini_quiz" not in keep_assignments:
+                    keep_assignments.append("mini_quiz")
+                    keep_assignments.sort()
+                keep_data["miniapp_assignments"] = keep_assignments
+                c.execute("UPDATE quizzes SET data=? WHERE quiz_id=?", (json.dumps(keep_data, ensure_ascii=False), keep_id))
+                retired_sources = 0
+                removed_rows = 0
+                for quiz_id, quiz_data, raw_questions in parsed_pomegranate:
+                    if quiz_id == keep_id:
+                        continue
+                    safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", quiz_id)
+                    mini_prefix = "quizstudio_" + safe_id + "_mini_quiz_"
+                    deleted = c.execute(
+                        "DELETE FROM practice_questions WHERE substr(question_id,1,?)=?",
+                        (len(mini_prefix), mini_prefix),
+                    )
+                    removed_rows += max(0, int(getattr(deleted, "rowcount", 0) or 0))
+                    assigned_value = quiz_data.get("miniapp_assignments")
+                    assigned = sorted({str(value) for value in assigned_value if value in ("test_series", "mini_quiz", "pyq", "mock_test")}) if isinstance(assigned_value, list) else []
+                    if "mini_quiz" in assigned:
+                        quiz_data["miniapp_assignments"] = [value for value in assigned if value != "mini_quiz"]
+                        c.execute("UPDATE quizzes SET data=? WHERE quiz_id=?", (json.dumps(quiz_data, ensure_ascii=False), quiz_id))
+                    retired_sources += 1
+                c.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (41, ?)", (datetime.datetime.now(IST_TZ).isoformat(),))
+                remaining_rows = c.execute(
+                    "SELECT COUNT(*) AS total FROM practice_questions WHERE lower(topic)='pomegranate' AND question_type='mcq'"
+                ).fetchone()
+                remaining_count = int(remaining_rows["total"] or 0) if remaining_rows else -1
+                logger.info(
+                    "POMEGRANATE MINI QUIZ REPLACEMENT v41 complete: kept_source=%s kept_questions=%s retired_sources=%s removed_question_rows=%s pomegranate_topic_rows=%s",
+                    keep_id, inserted_keep, retired_sources, removed_rows, remaining_count,
+                )
+            except Exception:
+                logger.exception("POMEGRANATE MINI QUIZ REPLACEMENT v41 failed; migration will retry on next startup")
         logger.info("STARTUP_DB: schema statements complete; committing")
         conn.commit()
         conn.close()
