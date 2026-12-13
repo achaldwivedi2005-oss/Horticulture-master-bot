@@ -280,9 +280,9 @@
     editTestQuestionsRender();
   };
   const oldCard=window.renderTestCard;
-  if(typeof oldCard==="function")window.renderTestCard=function(t){
+  if(typeof oldCard==="function")window.renderTestCard=function(t,serialNumber){
     const jitendra=isJitendraSeries(t);
-    let html=oldCard(t),book=!!t.is_handbook_series||String(t.series_badge||"").toUpperCase().includes("HANDBOOK")||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE")||jitendra;
+    let html=oldCard(t,serialNumber),book=!!t.is_handbook_series||String(t.series_badge||"").toUpperCase().includes("HANDBOOK")||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE")||jitendra;
     if(!book)return html;
     window.hmHandbookTests=window.hmHandbookTests||{};window.hmHandbookTests[t.id]=t;
     const tier=t.access_tier==="premium"?"PRIME":"FREE";
