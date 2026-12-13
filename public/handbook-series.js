@@ -300,7 +300,7 @@
       const coverage=Number(t.set_number)===8&&/scan|missing/i.test(String(t.coverage||""))?"":String(t.coverage||"");
       const printedCoverage=Number(t.set_number)===8&&/scan|missing/i.test(String(t.printed_page_coverage||""))?"":String(t.printed_page_coverage||"Printed page coverage not recorded");
       return '<div class="bhjs-set-row"><b><span class="hm-list-number">'+serialLabel+'</span>'+safe(t.title||("Set "+String(t.set_number).padStart(2,"0")) )+'</b>'+
-        '<small>'+safe(printedCoverage)+' · '+Number(t.questions_count||75)+' questions · '+Timer OFF by default · Custom timer available</small>'+
+        '<small>'+safe(printedCoverage)+' · '+Number(t.questions_count||75)+' questions · Timer OFF by default · Custom timer available</small>'+
         '<small>'+safe(t.difficulty_label||"CUET / ICAR JRF / SRF / NET")+'</small>'+
         (coverage?'<small>'+safe(coverage)+'</small>':"")+
         '<button class="btn" style="width:100%;margin-top:4px" onclick="configureHandbookTest(this.dataset.id)" data-id="'+safe(id)+'">Open Set '+String(t.set_number).padStart(2,"0")+' →</button></div>';
