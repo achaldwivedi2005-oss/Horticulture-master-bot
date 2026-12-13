@@ -297,9 +297,10 @@
       const id=String(t.id||"");
       const serial=Number((window.hmSeriesDisplayNumbers||{})[id]||index+1);
       const serialLabel=String(serial).padStart(2,"0")+". ";
-      const coverage=String(t.coverage||"");
+      const coverage=Number(t.set_number)===8&&/scan|missing/i.test(String(t.coverage||""))?"":String(t.coverage||"");
+      const printedCoverage=Number(t.set_number)===8&&/scan|missing/i.test(String(t.printed_page_coverage||""))?"":String(t.printed_page_coverage||"Printed page coverage not recorded");
       return '<div class="bhjs-set-row"><b><span class="hm-list-number">'+serialLabel+'</span>'+safe(t.title||("Set "+String(t.set_number).padStart(2,"0")) )+'</b>'+
-        '<small>'+safe(t.printed_page_coverage||"Printed page coverage not recorded")+' · '+Number(t.questions_count||75)+' questions · '+Number(t.duration_minutes||120)+' min default</small>'+
+        '<small>'+safe(printedCoverage)+' · '+Number(t.questions_count||75)+' questions · '+Number(t.duration_minutes||120)+' min default</small>'+
         '<small>'+safe(t.difficulty_label||"CUET / ICAR JRF / SRF / NET")+'</small>'+
         (coverage?'<small>'+safe(coverage)+'</small>':"")+
         '<button class="btn" style="width:100%;margin-top:4px" onclick="configureHandbookTest(this.dataset.id)" data-id="'+safe(id)+'">Open Set '+String(t.set_number).padStart(2,"0")+' →</button></div>';
@@ -362,7 +363,8 @@
       const jitendra=source.filter(isJitendraSeries).sort(function(a,b){return Number(a.set_number||999)-Number(b.set_number||999);});
       const olericulture=source.filter(isMaster).sort(function(a,b){return Number(a.set_number||999)-Number(b.set_number||999);});
       const all=source.filter(t=>(t.is_handbook_series||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE"))&&!isMaster(t));
-      const handbookOrdered=all.slice().sort(function(a,b){return Number(a.series_order||999)-Number(b.series_order||999)||Number(a.set_number||999)-Number(b.set_number||999);});
+      const handbookRank=function(t){return t.series_group==="Basic Horticulture"?0:(t.series_group==="Pomology"||t.series_category==="Fruit Science"?1:(t.series_group==="Olericulture"||t.series_category==="Vegetable Science"?2:3));};
+      const handbookOrdered=all.slice().sort(function(a,b){return handbookRank(a)-handbookRank(b)||Number(a.set_number||999)-Number(b.set_number||999)||Number(a.series_order||999)-Number(b.series_order||999);});
       const basicOrdered=jitendra.slice();
       const masterOrdered=olericulture.slice();
       window.hmSeriesDisplayNumbers=Object.create(null);
