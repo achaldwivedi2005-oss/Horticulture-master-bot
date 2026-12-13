@@ -215,7 +215,7 @@ def _is_sequence_answer_choice(value: str) -> bool:
    text = _clean_line(value)
    numbers = re.findall(r"\d+", text)
    residue = re.sub(r"\d+|[→➜➝>,;\/\-–]|\s", "", text)
-   if residue or not 3 <= len(numbers) <= 5 or len(set(numbers)) != len(numbers):
+   if residue or not 2 <= len(numbers) <= 10 or len(set(numbers)) != len(numbers):
        return False
    return set(numbers) == {str(number) for number in range(1, len(numbers) + 1)}
 
