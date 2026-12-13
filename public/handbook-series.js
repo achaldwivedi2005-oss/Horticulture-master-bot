@@ -457,7 +457,7 @@ if(typeof priorCard==="function")window.renderTestCard=function(t){
  window.hmHandbookTests=window.hmHandbookTests||{};window.hmHandbookTests[t.id]=t;
  // Admins may preview Prime sets without being granted Prime membership.
  if(isAdmin&&t.access_tier==="premium"&&t.status!=="upcoming"){
-  const locked='<button class="btn secondary" style="width:100%;margin-top:14px" onclick="primeInterest()">⭐ Unlock with Prime</button>';
+  const locked='<button class="btn secondary" style="width:100%;margin-top:14px" onclick="primeInterest()">👑 Unlock with Prime</button>';
   const preview='<button class="btn" style="width:100%;margin-top:14px" onclick="configureHandbookTest(this.dataset.id)" data-id="'+E(t.id)+'">Preview as Admin →</button>';
   h=h.replace(locked,preview);
  }
