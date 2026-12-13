@@ -203,7 +203,7 @@
         '<small>'+safe(t.printed_page_coverage||"Printed page coverage not recorded")+' · '+Number(t.questions_count||75)+' questions · '+Number(t.duration_minutes||120)+' min default</small>'+
         '<small>'+safe(t.difficulty_label||"CUET / ICAR JRF / SRF / NET")+'</small>'+
         (coverage?'<small>'+safe(coverage)+'</small>':"")+supplement+
-        '<button class="btn" style="width:100%;margin-top:4px" onclick="configureHandbookTest('+JSON.stringify(id)+')">Open Set '+String(t.set_number).padStart(2,"0")+' →</button></div>';
+        '<button class="btn" style="width:100%;margin-top:4px" onclick="configureHandbookTest(this.dataset.id)" data-id="'+safe(id)+'">Open Set '+String(t.set_number).padStart(2,"0")+' →</button></div>';
     }).join("");
     return '<section class="panel bhjs-folder"><div class="bhjs-ribbon">BASIC HORTICULTURE BY JITENDRA SINGH</div>'+
       '<div class="bhjs-folder-meta"><span class="bhjs-draft-chip">PREMIUM · TEST SERIES</span><span class="pill">8 SETS · 600 QUESTIONS</span><span class="pill">75 QUESTIONS / SET</span></div>'+
