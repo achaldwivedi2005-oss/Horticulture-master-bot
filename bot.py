@@ -9779,12 +9779,29 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         now=datetime.datetime.now(IST_TZ)
         today=now.date().isoformat()
         yesterday=(now.date()-datetime.timedelta(days=1)).isoformat()
+        # The Telegram bot and Mini App historically stored activity in two
+        # profile stores. Merge their dates before calculating streaks so a
+        # Mini App update or a new SQL profile cannot reset an existing streak.
+        legacy_profile=users_data.get(str(uid)) or users_data.get(uid) or {}
+        legacy_date=str(legacy_profile.get("last_play_date") or legacy_profile.get("last_study_date") or "")
+        legacy_streak=int(legacy_profile.get("streak",0) or 0)
         with self._db() as db:
             row=db.execute("SELECT data FROM users WHERE uid=?",(uid,)).fetchone()
-            try: profile=json.loads(row["data"] or "{}") if row else {}
-            except Exception: profile={}
-            old_streak=int(profile.get("streak",0) or 0)
-            last=str(profile.get("last_study_date") or "")
+            try: stored=json.loads(row["data"] or "{}") if row else {}
+            except Exception: stored={}
+            profile=dict(legacy_profile)
+            profile.update(stored)
+            stored_date=str(stored.get("last_study_date") or "")
+            stored_streak=int(stored.get("streak",0) or 0)
+            if legacy_date>stored_date:
+                last=legacy_date
+                old_streak=legacy_streak
+            elif stored_date>legacy_date:
+                last=stored_date
+                old_streak=stored_streak
+            else:
+                last=stored_date or legacy_date
+                old_streak=max(stored_streak,legacy_streak)
             if last==today: streak=old_streak
             elif last==yesterday: streak=old_streak+1
             elif not last: streak=max(1,old_streak)
@@ -9920,8 +9937,21 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 snow_row=db.execute("SELECT data FROM system WHERE key='miniapp_snow'").fetchone(); stars_row=db.execute("SELECT data FROM system WHERE key='miniapp_stars'").fetchone()
             # Admin receives Prime entitlements in the Mini App without a paid membership row.
             miniapp_prime=self._is_admin(user) or bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
-            try: profile=json.loads(profile_row["data"] or "{}") if profile_row else {}
-            except Exception: profile={}
+            try: stored_profile=json.loads(profile_row["data"] or "{}") if profile_row else {}
+            except Exception: stored_profile={}
+            legacy_profile=users_data.get(str(uid)) or users_data.get(uid) or {}
+            profile=dict(legacy_profile)
+            profile.update(stored_profile)
+            legacy_date=str(legacy_profile.get("last_play_date") or legacy_profile.get("last_study_date") or "")
+            stored_date=str(stored_profile.get("last_study_date") or "")
+            legacy_streak=int(legacy_profile.get("streak",0) or 0)
+            stored_streak=int(stored_profile.get("streak",0) or 0)
+            if legacy_date>stored_date:
+                profile["last_study_date"]=legacy_date
+                profile["streak"]=legacy_streak
+            elif legacy_date==stored_date and legacy_date:
+                profile["last_study_date"]=stored_date
+                profile["streak"]=max(legacy_streak,stored_streak)
             phone = str(profile.get("phone_number") or "")
             phone_verified = bool(profile.get("phone_verified") and phone)
             phone_masked = ("•••• " + phone[-4:]) if phone_verified and len(phone) >= 4 else ""
