@@ -999,6 +999,65 @@ async def init_db():
                 logger.info("MY QUIZ ROUTING MIGRATION v37 complete: moved_quizzes=%s created_mock_test_sets=%s kept_mini_quiz=%s skipped_special=%s", moved_quizzes, created_mock_tests, kept_mini, skipped_special)
             except Exception:
                 logger.exception("MY QUIZ ROUTING MIGRATION v37 failed; version 37 will retry on next startup")
+        # Permanently retire the legacy 100-question Pomegranate Mini Quiz.
+        # The previous v36/v37 routing migrations intentionally kept one saved
+        # Mini Quiz source; deleting only its practice rows was insufficient,
+        # because a future assignment/import could recreate those rows.
+        pomegranate_mini_cleanup_v38 = c.execute("SELECT 1 FROM schema_migrations WHERE version=38").fetchone()
+        if not pomegranate_mini_cleanup_v38:
+            try:
+                quiz_rows = c.execute("SELECT quiz_id,data FROM quizzes").fetchall()
+                removed_sources = 0
+                removed_questions = 0
+                for quiz_row in quiz_rows:
+                    quiz_id = str(quiz_row["quiz_id"])
+                    try:
+                        quiz_data = json.loads(quiz_row["data"] or "{}")
+                    except Exception:
+                        continue
+                    assigned_value = quiz_data.get("miniapp_assignments")
+                    assigned = sorted({str(value) for value in assigned_value if value in ("test_series", "mini_quiz", "pyq", "mock_test")}) if isinstance(assigned_value, list) else []
+                    if "mini_quiz" not in assigned:
+                        continue
+                    raw_questions = quiz_data.get("questions") if isinstance(quiz_data.get("questions"), list) else []
+                    if len(raw_questions) != 100:
+                        continue
+                    # Match the quiz identity/metadata, not question text, so
+                    # unrelated Pomology sets that mention pomegranate survive.
+                    identity_fields = (
+                        quiz_data.get("topic"),
+                        quiz_data.get("title"),
+                        quiz_data.get("subject"),
+                        quiz_data.get("crop"),
+                        quiz_data.get("quiz_title"),
+                    )
+                    identity = " ".join(str(value or "") for value in identity_fields).lower()
+                    if not re.search(r"\\bpomegranate\\b", identity):
+                        continue
+                    safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", quiz_id)
+                    mini_prefix = "quizstudio_" + safe_id + "_mini_quiz_"
+                    deleted = c.execute(
+                        "DELETE FROM practice_questions WHERE substr(question_id,1,?)=?",
+                        (len(mini_prefix), mini_prefix),
+                    )
+                    removed_questions += max(0, int(getattr(deleted, "rowcount", 0) or 0))
+                    quiz_data["miniapp_assignments"] = [value for value in assigned if value != "mini_quiz"]
+                    c.execute(
+                        "UPDATE quizzes SET data=? WHERE quiz_id=?",
+                        (json.dumps(quiz_data, ensure_ascii=False), quiz_id),
+                    )
+                    removed_sources += 1
+                c.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (38, ?)",
+                    (datetime.datetime.now(IST_TZ).isoformat(),),
+                )
+                logger.info(
+                    "POMEGRANATE MINI QUIZ CLEANUP v38 complete: retired_sources=%s removed_question_rows=%s",
+                    removed_sources,
+                    removed_questions,
+                )
+            except Exception:
+                logger.exception("POMEGRANATE MINI QUIZ CLEANUP v38 failed; version 38 will retry on next startup")
         logger.info("STARTUP_DB: schema statements complete; committing")
         conn.commit()
         conn.close()
