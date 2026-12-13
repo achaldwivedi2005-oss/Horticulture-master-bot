@@ -1003,8 +1003,8 @@ async def init_db():
         # The previous v36/v37 routing migrations intentionally kept one saved
         # Mini Quiz source; deleting only its practice rows was insufficient,
         # because a future assignment/import could recreate those rows.
-        pomegranate_mini_cleanup_v38 = c.execute("SELECT 1 FROM schema_migrations WHERE version=38").fetchone()
-        if not pomegranate_mini_cleanup_v38:
+        pomegranate_mini_cleanup_v39 = c.execute("SELECT 1 FROM schema_migrations WHERE version=39").fetchone()
+        if not pomegranate_mini_cleanup_v39:
             try:
                 quiz_rows = c.execute("SELECT quiz_id,data FROM quizzes").fetchall()
                 removed_sources = 0
@@ -1048,16 +1048,16 @@ async def init_db():
                     )
                     removed_sources += 1
                 c.execute(
-                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (38, ?)",
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (39, ?)",
                     (datetime.datetime.now(IST_TZ).isoformat(),),
                 )
                 logger.info(
-                    "POMEGRANATE MINI QUIZ CLEANUP v38 complete: retired_sources=%s removed_question_rows=%s",
+                    "POMEGRANATE MINI QUIZ CLEANUP v39 complete: retired_sources=%s removed_question_rows=%s",
                     removed_sources,
                     removed_questions,
                 )
             except Exception:
-                logger.exception("POMEGRANATE MINI QUIZ CLEANUP v38 failed; version 38 will retry on next startup")
+                logger.exception("POMEGRANATE MINI QUIZ CLEANUP v39 failed; version 38 will retry on next startup")
         logger.info("STARTUP_DB: schema statements complete; committing")
         conn.commit()
         conn.close()
