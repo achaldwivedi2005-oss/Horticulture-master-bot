@@ -90,8 +90,97 @@
     if(freeCount!==2)errors.push("Exactly two Free sets are required: General Horticulture Set 1 and Pomology Set 1.");
     return{errors,sets,stats:{sets:sets.length,questions:total,free:freeCount}};
   }
+  let validatedOlericulture=null;
+  function addOlericultureAdminImportPanel(){
+    if(!isAdmin||document.getElementById("hmOlericultureImport"))return;
+    const anchor=document.getElementById("testadminlist");if(!anchor)return;
+    anchor.insertAdjacentHTML("beforebegin",
+      '<div class="panel hm-master-test-folder" id="hmOlericultureImport">'+
+      '<div class="hm-master-title"><span>✦ OLERICULTURE MASTER TEST SERIES ✦</span><small>9 SETS · 675 QUESTIONS</small></div>'+
+      '<h3 style="margin-top:12px">Import Olericulture Series</h3>'+
+      '<p class="muted">Select the master TXT/JSON package. Validation checks 9 sets, 75 questions each, IDs, options, answers, explanations, references, matching lists and sequence items.</p>'+
+      '<input id="hmOlericultureFile" class="field" type="file" accept=".txt,.json,application/json,text/plain">'+
+      '<button class="btn secondary" style="width:100%;margin-top:8px" onclick="hmValidateOlericultureFile()">Validate master package</button>'+
+      '<button class="btn" id="hmOlericultureImportButton" style="width:100%;margin-top:8px" disabled onclick="hmImportOlericultureSeries()">Import & publish 9 sets</button>'+
+      '<div class="hm-import-meter"><i id="hmOlericultureProgress"></i></div>'+
+      '<div id="hmOlericultureStatus" class="muted" aria-live="polite">No Olericulture file selected.</div></div>');
+  }
+  window.hmValidateOlericultureFile=async function(){
+    const el=document.getElementById("hmOlericultureFile"),status=document.getElementById("hmOlericultureStatus"),btn=document.getElementById("hmOlericultureImportButton");
+    validatedOlericulture=null;if(btn)btn.disabled=true;
+    if(!el?.files?.[0]){status.textContent="Select the master Olericulture TXT/JSON file first.";return;}
+    try{
+      const root=JSON.parse(await el.files[0].text()),errors=[],sets=Array.isArray(root.sets)?root.sets:[];
+      if(root.series_code!=="OLERICULTURE_VSC_2026")errors.push("Unexpected series_code; expected OLERICULTURE_VSC_2026.");
+      if(sets.length!==9)errors.push("Expected exactly 9 sets; found "+sets.length+".");
+      const ids=new Set(),stems=new Set();let total=0;
+      for(let i=0;i<sets.length;i++){
+        const s=sets[i],n=Number(s.set_number||i+1),qs=Array.isArray(s.questions)?s.questions:[];
+        if(n!==i+1)errors.push("Set order mismatch at position "+(i+1)+".");
+        if(qs.length!==75)errors.push("Set "+n+" must contain 75 questions; found "+qs.length+".");
+        for(let j=0;j<qs.length;j++){
+          const q=qs[j],label="Set "+n+" Q"+(j+1),qid=String(q.question_id||q.id||"").trim();
+          if(!String(q.question||q.text||"").trim())errors.push(label+": question text missing.");
+          if(!qid||ids.has(qid))errors.push(label+": missing or duplicate question ID.");else ids.add(qid);
+          if(!Array.isArray(q.options)||q.options.length!==4||q.options.some(x=>!String(x||"").trim()))errors.push(label+": requires four non-empty options.");
+          if(!Number.isInteger(q.correct)||q.correct<0||q.correct>3)errors.push(label+": invalid zero-based answer index.");
+          if(!String(q.explanation||"").trim())errors.push(label+": explanation missing.");
+          if(!String(q.book_reference||q.page_reference||q.source_reference||q.source_url||"").trim())errors.push(label+": reference missing.");
+          const stem=String(q.question||q.text||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+          if(stem&&stems.has(stem))errors.push(label+": duplicate question stem.");else if(stem)stems.add(stem);
+          const family=String(q.format_family||"").toLowerCase();
+          if(family==="matching"&&(!Array.isArray(q.list1)||q.list1.length!==4||!Array.isArray(q.list2)||q.list2.length!==4))errors.push(label+": matching requires four entries in List I and List II.");
+          if(family==="sequence"&&(!Array.isArray(q.sequence_items)||q.sequence_items.length!==4))errors.push(label+": sequence requires four structured items.");
+        }
+        total+=qs.length;
+      }
+      if(total!==675)errors.push("Expected 675 total questions; found "+total+".");
+      if(errors.length){status.innerHTML="<b style='color:#ffb6a9'>Validation failed ("+errors.length+"):</b><br>"+errors.slice(0,30).map(safe).join("<br>")+(errors.length>30?"<br>…and "+(errors.length-30)+" more.":"");return;}
+      validatedOlericulture={root:root,sets:sets};
+      status.innerHTML="<b style='color:#9bea9a'>Validation passed.</b><br>9 sets · 675 questions · "+ids.size+" unique IDs · "+safe(el.files[0].name);
+      if(btn)btn.disabled=false;
+    }catch(e){status.textContent="Could not read master package: "+e.message;}
+  };
+  window.hmImportOlericultureSeries=async function(){
+    if(!validatedOlericulture){alert("Validate the Olericulture master package first.");return;}
+    if(!isAdmin){alert("Admin access required.");return;}
+    if(!confirm("Import and publish all 9 Olericulture sets (675 questions) as Premium under Handbook → Basic Horticulture → Master Test Series? Timer default will be OFF."))return;
+    const btn=document.getElementById("hmOlericultureImportButton"),status=document.getElementById("hmOlericultureStatus"),bar=document.getElementById("hmOlericultureProgress");
+    const root=validatedOlericulture.root,sets=validatedOlericulture.sets,savedIds=[];btn.disabled=true;let failure=null;
+    for(let i=0;i<sets.length;i++){
+      const s=sets[i],n=Number(s.set_number||i+1),questions=s.questions.map(function(source,index){
+        const q=Object.assign({},source),qid=String(q.question_id||q.id||("OLR-VSC-S"+String(n).padStart(2,"0")+"-Q"+String(index+1).padStart(3,"0")));
+        q.id=qid;q.question_id=qid;q.order_index=Number(q.order_index||index+1);
+        if(String(q.format_family||"").toLowerCase()==="matching"){q.list1_title=q.list1_title||"List I";q.list2_title=q.list2_title||"List II";}
+        if(String(q.format_family||"").toLowerCase()==="sequence"&&Array.isArray(q.sequence_items))q.sequence_direction=q.sequence_direction||"as stated in the question";
+        return q;
+      });
+      const testId="olericulture_vsc_2026_set_"+String(n).padStart(2,"0");
+      const payload={test_id:testId,title:s.title,questions,test_type:"test_series",series_category:"Vegetable Science",
+        access_tier:"premium",strict_question_count:75,duration_minutes:0,marking:s.marking||{correct:4,incorrect:1},
+        book_tag:root.book_title||"Olericulture · Vegetable Science & Breeding",book_author:"Multiple source books",
+        chapter_tag:s.coverage||"",source_tag:"Olericulture Master Test Series · 2026",
+        series_name:root.series_name||"OLERICULTURE · VEGETABLE SCIENCE & BREEDING",series_code:"OLERICULTURE_VSC_2026",
+        series_group:"Olericulture",series_order:1000+n,set_number:n,difficulty_label:s.difficulty_label||"ICAR JRF / SRF / NET",
+        series_badge:"MASTER TEST SERIES · OLERICULTURE",brand_tag:"MASTER TEST SERIES · OLERICULTURE",
+        is_olericulture_series:true,is_handbook_series:false,source_mode:"Olericulture multi-source question series"};
+      status.textContent="Saving "+(i+1)+"/9: Olericulture Set "+String(n).padStart(2,"0")+"…";
+      try{const saved=await api("/api/admin/mock-tests",payload);if(Number(saved.questions)!==75)throw new Error("Server saved "+saved.questions+" questions; expected 75.");savedIds.push(testId);}
+      catch(e){failure="Set "+n+": "+e.message;break;}
+      if(bar)bar.style.width=((i+1)/18*100)+"%";
+    }
+    if(!failure)for(let i=0;i<savedIds.length;i++){
+      try{await api("/api/admin/mock-tests/publish",{test_id:savedIds[i],status:"published"});}
+      catch(e){failure="Publish Set "+(i+1)+": "+e.message;break;}
+      if(bar)bar.style.width=((9+i+1)/18*100)+"%";
+    }
+    if(failure){status.innerHTML="<b style='color:#ffb6a9'>Import stopped:</b><br>"+safe(failure)+"<br>Check saved sets in Test Series Admin before retrying.";btn.disabled=false;return;}
+    status.innerHTML="<b style='color:#9bea9a'>Published successfully.</b><br>9 Olericulture sets · 675 questions · Premium · timer default OFF.";
+    window.showTests("test_series");
+  };
   function addAdminImportPanel(){
-    if(!isAdmin||document.getElementById("hmHandbookImport"))return;
+    if(!isAdmin)return;
+    if(document.getElementById("hmHandbookImport")){addOlericultureAdminImportPanel();return;}
     const anchor=document.getElementById("testadminlist");if(!anchor)return;
     anchor.insertAdjacentHTML("beforebegin",`
       <div class="panel" id="hmHandbookImport" style="border:1px solid #c49b43">
@@ -105,6 +194,7 @@
         <div id="hmSeriesStatus" class="muted" aria-live="polite">No file selected.</div>
       </div>`);
     addMetadataButtons();
+    addOlericultureAdminImportPanel();
   }
   let validated=null;
   window.hmValidateHandbookFile=async function(){
@@ -447,7 +537,7 @@ window.submitTest=async function(confirmIt){
    const selected=Array.isArray(q.user_answer)?q.user_answer:(q.user_answer==null?[]:[q.user_answer]);
    const correct=Number.isInteger(q.correct_index)?q.correct_index:"ABCD".indexOf(String(q.correct_answer||"").trim().toUpperCase());
    const opts=(q.options||[]).map(function(o,j){const style=correct===j?'background:#173b27;border:1px solid #78d99c':(selected.includes(j)?'background:#3a201e;border:1px solid #e58f80':'');return '<div style="padding:5px 8px;border-radius:7px;'+style+'">'+String.fromCharCode(65+j)+'. '+E(o)+'</div>';}).join("");
-   return '<div class="panel" style="margin:10px 0"><b>Q'+(i+1)+(q.is_correct?' · Correct ✓':(q.user_answer==null?' · Unattempted':' · Review'))+'</b>'+(q.question?'<p>'+E(q.question)+'</p>':'')+opts+
+   return '<div class="panel" style="margin:10px 0"><b>Q'+(i+1)+(q.is_correct?' · Correct ✓':(q.user_answer==null?' · Unattempted':' · Review'))+'</b>'+questionContentMarkup(q)+opts+
     '<p><b>Correct answer:</b> '+E(q.correct_answer||"")+'</p>'+(q.explanation?'<p><b>Explanation:</b> '+E(q.explanation)+'</p>':'')+
     hmReferenceHtml(q)+'</div>';
   }).join("");
