@@ -272,29 +272,48 @@ const isJitendra=function(t){return !!(t&&(t.series_code==="BASIC_HORTICULTURE_J
 const isBook=function(t){return !!(t&&(t.is_handbook_series||String(t.series_badge||"").toUpperCase().includes("HANDBOOK")||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE")||isJitendra(t)));};
 const seriesRibbon=function(t){return isJitendra(t)?"BASIC HORTICULTURE BY JITENDRA SINGH":"HANDBOOK OF HORTICULTURE";};
 function hmReferenceHtml(q){
- const sourceType=String(q&& (q.source_type||q.source_mode)||"").toLowerCase();
- const official=sourceType==="official_statistics"||!!(q&&q.source_title&&q.source_date);
+ const row=q||{};
+ const sourceType=String(row.source_type||row.source_mode||"").toLowerCase();
+ const sourceBlob=[row.book_title,row.book_tag,row.book_author,row.book_reference,row.page_reference].filter(Boolean).join(" ");
+ const isJitendraReference=/jitendra\s+singh/i.test(sourceBlob)||/basic\s+horticulture\s*[—–-]\s*jitendra/i.test(sourceBlob);
+ const bookTitle=isJitendraReference?"Basic Horticulture — Jitendra Singh":String(row.book_title||row.book_tag||"ICAR, Handbook of Horticulture, Volume I");
+ const referenceLabel=isJitendraReference?"Basic Horticulture Reference:":"Handbook Reference:";
+ const official=sourceType==="official_statistics"||!!(row.source_title&&row.source_date);
  if(official){
-  let html='<p><b>Official source:</b> '+E(q.source_title||"Government publication")+'</p>';
-  if(q.source_date)html+='<p><b>Publication date:</b> '+E(q.source_date)+'</p>';
-  if(q.page_reference)html+='<p><b>Source locator:</b> '+E(q.page_reference)+'</p>';
-  const url=q.source_reference||q.source_url||"";
-  if(url)html+='<p><a target="_blank" rel="noopener" href="'+E(url)+'">Open official source</a></p>';
+  let html='<p class="hm-reference-line"><b>Official source:</b> '+E(row.source_title||"Government publication")+'</p>';
+  if(row.source_date)html+='<p class="hm-reference-line"><b>Publication date:</b> '+E(row.source_date)+'</p>';
+  if(row.page_reference)html+='<p class="hm-reference-line"><b>Source locator:</b> '+E(row.page_reference)+'</p>';
+  const url=row.source_reference||row.source_url||"";
+  if(url)html+='<p class="hm-reference-line"><a target="_blank" rel="noopener" href="'+E(url)+'">Open official source</a></p>';
   return html;
  }
- let pages=Array.isArray(q&&q.reference_pages)?q.reference_pages.map(Number).filter(n=>Number.isInteger(n)&&n>0):[];
- if(!pages.length){
-  const raw=String(q&&(q.page_reference||q.book_reference)||"");
-  const found=[...raw.matchAll(/(?:printed\s*)?p{1,2}\.??\s*(\d+)/gi)].map(m=>Number(m[1])).filter(n=>Number.isInteger(n)&&n>0);
-  pages=[...new Set(found)];
- }
+ const pages=[],seen=new Set();
+ const addToken=function(value){
+  const token=String(value==null?"":value).trim().replace(/[–—−]/g,"-").replace(/\s*-\s*/g,"-");
+  if(!token)return;
+  if(/^\d+(?:-\d+)?$/.test(token)&&!seen.has(token)){seen.add(token);pages.push(token);}
+ };
+ const addReferenceValue=function(value){
+  if(Array.isArray(value)){value.forEach(addReferenceValue);return;}
+  if(typeof value==="number"&&Number.isInteger(value)){addToken(value);return;}
+  const raw=String(value==null?"":value).trim();
+  if(!raw)return;
+  const directList=raw.replace(/[–—−]/g,"-").match(/^\d+(?:\s*-\s*\d+)?(?:\s*[,;/]\s*\d+(?:\s*-\s*\d+)?)*$/);
+  if(directList){raw.split(/[,;/]/).forEach(addToken);return;}
+  const re=/(?:printed\s*)?(?:pages?(?:\s*\(s\))?|p{1,2}\.?)\s*(?:no\.?\s*)?(\d+(?:\s*[-–—]\s*\d+)?(?:\s*[,;/]\s*\d+(?:\s*[-–—]\s*\d+)?)*)/gi;
+  for(const match of raw.matchAll(re))String(match[1]||"").split(/[,;/]/).forEach(addToken);
+ };
+ addReferenceValue(row.reference_pages);
+ addReferenceValue(row.page_reference);
+ addReferenceValue(row.book_reference);
  if(pages.length){
   const label=pages.length===1?"printed page":"printed pages";
-  const bookTitle=String(q&&(q.book_title||q.book_tag)||"Handbook of Horticulture, Volume I");
-  return '<p class="hm-reference-line"><b>Reference:</b> '+E(bookTitle)+' · '+label+' '+E(pages.join(", "))+'.</p>';
+  return '<p class="hm-reference-line"><b>'+referenceLabel+'</b> '+E(bookTitle)+' · '+label+' '+E(pages.join(", "))+'.</p>';
  }
- const fallback=String(q&&(q.book_reference||q.page_reference||q.book_title||q.book_tag)||"").trim();
- return fallback?'<p class="hm-reference-line"><b>Reference:</b> '+E(fallback)+'</p>':'<p class="hm-reference-line"><b>Reference:</b> Printed page number not recorded.</p>';
+ const locator=String(row.page_reference||"").trim();
+ const fallback=String(row.book_reference||row.book_title||row.book_tag||"").trim();
+ const detail=locator&&!/no\s+printed\s+page\s+number/i.test(locator)?locator:fallback;
+ return '<p class="hm-reference-line"><b>'+referenceLabel+'</b> '+E(bookTitle)+(detail?' · '+E(detail):' · Printed page number not recorded.')+'</p>';
 }
 const priorCard=window.renderTestCard;
 if(typeof priorCard==="function")window.renderTestCard=function(t){
