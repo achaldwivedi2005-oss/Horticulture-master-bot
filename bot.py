@@ -9776,6 +9776,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         return str(user.get("id")) == str(self.admin_id)
 
     def _record_study(self, uid, user, points=0, played=0):
+        global needs_save
         now=datetime.datetime.now(IST_TZ)
         today=now.date().isoformat()
         yesterday=(now.date()-datetime.timedelta(days=1)).isoformat()
@@ -9808,12 +9809,23 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             else: streak=1
             profile["streak"]=streak
             profile["last_study_date"]=today
-            profile["xp"]=int(profile.get("xp",0) or 0)+max(0,int(points))
-            profile["played"]=int(profile.get("played",0) or 0)+max(0,int(played))
+            profile["xp"]=max(int(stored.get("xp",0) or 0),int(legacy_profile.get("xp",0) or 0))+max(0,int(points))
+            profile["played"]=max(int(stored.get("played",0) or 0),int(legacy_profile.get("played",0) or 0))+max(0,int(played))
             profile.setdefault("name",str(user.get("first_name") or "Horticulture Learner")[:80])
             if user.get("username"): profile["username"]=str(user.get("username"))[:40]
             if row: db.execute("UPDATE users SET data=? WHERE uid=?",(json.dumps(profile,ensure_ascii=False),uid))
             else: db.execute("INSERT INTO users(uid,data) VALUES(?,?)",(uid,json.dumps(profile,ensure_ascii=False)))
+            # Keep the legacy bot profile in sync as well; older quiz completion
+            # handlers still update this in-memory store before saving it.
+            legacy_target=users_data.setdefault(str(uid),{})
+            legacy_target["streak"]=streak
+            legacy_target["last_play_date"]=today
+            legacy_target["last_study_date"]=today
+            legacy_target["xp"]=profile["xp"]
+            legacy_target["played"]=profile["played"]
+            legacy_target.setdefault("name",profile["name"])
+            if user.get("username"): legacy_target["username"]=str(user.get("username"))[:40]
+            needs_save=True
 
     def do_GET(self):
         path = urlparse(self.path).path
