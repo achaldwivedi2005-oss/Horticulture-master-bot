@@ -209,7 +209,8 @@ Answer: 3
             "options": ["Apple", "Guava", "Mango"],
             "correct": 1,
         }]}
-        self.assertEqual(validate_generated_questions(generated, 1), [])
+        with self.assertRaises(ValueError):
+            validate_generated_questions(generated, 1)
 
     def test_prime_statement_questions_without_choose_line_keep_a_to_d_options(self):
         raw = """Q4. Statement 1: Guava is predominantly self-pollinated.
