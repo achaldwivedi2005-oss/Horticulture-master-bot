@@ -11736,17 +11736,17 @@ createEffects();loadHome();
                 boundary="----HorticultureMasterPrime"+uuid.uuid4().hex
                 body_bytes=bytearray()
                 def add_multipart_field(field_name,field_value):
-                    body_bytes.extend(("--"+boundary+"\\r\\n").encode("utf-8"))
-                    body_bytes.extend((f'Content-Disposition: form-data; name="{field_name}"\\r\\n\\r\\n').encode("utf-8"))
+                    body_bytes.extend(("--"+boundary+"\r\n").encode("utf-8"))
+                    body_bytes.extend((f'Content-Disposition: form-data; name="{field_name}"\r\n\r\n').encode("utf-8"))
                     body_bytes.extend(str(field_value).encode("utf-8"))
-                    body_bytes.extend(b"\\r\\n")
+                    body_bytes.extend(b"\r\n")
                 add_multipart_field("chat_id",uid)
                 add_multipart_field("caption",caption)
-                body_bytes.extend(("--"+boundary+"\\r\\n").encode("utf-8"))
-                body_bytes.extend(b'Content-Disposition: form-data; name="photo"; filename="prime-payment.png"\\r\\n')
-                body_bytes.extend(b"Content-Type: image/png\\r\\n\\r\\n")
+                body_bytes.extend(("--"+boundary+"\r\n").encode("utf-8"))
+                body_bytes.extend(b'Content-Disposition: form-data; name="photo"; filename="prime-payment.png"\r\n')
+                body_bytes.extend(b"Content-Type: image/png\r\n\r\n")
                 body_bytes.extend(qr_bytes)
-                body_bytes.extend(("\\r\\n--"+boundary+"--\\r\\n").encode("utf-8"))
+                body_bytes.extend(("\r\n--"+boundary+"--\r\n").encode("utf-8"))
                 photo_request=urllib.request.Request(
                     "https://api.telegram.org/bot"+self.bot_token+"/sendPhoto",
                     data=bytes(body_bytes),
@@ -11780,12 +11780,12 @@ createEffects();loadHome();
                     qr_error="Payment screenshot session could not be started."
                     logger.warning("Prime payment state setup failed: %s",exc.__class__.__name__)
             message=(
-                "⭐ PRIME SUBSCRIPTION REQUEST\\n"
-                f"Name: {name}\\n"
-                f"Username: @{username or 'not set'}\\n"
-                f"Telegram ID: {uid}\\n"
-                f"Selected Plan: {offer['label']}\\n"
-                f"Offer Price: ₹{offer['price']} (Regular ₹{offer['regular']}, Save ₹{offer['saving']})\\n"
+                "⭐ PRIME SUBSCRIPTION REQUEST\n"
+                f"Name: {name}\n"
+                f"Username: @{username or 'not set'}\n"
+                f"Telegram ID: {uid}\n"
+                f"Selected Plan: {offer['label']}\n"
+                f"Offer Price: ₹{offer['price']} (Regular ₹{offer['regular']}, Save ₹{offer['saving']})\n"
                 f"QR delivered to student: {'YES' if qr_sent else 'NO'}"
             )
             try:
