@@ -10315,6 +10315,134 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                                      int(x.get("set_number",999999) or 999999),
                                      str(x.get("title",""))))
             self._json(200,{"tests":items}); return
+        if path == "/api/my/statistics":
+            # Combine Mini App attempts (mini quizzes, test series and mock tests)
+            # with the learner's saved Telegram live-quiz history.
+            with self._db() as db:
+                rows = db.execute(
+                    "SELECT a.attempt_id,a.test_id,a.submitted_at,a.result_json,t.data AS test_data "
+                    "FROM mock_attempts a LEFT JOIN mock_tests t ON t.test_id=a.test_id "
+                    "WHERE a.uid=? AND a.status='submitted' ORDER BY a.submitted_at DESC LIMIT 100",
+                    (uid,),
+                ).fetchall()
+                profile_row = db.execute("SELECT data FROM users WHERE uid=?", (uid,)).fetchone()
+            try:
+                stored_profile = json.loads(profile_row["data"] or "{}") if profile_row else {}
+            except Exception:
+                stored_profile = {}
+            legacy_profile = users_data.get(str(uid)) or users_data.get(uid) or {}
+            profile = dict(legacy_profile)
+            profile.update(stored_profile)
+
+            attempts = []
+            for row in rows:
+                try:
+                    result = json.loads(row["result_json"] or "{}")
+                except Exception:
+                    result = {}
+                try:
+                    test = json.loads(row["test_data"] or "{}")
+                except Exception:
+                    test = {}
+                test_type = str(test.get("test_type") or "full_mock").lower()
+                if test_type == "test_series":
+                    activity_type, activity_label = "test_series", "Test Series"
+                elif test_type in ("mini_quiz", "practice_quiz", "topic_quiz") or test.get("source_quiz_id"):
+                    activity_type, activity_label = "mini_quiz", "Mini Quiz"
+                else:
+                    activity_type, activity_label = "mock_test", "Mock Test"
+                try:
+                    stamp = float(row["submitted_at"] or 0)
+                    when = datetime.datetime.fromtimestamp(stamp, IST_TZ).strftime("%d %b %Y · %I:%M %p") if stamp else "Completed"
+                except Exception:
+                    stamp = 0
+                    when = str(row["submitted_at"] or "Completed")
+                total = int(result.get("total") or 0)
+                correct = int(result.get("correct") or 0)
+                incorrect = int(result.get("incorrect") or 0)
+                unanswered = int(result.get("unattempted", result.get("unanswered", 0)) or 0)
+                percentage = float(result.get("percentage") or 0)
+                attempts.append({
+                    "attempt_id": str(row["attempt_id"]),
+                    "title": str(test.get("title") or activity_label),
+                    "type": activity_type,
+                    "type_label": activity_label,
+                    "category": str(test.get("series_category") or test.get("topic") or activity_label),
+                    "submitted_at": when,
+                    "timestamp": stamp,
+                    "score": float(result.get("score") or 0),
+                    "maximum": float(result.get("maximum") or 0),
+                    "percentage": percentage,
+                    "correct": correct,
+                    "incorrect": incorrect,
+                    "unanswered": unanswered,
+                    "total": total,
+                })
+
+            quiz_history = profile.get("quiz_history", [])
+            if isinstance(quiz_history, list):
+                for record in quiz_history[-100:]:
+                    if not isinstance(record, dict):
+                        continue
+                    try:
+                        correct = int(record.get("correct") or 0)
+                        incorrect = int(record.get("wrong", record.get("incorrect", 0)) or 0)
+                        unanswered = int(record.get("unanswered", record.get("unattempted", 0)) or 0)
+                        questions = record.get("questions") if isinstance(record.get("questions"), list) else []
+                        total = len(questions) or correct + incorrect + unanswered
+                        stamp = float(record.get("timestamp") or 0)
+                        percentage = float(record.get("accuracy") or (100 * correct / total if total else 0))
+                        when = str(record.get("date") or (
+                            datetime.datetime.fromtimestamp(stamp, IST_TZ).strftime("%d %b %Y · %I:%M %p")
+                            if stamp else "Completed"
+                        ))
+                        attempts.append({
+                            "attempt_id": "live-" + str(record.get("session_id") or record.get("quiz_id") or stamp),
+                            "title": str(record.get("title") or record.get("topic") or "Live Quiz"),
+                            "type": "live_quiz",
+                            "type_label": "Live Quiz",
+                            "category": str(record.get("category") or record.get("topic") or "Live Quiz"),
+                            "submitted_at": when,
+                            "timestamp": stamp,
+                            "score": float(record.get("score") or 0),
+                            "maximum": float(total),
+                            "percentage": percentage,
+                            "correct": correct,
+                            "incorrect": incorrect,
+                            "unanswered": unanswered,
+                            "total": total,
+                        })
+                    except (TypeError, ValueError):
+                        continue
+
+            attempts.sort(key=lambda item: float(item.get("timestamp") or 0), reverse=True)
+            correct_total = sum(int(item.get("correct") or 0) for item in attempts)
+            incorrect_total = sum(int(item.get("incorrect") or 0) for item in attempts)
+            unanswered_total = sum(int(item.get("unanswered") or 0) for item in attempts)
+            total_questions = sum(int(item.get("total") or 0) for item in attempts)
+            attempted_questions = correct_total + incorrect_total
+            percentages = [float(item.get("percentage") or 0) for item in attempts]
+            profile_played = max(0, int(profile.get("played", 0) or 0))
+            summary = {
+                "total_attempts": max(len(attempts), profile_played),
+                "recorded_attempts": len(attempts),
+                "other_activity": max(0, profile_played - len(attempts)),
+                "mini_quizzes": sum(1 for item in attempts if item["type"] == "mini_quiz"),
+                "test_series": sum(1 for item in attempts if item["type"] == "test_series"),
+                "mock_tests": sum(1 for item in attempts if item["type"] == "mock_test"),
+                "live_quizzes": sum(1 for item in attempts if item["type"] == "live_quiz"),
+                "total_questions": total_questions,
+                "questions_attempted": attempted_questions,
+                "correct": correct_total,
+                "incorrect": incorrect_total,
+                "unanswered": unanswered_total,
+                "accuracy": round(100 * correct_total / attempted_questions, 1) if attempted_questions else 0,
+                "average_score": round(sum(percentages) / len(percentages), 1) if percentages else 0,
+                "best_score": round(max(percentages), 1) if percentages else 0,
+                "xp": max(0, int(profile.get("xp", 0) or 0)),
+                "streak": max(0, int(profile.get("streak", 0) or 0)),
+            }
+            self._json(200, {"summary": summary, "attempts": attempts[:100]}); return
         if path == "/api/mock/history":
             with self._db() as db:
                 rows=db.execute("SELECT a.attempt_id,a.test_id,a.submitted_at,a.result_json,t.data AS test_data FROM mock_attempts a LEFT JOIN mock_tests t ON t.test_id=a.test_id WHERE a.uid=? AND a.status='submitted' ORDER BY a.submitted_at DESC LIMIT 50",(uid,)).fetchall()
