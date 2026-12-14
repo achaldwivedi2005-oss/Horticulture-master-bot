@@ -95,8 +95,8 @@ async function submitRegistration(event){
       website:value("website"),studentName:value("studentName"),fatherName:value("fatherName"),email:value("email"),mobile:value("mobile"),whatsapp:value("whatsapp"),
       gender:value("gender"),dateOfBirth:value("dateOfBirth"),courseLevel:value("courseLevel"),courseName:value("courseName"),subject:value("subject"),
       specialization:value("specialization"),yearSemester:value("yearSemester"),institutionType:value("institutionType"),universityName:value("universityName"),
-      collegeName:value("collegeName"),institutionDistrict:value("institutionDistrict"),institutionState:value("institutionState"),addressLine:value("addressLine"),
-      villageCity:value("villageCity"),postOffice:value("postOffice"),tehsilTaluk:value("tehsilTaluk"),district:value("district"),state:value("state"),
+      collegeName:value("collegeName"),institutionDistrict:value("institutionDistrict"),institutionState:value("institutionState"),
+      tehsilTaluk:value("tehsilTaluk"),district:value("district"),state:value("state"),
       pincode:value("pincode"),country:"India",paymentAmount:value("paymentAmount"),paymentMode:value("paymentMode"),transactionReference:value("transactionReference")
     };
     const result = await fn("registration-public",payload);
@@ -162,7 +162,7 @@ function renderRows(){
     '<td>'+esc(r.student_name)+'<small>'+esc(r.email)+'</small><small>'+esc(r.mobile)+'</small></td>'+
     '<td>'+esc(r.course_level)+'<small>'+esc(r.course_name)+'</small><small>'+esc(r.subject||"")+'</small></td>'+
     '<td>'+esc(r.university_name||"")+'<small>'+esc(r.college_name||"")+'</small></td>'+
-    '<td>'+esc(r.district)+', '+esc(r.state)+'<small>'+esc(r.village_city||"")+' '+esc(r.pincode||"")+'</small></td>'+
+    '<td>'+esc(r.district)+', '+esc(r.state)+'<small>'+esc(r.tehsil_taluk||"")+' '+esc(r.pincode||"")+'</small></td>'+
     '<td>'+esc(r.payment_mode||"")+'<small>'+esc(r.transaction_reference||"")+'</small></td>'+
     '<td><span class="status '+esc(r.status)+'">'+esc(r.status.toUpperCase())+'</span></td>'+
     '<td><button class="btn tiny secondary" data-proof="'+esc(r.id)+'">View proof</button></td>'+
@@ -181,7 +181,7 @@ async function viewProof(id){
 }
 function showDetails(id){
   const r=allRows.find(x=>x.id===id); if(!r)return;
-  const details=Object.entries(r).filter(([k])=>k!=="payment_proof_path").map(([k,v])=>'<div><b>'+esc(k.replaceAll("_"," "))+'</b><span>'+esc(v??"")+'</span></div>').join("");
+  const details=Object.entries(r).filter(([k])=>!["payment_proof_path","address_line","village_city","post_office"].includes(k)).map(([k,v])=>'<div><b>'+esc(k.replaceAll("_"," "))+'</b><span>'+esc(v??"")+'</span></div>').join("");
   $("detailContent").innerHTML=details; $("detailsModal").classList.remove("hidden");
 }
 function exportExcel(){
@@ -191,7 +191,7 @@ function exportExcel(){
     "Email":r.email,"Mobile":r.mobile,"WhatsApp":r.whatsapp,"Gender":r.gender,"Date of Birth":r.date_of_birth,
     "Course Level":r.course_level,"Course/Programme":r.course_name,"Subject":r.subject,"Specialization":r.specialization,"Year/Semester":r.year_semester,
     "Institution Type":r.institution_type,"University":r.university_name,"College/Campus":r.college_name,"Institution District":r.institution_district,"Institution State":r.institution_state,
-    "Address":r.address_line,"Village/City":r.village_city,"Post Office":r.post_office,"Tehsil/Taluk":r.tehsil_taluk,"District":r.district,"State":r.state,"PIN":r.pincode,"Country":r.country,
+    "Tehsil/Taluk":r.tehsil_taluk,"District":r.district,"State":r.state,"PIN":r.pincode,"Country":r.country,
     "Payment Amount":r.payment_amount,"Payment Mode":r.payment_mode,"Transaction Reference":r.transaction_reference,"Payment Proof Path (Admin only)":r.payment_proof_path,
     "Status":r.status,"Admin Note":r.admin_note,"Verified At":r.verified_at,"Verified By":r.verified_by
   }));
@@ -225,7 +225,7 @@ else {populateLists();$("startedAt").value=String(Date.now());$("regForm").addEv
 <header class="hero"><div class="hero-inner"><div class="brandmark">🌿</div><div class="brand"><h1>Horticulture Master</h1><p>Student Registration Portal · Agriculture & Horticulture</p></div><div class="hero-tag">Secure student registration</div></div></header>
 <main class="wrap">
 <section id="publicApp">
-<div class="panel intro"><h2>Student Registration Form</h2><p>Apni details dhyan se bharein. Registration ke liye Gmail account se sign in karna zaroori nahi hai. Payment proof ka screenshot/PDF upload karein.</p></div>
+<div class="panel intro"><h2>Student Registration Form</h2><p>Please complete your details carefully. You do not need to sign in with a Gmail or Microsoft account to register. Upload your payment proof as a screenshot or PDF.</p></div>
 <div id="registrationClosed" class="panel hidden"><h2>Registration is currently closed</h2><p class="muted">New registrations are temporarily paused by Admin. Please check again later.</p></div>
 <div id="formError" class="error hidden" role="alert"></div>
 <div id="formSuccess" class="success hidden"><b>Registration submitted successfully.</b><p>Your Registration Number:</p><div id="receiptNo" class="receipt"></div><p class="hint">Please save this number for future reference. Your payment will remain Pending until Admin verifies it.</p></div>
@@ -256,9 +256,6 @@ else {populateLists();$("startedAt").value=String(Date.now());$("regForm").addEv
 </div>
 <div class="section"><span class="step">3</span> Permanent / communication address</div>
 <div class="grid">
-<div class="field full"><label>House / Street / Locality</label><input id="addressLine" maxlength="240" placeholder="House no., street, area, landmark"></div>
-<div class="field"><label>Village / Town / City</label><input id="villageCity" maxlength="100" placeholder="Village, town or city"></div>
-<div class="field"><label>Post office</label><input id="postOffice" maxlength="100" placeholder="Post office name"></div>
 <div class="field"><label>Tehsil / Taluk / Block</label><input id="tehsilTaluk" maxlength="100" placeholder="Tehsil / Taluk / Block"></div>
 <div class="field"><label>District <span class="req">*</span></label><input id="district" required maxlength="80" placeholder="Your district"></div>
 <div class="field"><label>State / Union Territory <span class="req">*</span></label><select id="state" required><option value="">Select state / UT</option></select></div>
