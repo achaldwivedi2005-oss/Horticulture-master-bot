@@ -2307,6 +2307,22 @@ def parse_question(block):
     question = "\n".join(q_lines).strip()
     question = re.sub(r"^(?:q|question|que)?\.?\s*\d+\s*[\.\:\-\)]?\s*", "", question, flags=re.I).strip()
     matching_data = extract_matching_structure(question)
+    # Matching rows can be misclassified as MCQ options when a source file
+    # places List-I/List-II below the question heading. Recover those rows
+    # from the non-mapping options before normalizing the four poll choices.
+    if not matching_data and re.search(r"\bmatch\b", question, re.I):
+        mapping_pattern = re.compile(r"(?:^|[,;]\s*)[A-D]\s*[-:]\s*[1-4](?=\s*(?:[,;]|$))", re.I)
+        mapping_indices = [i for i, option in enumerate(options)
+                           if len(mapping_pattern.findall(str(option))) >= 3]
+        if len(mapping_indices) >= 3:
+            row_text = [str(option) for i, option in enumerate(options) if i not in mapping_indices]
+            recovered = extract_matching_structure("\n".join([question] + row_text))
+            if recovered and recovered.get("matching_rows"):
+                matching_data = recovered
+                if answer_idx in mapping_indices:
+                    answer_idx = mapping_indices.index(answer_idx)
+                options = [options[i] for i in mapping_indices][:4]
+                question = recovered["question"]
     if matching_data:
         question = matching_data["question"]
     question, options, answer_idx = normalize_matching_question(question, options, answer_idx)
@@ -5839,6 +5855,7 @@ async def finish_group(sid, context):
         return
     session["running"] = False
     needs_save = True
+    report_task = None
     await force_remove_session_db(sid)
     try:
         task = session.get("timer_task")
@@ -5861,6 +5878,22 @@ async def finish_group(sid, context):
             system_data["quiz_days"].append(today_ist)
             system_data["quiz_days"].sort()
         valid_days = system_data["quiz_days"]
+
+        # Prepare the complete ranking and participant roster before the
+        # per-user reward/notification loop. Start DOCX generation in a worker
+        # thread now so it runs while post-quiz bookkeeping is completed.
+        ranking = [{
+            "uid": uid, "name": p["name"], "score": p["score"],
+            "correct": p.get("correct", 0), "wrong": p.get("wrong", 0),
+            "fast": p.get("fast_count", 0), "time": p.get("time_taken", 0.0)
+        } for uid, p in players.items()]
+        ranking.sort(key=lambda x: (-x["score"], x["time"]))
+        participant_registry = session.setdefault("participants", {})
+        for participant in ranking:
+            participant_registry.setdefault(str(participant["uid"]), {"name": participant["name"]})
+        participant_count = len(participant_registry) or len(ranking)
+        if system_data.get("feat_ms_word_reports", True):
+            report_task = asyncio.create_task(create_word_report(session, quiz, ranking, context))
 
         for uid, p in players.items():
             uid_str = str(uid)
@@ -5970,17 +6003,6 @@ async def finish_group(sid, context):
         quiz_lb.sort(key=lambda x: x.get("score", 0), reverse=True)
         needs_save = True
 
-        ranking = [{
-            "uid": uid, "name": p["name"], "score": p["score"],
-            "correct": p.get("correct", 0), "wrong": p.get("wrong", 0),
-            "fast": p.get("fast_count", 0), "time": p.get("time_taken", 0.0)
-        } for uid, p in players.items()]
-        ranking.sort(key=lambda x: (-x["score"], x["time"]))
-        participant_registry = session.setdefault("participants", {})
-        for participant in ranking:
-            participant_registry.setdefault(str(participant["uid"]), {"name": participant["name"]})
-        participant_count = len(participant_registry) or len(ranking)
-
         # ---- DETAILED CHAT LEADERBOARD (with options) ----
         mode = system_data.get("default_leaderboard_mode", "top10")
         show_count = 10 if mode == "top10" else (20 if mode == "top20" else len(ranking))
@@ -6039,11 +6061,11 @@ async def finish_group(sid, context):
         logger.error(f"Error during finish_group calculations: {e}")
 
     # Deliver the full report immediately after the final leaderboard.
-    if system_data.get("feat_ms_word_reports", True):
+    if report_task:
         try:
-            await create_word_report(session, quiz, ranking, context)
+            await report_task
         except Exception as e:
-            logger.error(f"Failed to call create_word_report: {e}")
+            logger.error(f"Failed to deliver generated MS Word report: {e}")
     await send_effect(context, session["chat_id"], "quiz_complete")
     await send_effect(context, session["chat_id"], "leaderboard")
     if system_data.get("feat_ms_word_reports", True):
