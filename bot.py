@@ -1671,8 +1671,15 @@ async def access_middleware(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Private non-premium users
     if update.effective_chat and update.effective_chat.type == "private":
         text = (update.message.text or "") if update.message else ""
-        # Always allow these even when guest access is OFF
-        if text.startswith(("/start", "/invite", "/profile", "/quizhistory", "/privacy", "/deletedata", "/clear", "/guestaccess", "/sharephone")) or (update.message and update.message.contact):
+        prime_subscription_request = text.strip().casefold() in {
+            "prime subscription", "prime membership", "buy prime", "subscribe to prime"
+        }
+        prime_subscription_callback = bool(
+            update.callback_query
+            and update.callback_query.data in {"prime_membership", "guest_folder|prime_features"}
+        )
+        # Always allow core account commands and Prime purchase onboarding even when guest access is OFF.
+        if text.startswith(("/start", "/invite", "/profile", "/quizhistory", "/privacy", "/deletedata", "/clear", "/guestaccess", "/sharephone")) or prime_subscription_request or prime_subscription_callback or (update.message and update.message.contact):
             return
         st = creation.get(uid)
         if st and st.get("mode") == "wait_payment_screenshot":
