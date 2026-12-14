@@ -4188,8 +4188,11 @@ async def prime_business_update_handler(update: Update, context: ContextTypes.DE
     if connection:
         if not connection.user or int(connection.user.id) != ADMIN_ID:
             return
-        rights = connection.rights
-        can_reply = bool(getattr(rights, "can_reply", False)) if rights else False
+        # PTB 21.6 exposes can_reply directly; newer Bot API schemas may expose rights.can_reply.
+        rights = getattr(connection, "rights", None)
+        can_reply = bool(getattr(connection, "can_reply", False))
+        if rights is not None:
+            can_reply = bool(getattr(rights, "can_reply", False))
         if connection.is_enabled and can_reply:
             system_data["prime_business_connection_id"] = str(connection.id)
             logger.info("PRIME_BUSINESS: Admin account connection enabled with reply permission")
