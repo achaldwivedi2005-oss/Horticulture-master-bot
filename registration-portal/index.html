@@ -87,7 +87,7 @@ function detectTelegramIdentity(){
   const webUser=tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user;
   const params=new URLSearchParams(location.search);
   const candidate=webUser&&webUser.id!=null?String(webUser.id):(params.get("telegram_id")||params.get("tgid")||"");
-  if(candidate && /^\\d{1,20}$/.test(candidate)){
+  if(candidate && /^[0-9]{1,20}$/.test(candidate)){
     input.value=candidate;
     input.readOnly=true;
     $("telegramIdHint").textContent=webUser&&webUser.id!=null
