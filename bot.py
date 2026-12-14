@@ -11404,6 +11404,7 @@ createEffects();loadHome();
                 "recorded_attempts": len(attempts),
                 "other_activity": max(0, profile_played - len(attempts)),
                 "mini_quizzes": sum(1 for item in attempts if item["type"] == "mini_quiz"),
+                "pyq_practice": sum(1 for item in attempts if item["type"] == "pyq_practice"),
                 "test_series": sum(1 for item in attempts if item["type"] == "test_series"),
                 "mock_tests": sum(1 for item in attempts if item["type"] == "mock_test"),
                 "live_quizzes": sum(1 for item in attempts if item["type"] == "live_quiz"),
