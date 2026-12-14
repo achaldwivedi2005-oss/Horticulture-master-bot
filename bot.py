@@ -155,7 +155,7 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 ADMIN_ID = 5183668353
 ADMIN_USERNAME = "Akash_dwivedii"
-PRIME_PAYMENT_QR_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prime_payment_qr.webp")
+PRIME_PAYMENT_QR_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prime_payment_299.png")
 PRIME_REGISTRATION_URL = "https://horticulture-master-registration.onrender.com"
 PRIME_PAYMENT_AMOUNT = 299          # official admin handle
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
@@ -11715,18 +11715,92 @@ createEffects();loadHome();
             with self._db() as db:
                 db.execute("INSERT INTO miniapp_presence(uid,display_name,username,last_seen) VALUES(?,?,?,?) ON CONFLICT(uid) DO UPDATE SET display_name=excluded.display_name,username=excluded.username,last_seen=excluded.last_seen",(uid,name,username,now))
             plan=str(body.get("plan") or "")
-            offers={"3_month":{"label":"3 Months","price":149,"regular":199,"saving":50},"8_month":{"label":"8 Months","price":299,"regular":399,"saving":100}}
+            offers={"3_month":{"label":"3 Months","price":149,"regular":199,"saving":50,"qr":"prime_payment_149.png"},"8_month":{"label":"8 Months","price":299,"regular":399,"saving":100,"qr":"prime_payment_299.png"}}
             if plan not in offers:
                 self._json(400,{"error":"invalid_prime_plan"}); return
             offer=offers[plan]
-            message="⭐ PRIME MEMBERSHIP INTEREST\nName: "+name+"\nUsername: @"+(username or "not set")+"\nTelegram ID: "+uid+"\nSelected Plan: "+offer["label"]+"\nOffer Price: ₹"+str(offer["price"])+" (Regular ₹"+str(offer["regular"])+", Save ₹"+str(offer["saving"])+")"
+            caption=(
+                "⭐ HORTICULTURE MASTER PRIME\n\n"
+                f"Selected Plan: {offer['label']}\n"
+                f"Payment Amount: ₹{offer['price']}\n\n"
+                "After completing the payment, please send the payment screenshot in this chat.\n"
+                "Once your screenshot is received, the student registration form link will be sent automatically.\n\n"
+                "Admin will verify the payment before activating your Prime Membership."
+            )
+            qr_sent=False
+            qr_error=""
+            qr_path=os.path.join(os.path.dirname(os.path.abspath(__file__)),offer["qr"])
+            try:
+                with open(qr_path,"rb") as qr_file:
+                    qr_bytes=qr_file.read()
+                boundary="----HorticultureMasterPrime"+uuid.uuid4().hex
+                body_bytes=bytearray()
+                def add_multipart_field(field_name,field_value):
+                    body_bytes.extend(("--"+boundary+"\\r\\n").encode("utf-8"))
+                    body_bytes.extend((f'Content-Disposition: form-data; name="{field_name}"\\r\\n\\r\\n').encode("utf-8"))
+                    body_bytes.extend(str(field_value).encode("utf-8"))
+                    body_bytes.extend(b"\\r\\n")
+                add_multipart_field("chat_id",uid)
+                add_multipart_field("caption",caption)
+                body_bytes.extend(("--"+boundary+"\\r\\n").encode("utf-8"))
+                body_bytes.extend(b'Content-Disposition: form-data; name="photo"; filename="prime-payment.png"\\r\\n')
+                body_bytes.extend(b"Content-Type: image/png\\r\\n\\r\\n")
+                body_bytes.extend(qr_bytes)
+                body_bytes.extend(("\\r\\n--"+boundary+"--\\r\\n").encode("utf-8"))
+                photo_request=urllib.request.Request(
+                    "https://api.telegram.org/bot"+self.bot_token+"/sendPhoto",
+                    data=bytes(body_bytes),
+                    headers={"Content-Type":"multipart/form-data; boundary="+boundary},
+                    method="POST",
+                )
+                with urllib.request.urlopen(photo_request,timeout=12) as response:
+                    photo_result=json.loads(response.read().decode("utf-8"))
+                qr_sent=bool(photo_result.get("ok"))
+                if not qr_sent:
+                    qr_error=str(photo_result.get("description") or "Telegram did not accept the QR image.")[:240]
+            except urllib.error.HTTPError as exc:
+                try:
+                    error_body=json.loads(exc.read().decode("utf-8"))
+                    qr_error=str(error_body.get("description") or f"Telegram HTTP {exc.code}")[:240]
+                except Exception:
+                    qr_error=f"Telegram HTTP {exc.code}"
+            except Exception as exc:
+                qr_error=exc.__class__.__name__
+            if qr_sent:
+                try:
+                    creation[int(uid)]={
+                        "mode":"wait_payment_screenshot",
+                        "payment_flow":"upi_qr",
+                        "payment_amount":offer["price"],
+                        "payment_plan":plan,
+                        "started_at":time.time(),
+                    }
+                except Exception as exc:
+                    qr_sent=False
+                    qr_error="Payment screenshot session could not be started."
+                    logger.warning("Prime payment state setup failed: %s",exc.__class__.__name__)
+            message=(
+                "⭐ PRIME SUBSCRIPTION REQUEST\\n"
+                f"Name: {name}\\n"
+                f"Username: @{username or 'not set'}\\n"
+                f"Telegram ID: {uid}\\n"
+                f"Selected Plan: {offer['label']}\\n"
+                f"Offer Price: ₹{offer['price']} (Regular ₹{offer['regular']}, Save ₹{offer['saving']})\\n"
+                f"QR delivered to student: {'YES' if qr_sent else 'NO'}"
+            )
             try:
                 payload=json.dumps({"chat_id":self.admin_id,"text":message},ensure_ascii=False).encode("utf-8")
                 req=urllib.request.Request("https://api.telegram.org/bot"+self.bot_token+"/sendMessage",data=payload,headers={"Content-Type":"application/json"},method="POST")
-                with urllib.request.urlopen(req,timeout=5) as response: notified=response.status==200
+                with urllib.request.urlopen(req,timeout=7) as response: notified=response.status==200
             except Exception as exc:
-                logger.warning("Prime interest admin notification failed: %s",exc.__class__.__name__); notified=False
-            self._json(200,{"received":True,"notified_admin":notified,"uid":uid}); return
+                logger.warning("Prime interest admin notification failed: %s",exc.__class__.__name__)
+                notified=False
+            if qr_sent:
+                self._json(200,{"received":True,"notified_admin":notified,"qr_sent":True,"amount":offer["price"],"plan":plan,"uid":uid})
+            else:
+                logger.warning("Prime QR delivery failed for Telegram ID %s: %s",uid,qr_error or "unknown error")
+                self._json(200,{"received":True,"notified_admin":notified,"qr_sent":False,"amount":offer["price"],"plan":plan,"uid":uid,"message":"Please open the Horticulture Master bot in Telegram, tap Start, then return to the Mini App and select your plan again."})
+            return
         if path == "/api/admin/gallery":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             title=str(body.get("title", "")).strip()[:120]
