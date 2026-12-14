@@ -5855,6 +5855,7 @@ async def finish_group(sid, context):
         return
     session["running"] = False
     needs_save = True
+    report_task = None
     await force_remove_session_db(sid)
     try:
         task = session.get("timer_task")
@@ -5891,7 +5892,6 @@ async def finish_group(sid, context):
         for participant in ranking:
             participant_registry.setdefault(str(participant["uid"]), {"name": participant["name"]})
         participant_count = len(participant_registry) or len(ranking)
-        report_task = None
         if system_data.get("feat_ms_word_reports", True):
             report_task = asyncio.create_task(create_word_report(session, quiz, ranking, context))
 
