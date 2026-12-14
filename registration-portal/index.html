@@ -60,6 +60,7 @@ const fn = async (name, payload) => {
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function populateLists(){
   $("state").innerHTML = '<option value="">Select state / UT</option>' + states.map(s=>'<option>'+esc(s)+'</option>').join("");
+  $("institutionState").innerHTML = '<option value="">Select state / UT</option>' + states.map(s=>'<option>'+esc(s)+'</option>').join("");
   $("institutionList").innerHTML = universities.map(x=>'<option value="'+esc(x)+'"></option>').join("");
   $("collegeList").innerHTML = colleges.map(x=>'<option value="'+esc(x)+'"></option>').join("");
 }
