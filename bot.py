@@ -10415,6 +10415,43 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     except (TypeError, ValueError):
                         continue
 
+            practice_history = profile.get("practice_attempts", [])
+            if isinstance(practice_history, list):
+                for record in practice_history[-200:]:
+                    if not isinstance(record, dict):
+                        continue
+                    try:
+                        source_kind = str(record.get("source_kind") or "mini").lower()
+                        activity_type, activity_label = ("pyq_practice", "PYQ Practice") if source_kind == "pyq" else ("mini_quiz", "Mini Quiz")
+                        correct = int(record.get("correct") or 0)
+                        incorrect = int(record.get("incorrect") or 0)
+                        unanswered = int(record.get("unanswered") or 0)
+                        total = int(record.get("total") or correct + incorrect + unanswered)
+                        stamp = float(record.get("timestamp") or 0)
+                        percentage = float(record.get("percentage") or (100 * correct / total if total else 0))
+                        when = str(record.get("date") or (
+                            datetime.datetime.fromtimestamp(stamp, IST_TZ).strftime("%d %b %Y · %I:%M %p")
+                            if stamp else "Completed"
+                        ))
+                        attempts.append({
+                            "attempt_id": str(record.get("attempt_id") or ("practice-" + str(stamp))),
+                            "title": str(record.get("topic") or activity_label),
+                            "type": activity_type,
+                            "type_label": activity_label,
+                            "category": str(record.get("topic") or activity_label),
+                            "submitted_at": when,
+                            "timestamp": stamp,
+                            "score": float(record.get("score") or 0),
+                            "maximum": float(record.get("maximum") or total),
+                            "percentage": percentage,
+                            "correct": correct,
+                            "incorrect": incorrect,
+                            "unanswered": unanswered,
+                            "total": total,
+                        })
+                    except (TypeError, ValueError):
+                        continue
+
             attempts.sort(key=lambda item: float(item.get("timestamp") or 0), reverse=True)
             correct_total = sum(int(item.get("correct") or 0) for item in attempts)
             incorrect_total = sum(int(item.get("incorrect") or 0) for item in attempts)
@@ -10483,6 +10520,64 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         uid=str(user["id"]); path=urlparse(self.path).path
         try: body=self._body()
         except Exception: self._json(400,{"error":"invalid_json"}); return
+        if path == "/api/practice/attempt":
+            source_kind = str(body.get("source_kind") or "").strip().lower()
+            mode = str(body.get("mode") or "practice").strip().lower()
+            if source_kind not in ("mini", "pyq") or mode not in ("practice", "exam"):
+                self._json(400, {"error": "invalid_practice_attempt"}); return
+            try:
+                total = int(body.get("total") or 0)
+                correct = int(body.get("correct") or 0)
+                incorrect = int(body.get("incorrect") or 0)
+                unanswered = int(body.get("unanswered") or 0)
+                score = float(body.get("score") or 0)
+                maximum = float(body.get("maximum") or 0)
+                percentage = float(body.get("percentage") if body.get("percentage") is not None else (100 * score / maximum if maximum else 0))
+            except (TypeError, ValueError):
+                self._json(400, {"error": "invalid_practice_result"}); return
+            if total < 1 or total > 500 or min(correct, incorrect, unanswered) < 0 or correct + incorrect > total:
+                self._json(400, {"error": "invalid_practice_result"}); return
+            unanswered = max(unanswered, total - correct - incorrect)
+            percentage = max(0.0, min(100.0, percentage))
+            topic = str(body.get("topic") or "Practice").strip()[:180] or "Practice"
+            stamp = int(time.time())
+            when = datetime.datetime.fromtimestamp(stamp, IST_TZ).strftime("%d %b %Y · %I:%M %p")
+            activity_id = "practice-" + uid + "-" + str(stamp) + "-" + str(int(time.time_ns() % 1000000))
+            record = {
+                "attempt_id": activity_id,
+                "source_kind": source_kind,
+                "mode": mode,
+                "topic": topic,
+                "total": total,
+                "correct": correct,
+                "incorrect": incorrect,
+                "unanswered": unanswered,
+                "score": score,
+                "maximum": maximum,
+                "percentage": percentage,
+                "timestamp": stamp,
+                "date": when,
+            }
+            with self._db() as db:
+                row = db.execute("SELECT data FROM users WHERE uid=?", (uid,)).fetchone()
+                try:
+                    profile = json.loads(row["data"] or "{}") if row else {}
+                except Exception:
+                    profile = {}
+                records = profile.get("practice_attempts", [])
+                if not isinstance(records, list):
+                    records = []
+                records.append(record)
+                profile["practice_attempts"] = records[-200:]
+                profile.setdefault("name", str(user.get("first_name") or "Horticulture Learner")[:80])
+                payload = json.dumps(profile, ensure_ascii=False)
+                if row:
+                    db.execute("UPDATE users SET data=? WHERE uid=?", (payload, uid))
+                else:
+                    db.execute("INSERT INTO users(uid,data) VALUES(?,?)", (uid, payload))
+            users_data.setdefault(str(uid), {})["practice_attempts"] = profile["practice_attempts"]
+            needs_save = True
+            self._json(200, {"saved": True, "attempt_id": activity_id}); return
         if path == "/api/admin/ai-settings":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             if isinstance(body.get("category_routes"),dict):
