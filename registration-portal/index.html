@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Horticulture Master | Student Registration</title>
+<meta name="theme-color" content="#123d2c">
+<script type="module">
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.118.0";
+const SUPABASE_URL = "https://bpqravdzbsyfzcnrucij.supabase.co";
+const SUPABASE_KEY = "sb_publishable_t_4Vb-vNWJ4nTMHSnbs5TA_c0zSL5xz";
+const PROJECT_FN = SUPABASE_URL + "/functions/v1/";
+const BUCKET = "hm-registration-payments";
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
+const $ = (id) => document.getElementById(id);
+const adminMode = new URLSearchParams(location.search).get("admin") === "1";
+const states = ["Andhra Pradesh","Arunachal Pradesh","Assam","Bihar","Chhattisgarh","Goa","Gujarat","Haryana","Himachal Pradesh","Jharkhand","Karnataka","Kerala","Madhya Pradesh","Maharashtra","Manipur","Meghalaya","Mizoram","Nagaland","Odisha","Punjab","Rajasthan","Sikkim","Tamil Nadu","Telangana","Tripura","Uttar Pradesh","Uttarakhand","West Bengal","Andaman and Nicobar Islands","Chandigarh","Dadra and Nagar Haveli and Daman and Diu","Delhi","Jammu and Kashmir","Ladakh","Lakshadweep","Puducherry"];
+const universities = [
+"Acharya N. G. Ranga Agricultural University, Guntur, Andhra Pradesh","Dr. Y.S.R. Horticultural University, Venkataramannagudem, Andhra Pradesh","Sri Venkateswara Veterinary University, Tirupati, Andhra Pradesh","Andhra Pradesh Fisheries University, Vijayawada, Andhra Pradesh",
+"Assam Agricultural University, Jorhat, Assam","Assam Veterinary and Fishery University, Guwahati, Assam",
+"Bihar Agricultural University, Sabour, Bihar","Dr. Rajendra Prasad Central Agricultural University, Pusa, Bihar","Bihar Animal Sciences University, Patna, Bihar",
+"Indira Gandhi Krishi Vishwavidyalaya, Raipur, Chhattisgarh","Chhattisgarh Kamdhenu Vishwavidyalaya, Durg, Chhattisgarh","Mahatma Gandhi Udyanikee Evam Vanikee Vishwavidyalaya, Durg, Chhattisgarh",
+"Indian Agricultural Research Institute (ICAR-IARI), New Delhi","Anand Agricultural University, Anand, Gujarat","Junagadh Agricultural University, Junagadh, Gujarat","Sardarkrushinagar Dantiwada Agricultural University, Gujarat","Navsari Agricultural University, Navsari, Gujarat","Kamdhenu University, Gandhinagar, Gujarat","Gujarat Natural Farming Sciences University, Gujarat",
+"Chaudhary Charan Singh Haryana Agricultural University, Hisar, Haryana","Lala Lajpat Rai University of Veterinary and Animal Sciences, Hisar, Haryana","Maharana Pratap Horticultural University, Karnal, Haryana",
+"CSK Himachal Pradesh Krishi Vishvavidyalaya, Palampur, Himachal Pradesh","Dr. Y.S. Parmar University of Horticulture and Forestry, Nauni, Solan, Himachal Pradesh",
+"SKUAST Jammu, Jammu and Kashmir","SKUAST Kashmir, Srinagar, Jammu and Kashmir","Birsa Agricultural University, Ranchi, Jharkhand",
+"University of Agricultural Sciences, Bengaluru, Karnataka","University of Agricultural Sciences, Raichur, Karnataka","University of Agricultural Sciences, Dharwad, Karnataka","University of Horticultural Sciences, Bagalkot, Karnataka","University of Agricultural and Horticultural Sciences, Shivamogga, Karnataka","Karnataka Veterinary, Animal and Fisheries Sciences University, Bidar, Karnataka",
+"Kerala Agricultural University, Thrissur, Kerala","Kerala Veterinary and Animal Sciences University, Wayanad, Kerala","Kerala University of Fisheries and Ocean Studies, Kochi, Kerala",
+"Jawaharlal Nehru Krishi Vishwavidyalaya, Jabalpur, Madhya Pradesh","Rajmata Vijayaraje Scindia Krishi Vishwa Vidyalaya, Gwalior, Madhya Pradesh","Nanaji Deshmukh Veterinary Science University, Jabalpur, Madhya Pradesh",
+"Mahatma Phule Krishi Vidyapeeth, Rahuri, Maharashtra","Dr. Panjabrao Deshmukh Krishi Vidyapeeth, Akola, Maharashtra","Dr. Balasaheb Sawant Konkan Krishi Vidyapeeth, Dapoli, Maharashtra","Vasantrao Naik Marathwada Krishi Vidyapeeth, Parbhani, Maharashtra","Maharashtra Animal and Fisheries Sciences University, Nagpur, Maharashtra",
+"Central Agricultural University, Imphal, Manipur","Nagaland University, Nagaland","Odisha University of Agriculture and Technology, Bhubaneswar, Odisha","Punjab Agricultural University, Ludhiana, Punjab","Guru Angad Dev Veterinary and Animal Sciences University, Ludhiana, Punjab",
+"Agriculture University, Kota, Rajasthan","Maharana Pratap University of Agriculture and Technology, Udaipur, Rajasthan","Swami Keshwanand Rajasthan Agricultural University, Bikaner, Rajasthan","Sri Karan Narendra Agriculture University, Jobner, Rajasthan","Agriculture University, Jodhpur, Rajasthan",
+"Tamil Nadu Agricultural University, Coimbatore, Tamil Nadu","Tamil Nadu Veterinary and Animal Sciences University, Chennai, Tamil Nadu","Tamil Nadu Dr. J. Jayalalithaa Fisheries University, Nagapattinam, Tamil Nadu",
+"Professor Jayashankar Telangana State Agricultural University, Hyderabad, Telangana","Sri Konda Laxman Telangana State Horticultural University, Hyderabad, Telangana","P.V. Narasimha Rao Telangana Veterinary University, Hyderabad, Telangana",
+"Chandra Shekhar Azad University of Agriculture and Technology, Kanpur, Uttar Pradesh","Acharya Narendra Deva University of Agriculture and Technology, Ayodhya, Uttar Pradesh","Sardar Vallabhbhai Patel University of Agriculture and Technology, Meerut, Uttar Pradesh","Banda University of Agriculture and Technology, Banda, Uttar Pradesh","U.P. Pt. Deen Dayal Upadhyaya Veterinary University, Mathura, Uttar Pradesh",
+"G.B. Pant University of Agriculture and Technology, Pantnagar, Uttarakhand","VCSG Uttarakhand University of Horticulture and Forestry, Bharsar, Uttarakhand","Uttar Banga Krishi Viswavidyalaya, Cooch Behar, West Bengal","Bidhan Chandra Krishi Viswavidyalaya, Mohanpur, West Bengal","West Bengal University of Animal and Fishery Sciences, Kolkata, West Bengal",
+"Rani Lakshmi Bai Central Agricultural University, Jhansi, Uttar Pradesh","ICAR-National Dairy Research Institute, Karnal, Haryana","ICAR-Indian Veterinary Research Institute, Izatnagar, Uttar Pradesh","ICAR-Central Institute on Fisheries Education, Mumbai, Maharashtra",
+"Aligarh Muslim University, Aligarh, Uttar Pradesh","Banaras Hindu University, Varanasi, Uttar Pradesh","Visva-Bharati University, Santiniketan, West Bengal"
+];
+const colleges = [
+"College of Agriculture, ANDUAT Kumarganj, Ayodhya","College of Horticulture, ANDUAT Kumarganj, Ayodhya","College of Agriculture, Azamgarh",
+"College of Agriculture, Vellayani, Kerala Agricultural University","College of Agriculture, Padannakkad, Kerala Agricultural University","College of Horticulture, Vellanikkara, Kerala Agricultural University","Kelappaji College of Agricultural Engineering and Technology, Tavanur","College of Forestry, Vellanikkara","College of Agriculture, Ambalavayal, Wayanad",
+"College of Agriculture, RLBCAU, Jhansi","College of Horticulture and Forestry, RLBCAU, Jhansi","College of Agriculture, Rajendranagar, Hyderabad","Agricultural College, Aswaraopet","Agricultural College, Palem","Agricultural College, Warangal","Agricultural College, Jagtial","Agricultural College, Sircilla",
+"College of Agriculture, GKVK, Bengaluru","College of Agriculture, Mandya","College of Agriculture, Hassan","College of Sericulture, Chintamani",
+"College of Horticulture, Mohanpur","College of Horticulture, Chiplima","College of Agriculture, Banda","College of Horticulture, Banda","College of Forestry, Banda",
+"College of Agriculture, Bawal","College of Agriculture, Hisar","College of Horticulture, Anantapur","College of Horticulture, Bagalkot","College of Horticulture, Kolar","College of Horticulture, Mysuru","College of Horticulture, Sirsi","College of Horticulture, Bidar",
+"College of Agriculture, Jabalpur","College of Agriculture, Indore","College of Agriculture, Gwalior","College of Agriculture, Pune","College of Agriculture, Akola","College of Horticulture, Parbhani","College of Agriculture, Dapoli","College of Agriculture, Rahuri",
+"College of Agriculture, Ludhiana","College of Agriculture, Bikaner","College of Agriculture, Udaipur","College of Horticulture, Jaipur","College of Agriculture, Coimbatore","Horticultural College and Research Institute, Periyakulam","Horticultural College and Research Institute, Coimbatore",
+"College of Agriculture, Pantnagar","College of Horticulture, Bharsar","College of Agriculture, Raipur","College of Agriculture, Bhubaneswar","College of Agriculture, Jorhat"
+];
+const fn = async (name, payload) => {
+  const response = await fetch(PROJECT_FN + name, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "apikey": SUPABASE_KEY, "Authorization": "Bearer " + SUPABASE_KEY },
+    body: JSON.stringify(payload)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "Request failed (" + response.status + ")");
+  return data;
+};
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function populateLists(){
+  $("state").innerHTML = '<option value="">Select state / UT</option>' + states.map(s=>'<option>'+esc(s)+'</option>').join("");
+  $("institutionList").innerHTML = universities.map(x=>'<option value="'+esc(x)+'"></option>').join("");
+  $("collegeList").innerHTML = colleges.map(x=>'<option value="'+esc(x)+'"></option>').join("");
+}
+function showAdmin(){
+  $("publicApp").classList.add("hidden"); $("adminApp").classList.remove("hidden");
+  document.title = "Horticulture Master | Admin";
+}
+async function checkOpen(){
+  try {
+    const r = await fn("registration-public", {action:"status"});
+    $("registrationClosed").classList.toggle("hidden", r.registrationOpen);
+    $("regForm").classList.toggle("hidden", !r.registrationOpen);
+  } catch(e) {
+    $("formError").textContent = "Registration status could not be checked. Please refresh or contact Admin.";
+    $("formError").classList.remove("hidden");
+    $("regForm").classList.add("hidden");
+  }
+}
+function value(id){ return $(id).value.trim(); }
+async function submitRegistration(event){
+  event.preventDefault();
+  const button = $("submitBtn"); button.disabled = true; button.textContent = "Submitting…";
+  $("formError").classList.add("hidden"); $("formSuccess").classList.add("hidden");
+  try {
+    const file = $("paymentProof").files[0];
+    if(!file) throw new Error("Please attach your payment screenshot.");
+    const upload = await fn("registration-public", {action:"upload-url",fileName:file.name,contentType:file.type,size:file.size});
+    const {error:uploadError} = await sb.storage.from(BUCKET).uploadToSignedUrl(upload.path,upload.token,file,{contentType:file.type,upsert:false});
+    if(uploadError) throw uploadError;
+    const payload = {
+      action:"submit",registrationId:upload.registrationId,paymentProofPath:upload.path,startedAt:Number($("startedAt").value),
+      website:value("website"),studentName:value("studentName"),fatherName:value("fatherName"),email:value("email"),mobile:value("mobile"),whatsapp:value("whatsapp"),
+      gender:value("gender"),dateOfBirth:value("dateOfBirth"),courseLevel:value("courseLevel"),courseName:value("courseName"),subject:value("subject"),
+      specialization:value("specialization"),yearSemester:value("yearSemester"),institutionType:value("institutionType"),universityName:value("universityName"),
+      collegeName:value("collegeName"),institutionDistrict:value("institutionDistrict"),institutionState:value("institutionState"),addressLine:value("addressLine"),
+      villageCity:value("villageCity"),postOffice:value("postOffice"),tehsilTaluk:value("tehsilTaluk"),district:value("district"),state:value("state"),
+      pincode:value("pincode"),country:"India",paymentAmount:value("paymentAmount"),paymentMode:value("paymentMode"),transactionReference:value("transactionReference")
+    };
+    const result = await fn("registration-public",payload);
+    $("receiptNo").textContent = result.registrationNo;
+    $("formSuccess").classList.remove("hidden");
+    $("regForm").reset(); $("startedAt").value = String(Date.now());
+    window.scrollTo({top:0,behavior:"smooth"});
+  } catch(e) {
+    $("formError").textContent = e.message || "Registration failed. Please try again.";
+    $("formError").classList.remove("hidden");
+  } finally { button.disabled = false; button.textContent = "Submit registration"; }
+}
+let adminEmail = "akashdwivedii.2005@gmail.com", adminPassword = "", allRows = [];
+async function adminCall(action, extra={}) {
+  return fn("registration-admin",{action,email:adminEmail,password:adminPassword,...extra});
+}
+async function adminLogin(event){
+  event.preventDefault();
+  adminEmail = value("adminEmail"); adminPassword = $("adminPassword").value;
+  $("adminError").classList.add("hidden");
+  try {
+    const r = await adminCall("login");
+    $("adminLoginPanel").classList.add("hidden"); $("adminPanel").classList.remove("hidden");
+    $("adminWelcome").textContent = "Signed in as " + adminEmail;
+    setRegistrationToggle(r.registrationOpen);
+    await loadRows();
+  } catch(e) {
+    $("adminError").textContent = e.message || "Admin login failed."; $("adminError").classList.remove("hidden");
+  }
+}
+function setRegistrationToggle(open){
+  $("toggleRegistration").textContent = open ? "Registration is ON — turn OFF" : "Registration is OFF — turn ON";
+  $("toggleRegistration").classList.toggle("danger",open);
+}
+async function toggleRegistration(){
+  const next = $("toggleRegistration").textContent.includes("ON — turn OFF") ? false : true;
+  try { const r=await adminCall("toggle-registration",{open:next}); setRegistrationToggle(r.registrationOpen); }
+  catch(e){ alert(e.message); }
+}
+async function loadRows(){
+  $("recordsBody").innerHTML = '<tr><td colspan="9" class="muted">Loading records…</td></tr>';
+  try {
+    allRows=[]; let page=0, total=0;
+    do {
+      const r=await adminCall("list",{page,pageSize:250});
+      allRows.push(...r.rows); total=r.total; page++;
+      if(page>20) break;
+    } while(allRows.length<total);
+    $("totalCount").textContent=String(total);
+    renderRows();
+  } catch(e) { $("recordsBody").innerHTML='<tr><td colspan="9">'+esc(e.message)+'</td></tr>'; }
+}
+function renderRows(){
+  const term=value("adminSearch").toLowerCase(), filter=value("statusFilter");
+  const rows=allRows.filter(r=>(!filter||r.status===filter) && (!term||[r.registration_no,r.student_name,r.email,r.mobile,r.university_name,r.college_name,r.district,r.state].join(" ").toLowerCase().includes(term)));
+  $("visibleCount").textContent=rows.length+" shown";
+  $("pendingCount").textContent=allRows.filter(r=>r.status==="pending").length;
+  $("verifiedCount").textContent=allRows.filter(r=>r.status==="verified").length;
+  $("rejectedCount").textContent=allRows.filter(r=>r.status==="rejected").length;
+  if(!rows.length){$("recordsBody").innerHTML='<tr><td colspan="9" class="muted">No registrations found.</td></tr>';return;}
+  $("recordsBody").innerHTML=rows.map(r=>'<tr>'+
+    '<td><b>'+esc(r.registration_no)+'</b><small>'+esc(new Date(r.submitted_at).toLocaleString())+'</small></td>'+
+    '<td>'+esc(r.student_name)+'<small>'+esc(r.email)+'</small><small>'+esc(r.mobile)+'</small></td>'+
+    '<td>'+esc(r.course_level)+'<small>'+esc(r.course_name)+'</small><small>'+esc(r.subject||"")+'</small></td>'+
+    '<td>'+esc(r.university_name||"")+'<small>'+esc(r.college_name||"")+'</small></td>'+
+    '<td>'+esc(r.district)+', '+esc(r.state)+'<small>'+esc(r.village_city||"")+' '+esc(r.pincode||"")+'</small></td>'+
+    '<td>'+esc(r.payment_mode||"")+'<small>'+esc(r.transaction_reference||"")+'</small></td>'+
+    '<td><span class="status '+esc(r.status)+'">'+esc(r.status.toUpperCase())+'</span></td>'+
+    '<td><button class="btn tiny secondary" data-proof="'+esc(r.id)+'">View proof</button></td>'+
+    '<td><select data-status="'+esc(r.id)+'"><option value="pending" '+(r.status==="pending"?"selected":"")+'>Pending</option><option value="verified" '+(r.status==="verified"?"selected":"")+'>Verified</option><option value="rejected" '+(r.status==="rejected"?"selected":"")+'>Rejected</option></select><input class="note" id="note-'+esc(r.id)+'" placeholder="Admin note" value="'+esc(r.admin_note||"")+'"><button class="btn tiny" data-save="'+esc(r.id)+'">Save</button><button class="btn tiny secondary" data-detail="'+esc(r.id)+'">Details</button></td>'+
+    '</tr>').join("");
+}
+async function saveStatus(id){
+  const status=document.querySelector('[data-status="'+CSS.escape(id)+'"]').value;
+  const adminNote=$("note-"+id).value;
+  try { await adminCall("update-status",{id,status,adminNote}); const r=allRows.find(x=>x.id===id); if(r){r.status=status;r.admin_note=adminNote;} renderRows(); }
+  catch(e){alert(e.message);}
+}
+async function viewProof(id){
+  try { const r=await adminCall("proof-url",{id}); window.open(r.signedUrl,"_blank","noopener"); }
+  catch(e){alert(e.message);}
+}
+function showDetails(id){
+  const r=allRows.find(x=>x.id===id); if(!r)return;
+  const details=Object.entries(r).filter(([k])=>k!=="payment_proof_path").map(([k,v])=>'<div><b>'+esc(k.replaceAll("_"," "))+'</b><span>'+esc(v??"")+'</span></div>').join("");
+  $("detailContent").innerHTML=details; $("detailsModal").classList.remove("hidden");
+}
+function exportExcel(){
+  if(!allRows.length){alert("No records to export.");return;}
+  const data=allRows.map(r=>({
+    "Registration No":r.registration_no,"Submitted At":r.submitted_at,"Student Name":r.student_name,"Father/Guardian":r.father_name,
+    "Email":r.email,"Mobile":r.mobile,"WhatsApp":r.whatsapp,"Gender":r.gender,"Date of Birth":r.date_of_birth,
+    "Course Level":r.course_level,"Course/Programme":r.course_name,"Subject":r.subject,"Specialization":r.specialization,"Year/Semester":r.year_semester,
+    "Institution Type":r.institution_type,"University":r.university_name,"College/Campus":r.college_name,"Institution District":r.institution_district,"Institution State":r.institution_state,
+    "Address":r.address_line,"Village/City":r.village_city,"Post Office":r.post_office,"Tehsil/Taluk":r.tehsil_taluk,"District":r.district,"State":r.state,"PIN":r.pincode,"Country":r.country,
+    "Payment Amount":r.payment_amount,"Payment Mode":r.payment_mode,"Transaction Reference":r.transaction_reference,"Payment Proof Path (Admin only)":r.payment_proof_path,
+    "Status":r.status,"Admin Note":r.admin_note,"Verified At":r.verified_at,"Verified By":r.verified_by
+  }));
+  if(window.XLSX){const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(data),"Registrations");XLSX.writeFile(wb,"Horticulture_Master_Registrations.xlsx");}
+  else {
+    const headers=Object.keys(data[0]); const csv=[headers,...data.map(x=>headers.map(h=>x[h]??""))].map(row=>row.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(",")).join("\r\n");
+    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}));a.download="Horticulture_Master_Registrations.csv";a.click();URL.revokeObjectURL(a.href);
+  }
+}
+document.addEventListener("click",e=>{
+  const p=e.target.closest("[data-proof]");if(p)viewProof(p.dataset.proof);
+  const s=e.target.closest("[data-save]");if(s)saveStatus(s.dataset.save);
+  const d=e.target.closest("[data-detail]");if(d)showDetails(d.dataset.detail);
+});
+if(adminMode){showAdmin();$("adminLoginForm").addEventListener("submit",adminLogin);$("toggleRegistration").addEventListener("click",toggleRegistration);$("refreshBtn").addEventListener("click",loadRows);$("exportBtn").addEventListener("click",exportExcel);$("adminSearch").addEventListener("input",renderRows);$("statusFilter").addEventListener("change",renderRows);$("closeDetails").addEventListener("click",()=>$("detailsModal").classList.add("hidden"));}
+else {populateLists();$("startedAt").value=String(Date.now());$("regForm").addEventListener("submit",submitRegistration);checkOpen();}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+:root{--green:#123d2c;--green2:#1d5b40;--gold:#c99a36;--ink:#17231d;--muted:#6d7a72;--line:#dce6df;--bg:#f4f7f4;--white:#fff;--red:#a23c34}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:"DM Sans",sans-serif;font-size:15px}.hidden{display:none!important}
+.hero{background:linear-gradient(125deg,#103626,#1f6343);color:white;padding:28px 18px 38px}.hero-inner{max-width:1040px;margin:auto;display:flex;align-items:center;gap:16px}.brandmark{width:54px;height:54px;border:1px solid #d5b15c;border-radius:18px;display:grid;place-items:center;color:#efcf79;font-size:27px;background:#ffffff10}.brand h1{font:800 24px Manrope;margin:0}.brand p{margin:4px 0 0;color:#d4e5d9;font-size:13px}.hero-tag{margin-left:auto;border:1px solid #88a995;padding:8px 12px;border-radius:999px;font-size:12px;color:#e1efe5}
+.wrap{max-width:1040px;margin:-22px auto 50px;padding:0 16px}.panel{background:var(--white);border:1px solid var(--line);border-radius:18px;box-shadow:0 14px 40px #183d2910;padding:24px;margin-bottom:18px}.intro h2{font:800 21px Manrope;margin:0 0 6px}.intro p{color:var(--muted);margin:0;line-height:1.55}.section{font:700 15px Manrope;color:var(--green);display:flex;align-items:center;gap:9px;margin:24px 0 15px;padding-bottom:10px;border-bottom:1px solid var(--line)}.step{width:25px;height:25px;background:#e8f0e9;color:var(--green);border-radius:8px;display:grid;place-items:center;font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px}.field{min-width:0}.field.full{grid-column:1/-1}label{display:block;font-weight:600;font-size:13px;margin:0 0 6px;color:#2b3c32}label .req{color:#b34336}input,select,textarea{width:100%;min-height:44px;border:1px solid #d3ded6;border-radius:10px;padding:10px 12px;font:inherit;color:var(--ink);background:#fff;outline:none}textarea{min-height:84px;resize:vertical}input:focus,select:focus,textarea:focus{border-color:#4b8765;box-shadow:0 0 0 3px #4b876519}.hint{font-size:11px;color:var(--muted);margin:5px 0 0;line-height:1.4}.notice{padding:13px 15px;background:#f5f8f4;border:1px solid #dbe7dc;border-radius:11px;color:#486251;font-size:13px;line-height:1.5}.consent{display:flex;align-items:flex-start;gap:10px;margin:18px 0}.consent input{width:17px;min-height:17px;margin-top:2px}.btn{border:0;border-radius:10px;background:var(--green2);color:#fff;font:700 14px Manrope;padding:12px 18px;cursor:pointer}.btn:hover{filter:brightness(1.06)}.btn:disabled{opacity:.55;cursor:not-allowed}.btn.secondary{background:#edf3ee;color:var(--green)}.btn.danger{background:#f8e9e7;color:#9b342b}.btn.tiny{padding:7px 10px;font:600 11px "DM Sans";margin:3px}.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}.foot{color:#829087;text-align:center;font-size:12px;padding:10px 0 25px}.foot a{color:#416c52;text-decoration:none}.error{padding:12px;border-radius:10px;background:#fff0ed;color:#9a332a;margin:12px 0}.success{padding:15px;border-radius:11px;background:#edf8ef;border:1px solid #cbe7d0;color:#235e34;margin:12px 0}.receipt{font:800 20px Manrope;color:#174b30}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0}.stat{border:1px solid var(--line);border-radius:12px;padding:13px;background:#fbfdfb}.stat small{display:block;color:var(--muted);font-size:11px}.stat b{font:800 22px Manrope;color:var(--green)}.admin-tools{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin:14px 0}.admin-tools input{max-width:270px}.admin-tools select{max-width:170px}.table-wrap{overflow:auto;border:1px solid var(--line);border-radius:12px}table{border-collapse:collapse;width:100%;min-width:1160px;font-size:12px}th,td{padding:11px 10px;border-bottom:1px solid #e7ede8;text-align:left;vertical-align:top}th{background:#f0f5f1;color:#385444;font-weight:700;position:sticky;top:0}td small{display:block;color:var(--muted);margin-top:3px}.status{display:inline-block;border-radius:999px;padding:4px 8px;font-size:10px;font-weight:800}.status.pending{background:#fff5dc;color:#8b6115}.status.verified{background:#e4f5e7;color:#27713b}.status.rejected{background:#ffe9e6;color:#a13830}.note{min-height:32px;padding:6px;width:130px;font-size:11px}.muted{color:var(--muted)}.modal{position:fixed;inset:0;background:#0d1b14a8;display:grid;place-items:center;padding:16px;z-index:20}.modal-card{width:min(700px,100%);max-height:85vh;overflow:auto;background:white;border-radius:16px;padding:20px}.detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.detail-grid div{padding:8px;border-bottom:1px solid #edf1ed}.detail-grid b{display:block;text-transform:capitalize;color:#5b6d61;font-size:11px}.detail-grid span{display:block;overflow-wrap:anywhere;font-size:13px}.hp{position:absolute;left:-10000px}
+@media(max-width:680px){.hero{padding:22px 16px 34px}.hero-inner{align-items:flex-start}.brand h1{font-size:20px}.hero-tag{display:none}.wrap{padding:0 10px}.panel{padding:17px;border-radius:15px}.grid{grid-template-columns:1fr}.field.full{grid-column:auto}.stats{grid-template-columns:repeat(2,1fr)}.actions{align-items:stretch;flex-direction:column}.actions .btn{width:100%}.detail-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="hero"><div class="hero-inner"><div class="brandmark">🌿</div><div class="brand"><h1>Horticulture Master</h1><p>Student Registration Portal · Agriculture & Horticulture</p></div><div class="hero-tag">Secure student registration</div></div></header>
+<main class="wrap">
+<section id="publicApp">
+<div class="panel intro"><h2>Student Registration Form</h2><p>Apni details dhyan se bharein. Registration ke liye Gmail account se sign in karna zaroori nahi hai. Payment proof ka screenshot/PDF upload karein.</p></div>
+<div id="registrationClosed" class="panel hidden"><h2>Registration is currently closed</h2><p class="muted">New registrations are temporarily paused by Admin. Please check again later.</p></div>
+<div id="formError" class="error hidden" role="alert"></div>
+<div id="formSuccess" class="success hidden"><b>Registration submitted successfully.</b><p>Your Registration Number:</p><div id="receiptNo" class="receipt"></div><p class="hint">Please save this number for future reference. Your payment will remain Pending until Admin verifies it.</p></div>
+<form id="regForm" class="panel">
+<input type="hidden" id="startedAt"><div class="hp"><label>Leave this field empty<input id="website" autocomplete="off"></label></div>
+<div class="section"><span class="step">1</span> Personal details</div>
+<div class="grid">
+<div class="field"><label>Student full name <span class="req">*</span></label><input id="studentName" required maxlength="120" autocomplete="name" placeholder="As per college records"></div>
+<div class="field"><label>Father / Guardian name</label><input id="fatherName" maxlength="120" placeholder="Father or guardian full name"></div>
+<div class="field"><label>Email / Gmail <span class="req">*</span></label><input id="email" type="email" required maxlength="180" autocomplete="email" placeholder="name@gmail.com"><p class="hint">No Microsoft/Google login is needed; enter your contact email only.</p></div>
+<div class="field"><label>Mobile number <span class="req">*</span></label><input id="mobile" type="tel" required maxlength="24" autocomplete="tel" placeholder="+91 98765 43210"></div>
+<div class="field"><label>WhatsApp number</label><input id="whatsapp" type="tel" maxlength="24" placeholder="If different from mobile"></div>
+<div class="field"><label>Gender</label><select id="gender"><option value="">Select (optional)</option><option>Female</option><option>Male</option><option>Other</option><option>Prefer not to say</option></select></div>
+<div class="field"><label>Date of birth</label><input id="dateOfBirth" type="date"></div>
+</div>
+<div class="section"><span class="step">2</span> Course & institution details</div>
+<div class="grid">
+<div class="field"><label>Course level <span class="req">*</span></label><select id="courseLevel" required><option value="">Select course level</option><option>Undergraduate (UG)</option><option>Postgraduate (PG)</option><option>Ph.D. / Doctoral</option><option>Diploma</option><option>Certificate</option><option>Other</option></select></div>
+<div class="field"><label>Course / Programme <span class="req">*</span></label><select id="courseName" required><option value="">Select programme</option><option>B.Sc. (Hons.) Agriculture</option><option>B.Sc. (Hons.) Horticulture</option><option>B.Sc. Forestry</option><option>B.Tech. Agricultural Engineering</option><option>M.Sc. Agriculture</option><option>M.Sc. Horticulture</option><option>M.Sc. Forestry</option><option>M.Tech. Agricultural Engineering</option><option>Ph.D. Agriculture</option><option>Ph.D. Horticulture</option><option>Ph.D. Forestry</option><option>Diploma in Agriculture / Horticulture</option><option>Other programme</option></select></div>
+<div class="field"><label>Subject / Faculty</label><select id="subject"><option value="">Select subject</option><option>Agriculture</option><option>Horticulture</option><option>Forestry</option><option>Floriculture & Landscaping</option><option>Fruit Science</option><option>Vegetable Science</option><option>Plantation, Spices, Medicinal & Aromatic Crops</option><option>Agronomy</option><option>Soil Science</option><option>Plant Pathology</option><option>Entomology</option><option>Genetics & Plant Breeding</option><option>Seed Science & Technology</option><option>Plant Physiology</option><option>Agricultural Economics</option><option>Agricultural Extension</option><option>Agri-Business Management</option><option>Agricultural Engineering</option><option>Food Technology</option><option>Sericulture</option><option>Fisheries</option><option>Veterinary & Animal Sciences</option><option>Allied Agricultural Sciences</option><option>Other</option></select></div>
+<div class="field"><label>Specialization</label><input id="specialization" maxlength="120" placeholder="e.g. Fruit Science, Agronomy"></div>
+<div class="field"><label>Year / Semester</label><input id="yearSemester" maxlength="80" placeholder="e.g. 2nd Year / 3rd Semester"></div>
+<div class="field"><label>Institution category</label><select id="institutionType"><option value="">Select category</option><option>State Agricultural University</option><option>Central Agricultural University</option><option>Deemed Agricultural University / ICAR Institute</option><option>Horticulture University</option><option>Forestry University / College</option><option>Government Agricultural College</option><option>Private Agricultural / Horticultural College</option><option>University with Agriculture Faculty</option><option>ICAR Institute / Research Institution</option><option>Other Agriculture / Horticulture Institution</option></select></div>
+<div class="field full"><label>University / Parent institution</label><input id="universityName" list="institutionList" maxlength="180" placeholder="Search/select or type your university"><datalist id="institutionList"></datalist><p class="hint">ICAR-listed agricultural universities, central/deemed universities and universities with agriculture faculties are included. If yours is not listed, type its full name.</p></div>
+<div class="field full"><label>College / Campus / Institute name</label><input id="collegeName" list="collegeList" maxlength="180" placeholder="Enter your college or campus name"><datalist id="collegeList"></datalist><p class="hint">College list includes example constituent agriculture/horticulture colleges; type the exact college name when not listed.</p></div>
+<div class="field"><label>Institution district</label><input id="institutionDistrict" maxlength="80" placeholder="District where college is located"></div>
+<div class="field"><label>Institution state</label><select id="institutionState"><option value="">Select state / UT</option></select></div>
+</div>
+<div class="section"><span class="step">3</span> Permanent / communication address</div>
+<div class="grid">
+<div class="field full"><label>House / Street / Locality</label><input id="addressLine" maxlength="240" placeholder="House no., street, area, landmark"></div>
+<div class="field"><label>Village / Town / City</label><input id="villageCity" maxlength="100" placeholder="Village, town or city"></div>
+<div class="field"><label>Post office</label><input id="postOffice" maxlength="100" placeholder="Post office name"></div>
+<div class="field"><label>Tehsil / Taluk / Block</label><input id="tehsilTaluk" maxlength="100" placeholder="Tehsil / Taluk / Block"></div>
+<div class="field"><label>District <span class="req">*</span></label><input id="district" required maxlength="80" placeholder="Your district"></div>
+<div class="field"><label>State / Union Territory <span class="req">*</span></label><select id="state" required><option value="">Select state / UT</option></select></div>
+<div class="field"><label>PIN code</label><input id="pincode" inputmode="numeric" maxlength="12" placeholder="6 digit PIN code"></div>
+<div class="field"><label>Country</label><input value="India" disabled></div>
+</div>
+<div class="section"><span class="step">4</span> Payment information</div>
+<div class="grid">
+<div class="field"><label>Payment amount (₹)</label><input id="paymentAmount" type="number" min="1" step="0.01" placeholder="Amount paid"></div>
+<div class="field"><label>Payment mode</label><select id="paymentMode"><option value="">Select mode</option><option>UPI</option><option>Bank Transfer / NEFT / IMPS</option><option>Debit / Credit Card</option><option>Cash</option><option>Other</option></select></div>
+<div class="field full"><label>Transaction ID / UTR / Reference number</label><input id="transactionReference" maxlength="120" placeholder="Enter payment reference"></div>
+<div class="field full"><label>Payment screenshot / receipt <span class="req">*</span></label><input id="paymentProof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required><p class="hint">JPG, PNG, WEBP or PDF · Maximum 5 MB. Only Admin can view or download the proof.</p></div>
+</div>
+<div class="notice">Your details and payment proof are collected for Horticulture Master registration. Other students cannot view your registration or payment file. Admin alone can review records and payment proofs.</div>
+<div class="consent"><input type="checkbox" id="consent" required><label for="consent" style="margin:0;font-weight:500">I confirm that the information provided is correct and I consent to its use for registration and payment verification. <span class="req">*</span></label></div>
+<div class="actions"><span class="hint">Fields marked * are required.</span><button class="btn" id="submitBtn" type="submit">Submit registration</button></div>
+</form>
+</section>
+
+<section id="adminApp" class="hidden">
+<div class="panel intro"><h2>Admin Registration Dashboard</h2><p>Private access · Registration and payment records are available only to the Admin.</p></div>
+<div id="adminError" class="error hidden"></div>
+<div id="adminLoginPanel" class="panel">
+<h3 style="font:700 17px Manrope;margin:0 0 14px">Admin sign in</h3>
+<form id="adminLoginForm"><div class="grid">
+<div class="field"><label>Admin Microsoft email</label><input id="adminEmail" type="email" value="akashdwivedii.2005@gmail.com" required autocomplete="username"></div>
+<div class="field"><label>Admin access password</label><input id="adminPassword" type="password" required autocomplete="current-password" placeholder="Enter private Admin password"></div>
+</div><div class="actions"><span class="hint">Do not share the Admin password with students.</span><button class="btn" type="submit">Open Admin dashboard</button></div></form>
+</div>
+<div id="adminPanel" class="panel hidden">
+<div class="actions"><div><h3 style="font:700 18px Manrope;margin:0">Registration records</h3><div id="adminWelcome" class="hint"></div></div><button class="btn secondary" id="toggleRegistration">Registration</button></div>
+<div class="stats">
+<div class="stat"><small>Total registrations</small><b id="totalCount">0</b></div><div class="stat"><small>Pending</small><b id="pendingCount">0</b></div><div class="stat"><small>Verified</small><b id="verifiedCount">0</b></div><div class="stat"><small>Rejected</small><b id="rejectedCount">0</b></div>
+</div>
+<div class="admin-tools"><input id="adminSearch" placeholder="Search name, email, phone, college…"><select id="statusFilter"><option value="">All statuses</option><option value="pending">Pending</option><option value="verified">Verified</option><option value="rejected">Rejected</option></select><button class="btn secondary" id="refreshBtn">Refresh</button><button class="btn" id="exportBtn">Export Excel</button><span class="hint" id="visibleCount"></span></div>
+<div class="notice">Payment proofs open through a private, time-limited link. Exported workbooks contain student contact/address details and proof paths; keep all exports private.</div>
+<div class="table-wrap" style="margin-top:14px"><table><thead><tr><th>Registration</th><th>Student</th><th>Course</th><th>Institution</th><th>Address</th><th>Payment</th><th>Status</th><th>Proof</th><th>Admin actions</th></tr></thead><tbody id="recordsBody"><tr><td colspan="9">Sign in to load records.</td></tr></tbody></table></div>
+</div>
+</section>
+<div class="foot">Horticulture Master · Agriculture & Horticulture Student Registration<br><a href="?admin=1">Admin access</a></div>
+</main>
+<div id="detailsModal" class="modal hidden"><div class="modal-card"><div class="actions"><h3 style="font:700 17px Manrope;margin:0">Complete registration details</h3><button class="btn secondary" id="closeDetails">Close</button></div><div id="detailContent" class="detail-grid"></div></div></div>
+</body></html>
