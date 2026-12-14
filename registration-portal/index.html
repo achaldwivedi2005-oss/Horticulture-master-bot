@@ -13,7 +13,9 @@ const PROJECT_FN = SUPABASE_URL + "/functions/v1/";
 const BUCKET = "hm-registration-payments";
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = (id) => document.getElementById(id);
-const adminMode = new URLSearchParams(location.search).get("admin") === "1";
+const pageParams = new URLSearchParams(location.search);
+const adminMode = pageParams.get("admin") === "1";
+const fromBotPayment = pageParams.get("source") === "bot_payment";
 const states = ["Andhra Pradesh","Arunachal Pradesh","Assam","Bihar","Chhattisgarh","Goa","Gujarat","Haryana","Himachal Pradesh","Jharkhand","Karnataka","Kerala","Madhya Pradesh","Maharashtra","Manipur","Meghalaya","Mizoram","Nagaland","Odisha","Punjab","Rajasthan","Sikkim","Tamil Nadu","Telangana","Tripura","Uttar Pradesh","Uttarakhand","West Bengal","Andaman and Nicobar Islands","Chandigarh","Dadra and Nagar Haveli and Daman and Diu","Delhi","Jammu and Kashmir","Ladakh","Lakshadweep","Puducherry"];
 const universities = [
 "Acharya N. G. Ranga Agricultural University, Guntur, Andhra Pradesh","Dr. Y.S.R. Horticultural University, Venkataramannagudem, Andhra Pradesh","Sri Venkateswara Veterinary University, Tirupati, Andhra Pradesh","Andhra Pradesh Fisheries University, Vijayawada, Andhra Pradesh",
@@ -105,12 +107,18 @@ async function submitRegistration(event){
   $("formError").classList.add("hidden"); $("formSuccess").classList.add("hidden");
   try {
     const file = $("paymentProof").files[0];
-    if(!file) throw new Error("Please attach your payment screenshot.");
-    const upload = await fn("registration-public", {action:"upload-url",fileName:file.name,contentType:file.type,size:file.size});
-    const {error:uploadError} = await sb.storage.from(BUCKET).uploadToSignedUrl(upload.path,upload.token,file,{contentType:file.type,upsert:false});
-    if(uploadError) throw uploadError;
+    let upload = null;
+    if(file){
+      upload = await fn("registration-public", {action:"upload-url",fileName:file.name,contentType:file.type,size:file.size});
+      const {error:uploadError} = await sb.storage.from(BUCKET).uploadToSignedUrl(upload.path,upload.token,file,{contentType:file.type,upsert:false});
+      if(uploadError) throw uploadError;
+    } else if(!fromBotPayment) {
+      throw new Error("Please attach your payment screenshot.");
+    }
     const payload = {
-      action:"submit",registrationId:upload.registrationId,paymentProofPath:upload.path,startedAt:Number($("startedAt").value),
+      action:"submit",registrationId:upload ? upload.registrationId : crypto.randomUUID(),
+      paymentProofPath:upload ? upload.path : "",proofReceivedInTelegram:fromBotPayment,
+      startedAt:Number($("startedAt").value),
       website:value("website"),studentName:value("studentName"),fatherName:value("fatherName"),email:value("email"),mobile:value("mobile"),whatsapp:value("whatsapp"),
       gender:value("gender"),dateOfBirth:value("dateOfBirth"),telegramId:value("telegramId"),courseLevel:value("courseLevel"),courseName:value("courseName"),subject:value("subject"),
       specialization:value("specialization"),yearSemester:value("yearSemester"),institutionType:value("institutionType"),universityName:value("universityName"),
@@ -185,7 +193,7 @@ function renderRows(){
     '<td>'+esc(r.district)+', '+esc(r.state)+'<small>'+esc(r.tehsil_taluk||"")+' '+esc(r.pincode||"")+'</small></td>'+
     '<td>'+esc(r.payment_mode||"")+'<small>'+esc(r.transaction_reference||"")+'</small></td>'+
     '<td><span class="status '+esc(r.status)+'">'+esc(r.status.toUpperCase())+'</span></td>'+
-    '<td><button class="btn tiny secondary" data-proof="'+esc(r.id)+'">View proof</button></td>'+
+    '<td>'+(r.payment_proof_path?'<button class="btn tiny secondary" data-proof="'+esc(r.id)+'">View proof</button>':'<small>Received in Telegram chat</small>')+'</td>'+
     '<td><select data-status="'+esc(r.id)+'"><option value="pending" '+(r.status==="pending"?"selected":"")+'>Pending</option><option value="verified" '+(r.status==="verified"?"selected":"")+'>Verified</option><option value="rejected" '+(r.status==="rejected"?"selected":"")+'>Rejected</option></select><input class="note" id="note-'+esc(r.id)+'" placeholder="Admin note" value="'+esc(r.admin_note||"")+'"><button class="btn tiny" data-save="'+esc(r.id)+'">Save</button><button class="btn tiny secondary" data-detail="'+esc(r.id)+'">Details</button></td>'+
     '</tr>').join("");
 }
@@ -227,7 +235,7 @@ document.addEventListener("click",e=>{
   const d=e.target.closest("[data-detail]");if(d)showDetails(d.dataset.detail);
 });
 if(adminMode){showAdmin();$("adminLoginForm").addEventListener("submit",adminLogin);$("toggleRegistration").addEventListener("click",toggleRegistration);$("refreshBtn").addEventListener("click",loadRows);$("exportBtn").addEventListener("click",exportExcel);$("adminSearch").addEventListener("input",renderRows);$("statusFilter").addEventListener("change",renderRows);$("closeDetails").addEventListener("click",()=>$("detailsModal").classList.add("hidden"));}
-else {populateLists();detectTelegramIdentity();$("startedAt").value=String(Date.now());$("regForm").addEventListener("submit",submitRegistration);checkOpen();}
+else {populateLists();detectTelegramIdentity();$("paymentProof").required=!fromBotPayment;if(fromBotPayment){$("paymentProofRequiredMark").classList.add("hidden");$("paymentProofHint").textContent="Your payment screenshot has already been sent to the Horticulture Master Telegram bot and shared with Admin. You can leave this upload blank.";}$("startedAt").value=String(Date.now());$("regForm").addEventListener("submit",submitRegistration);checkOpen();}
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -288,7 +296,7 @@ else {populateLists();detectTelegramIdentity();$("startedAt").value=String(Date.
 <div class="field"><label>Payment amount (₹)</label><input id="paymentAmount" type="number" min="1" step="0.01" placeholder="Amount paid"></div>
 <div class="field"><label>Payment mode</label><select id="paymentMode"><option value="">Select mode</option><option>UPI</option><option>Bank Transfer / NEFT / IMPS</option><option>Debit / Credit Card</option><option>Other</option></select></div>
 <div class="field full"><label>Transaction ID / UTR / Reference number</label><input id="transactionReference" maxlength="120" placeholder="Enter payment reference"></div>
-<div class="field full"><label>Payment screenshot / receipt <span class="req">*</span></label><input id="paymentProof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required><p class="hint">JPG, PNG, WEBP or PDF · Maximum 5 MB. Only Admin can view or download the proof.</p></div>
+<div class="field full"><label>Payment screenshot / receipt <span class="req" id="paymentProofRequiredMark">*</span></label><input id="paymentProof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf"><p class="hint" id="paymentProofHint">JPG, PNG, WEBP or PDF · Maximum 5 MB. Only Admin can view or download the proof. If you have already sent the screenshot to the Horticulture Master Telegram bot, you do not need to upload it again.</p></div>
 </div>
 <div class="notice">Your details and payment proof are collected for Horticulture Master registration. Other students cannot view your registration or payment file. Admin alone can review records and payment proofs.</div>
 <div class="consent"><input type="checkbox" id="consent" required><label for="consent" style="margin:0;font-weight:500">I confirm that the information provided is correct and I consent to its use for registration and payment verification. <span class="req">*</span></label></div>
