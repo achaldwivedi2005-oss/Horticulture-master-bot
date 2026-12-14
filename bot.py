@@ -2310,13 +2310,13 @@ def parse_question(block):
     # Matching rows can be misclassified as MCQ options when a source file
     # places List-I/List-II below the question heading. Recover those rows
     # from the non-mapping options before normalizing the four poll choices.
-    if not matching_data and re.search(r"\\bmatch\\b", question, re.I):
-        mapping_pattern = re.compile(r"(?:^|[,;]\\s*)[A-D]\\s*[-:]\\s*[1-4](?=\\s*(?:[,;]|$))", re.I)
+    if not matching_data and re.search(r"\bmatch\b", question, re.I):
+        mapping_pattern = re.compile(r"(?:^|[,;]\s*)[A-D]\s*[-:]\s*[1-4](?=\s*(?:[,;]|$))", re.I)
         mapping_indices = [i for i, option in enumerate(options)
                            if len(mapping_pattern.findall(str(option))) >= 3]
         if len(mapping_indices) >= 3:
             row_text = [str(option) for i, option in enumerate(options) if i not in mapping_indices]
-            recovered = extract_matching_structure("\\n".join([question] + row_text))
+            recovered = extract_matching_structure("\n".join([question] + row_text))
             if recovered and recovered.get("matching_rows"):
                 matching_data = recovered
                 if answer_idx in mapping_indices:
