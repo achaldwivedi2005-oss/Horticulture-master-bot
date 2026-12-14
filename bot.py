@@ -10570,13 +10570,18 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     records = []
                 records.append(record)
                 profile["practice_attempts"] = records[-200:]
+                legacy_profile = users_data.get(str(uid)) or {}
+                legacy_played = int(legacy_profile.get("played", 0) or 0) if isinstance(legacy_profile, dict) else 0
+                profile["played"] = max(int(profile.get("played", 0) or 0), legacy_played) + 1
                 profile.setdefault("name", str(user.get("first_name") or "Horticulture Learner")[:80])
                 payload = json.dumps(profile, ensure_ascii=False)
                 if row:
                     db.execute("UPDATE users SET data=? WHERE uid=?", (payload, uid))
                 else:
                     db.execute("INSERT INTO users(uid,data) VALUES(?,?)", (uid, payload))
-            users_data.setdefault(str(uid), {})["practice_attempts"] = profile["practice_attempts"]
+            legacy_target = users_data.setdefault(str(uid), {})
+            legacy_target["practice_attempts"] = profile["practice_attempts"]
+            legacy_target["played"] = profile["played"]
             needs_save = True
             self._json(200, {"saved": True, "attempt_id": activity_id}); return
         if path == "/api/admin/ai-settings":
