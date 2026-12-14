@@ -4,6 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Horticulture Master | Student Registration</title>
 <meta name="theme-color" content="#123d2c">
+<script src="https://telegram.org/js/telegram-web-app.js?65"></script>
 <script type="module">
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.118.0";
 const SUPABASE_URL = "https://bpqravdzbsyfzcnrucij.supabase.co";
@@ -80,6 +81,24 @@ async function checkOpen(){
   }
 }
 function value(id){ return $(id).value.trim(); }
+function detectTelegramIdentity(){
+  const input=$("telegramId");
+  const tg=window.Telegram&&window.Telegram.WebApp;
+  const webUser=tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user;
+  const params=new URLSearchParams(location.search);
+  const candidate=webUser&&webUser.id!=null?String(webUser.id):(params.get("telegram_id")||params.get("tgid")||"");
+  if(candidate && /^\\d{1,20}$/.test(candidate)){
+    input.value=candidate;
+    input.readOnly=true;
+    $("telegramIdHint").textContent=webUser&&webUser.id!=null
+      ? "Telegram ID detected from the Mini App."
+      : "Telegram ID received from the registration link.";
+  }else{
+    input.readOnly=false;
+    $("telegramIdHint").textContent="Auto-detected inside the Horticulture Master Mini App. Otherwise, enter your numeric Telegram User ID.";
+  }
+  if(tg&&typeof tg.ready==="function") tg.ready();
+}
 async function submitRegistration(event){
   event.preventDefault();
   const button = $("submitBtn"); button.disabled = true; button.textContent = "Submitting…";
@@ -93,7 +112,7 @@ async function submitRegistration(event){
     const payload = {
       action:"submit",registrationId:upload.registrationId,paymentProofPath:upload.path,startedAt:Number($("startedAt").value),
       website:value("website"),studentName:value("studentName"),fatherName:value("fatherName"),email:value("email"),mobile:value("mobile"),whatsapp:value("whatsapp"),
-      gender:value("gender"),dateOfBirth:value("dateOfBirth"),courseLevel:value("courseLevel"),courseName:value("courseName"),subject:value("subject"),
+      gender:value("gender"),dateOfBirth:value("dateOfBirth"),telegramId:value("telegramId"),courseLevel:value("courseLevel"),courseName:value("courseName"),subject:value("subject"),
       specialization:value("specialization"),yearSemester:value("yearSemester"),institutionType:value("institutionType"),universityName:value("universityName"),
       collegeName:value("collegeName"),institutionDistrict:value("institutionDistrict"),institutionState:value("institutionState"),
       tehsilTaluk:value("tehsilTaluk"),district:value("district"),state:value("state"),
@@ -102,7 +121,7 @@ async function submitRegistration(event){
     const result = await fn("registration-public",payload);
     $("receiptNo").textContent = result.registrationNo;
     $("formSuccess").classList.remove("hidden");
-    $("regForm").reset(); $("startedAt").value = String(Date.now());
+    $("regForm").reset(); $("startedAt").value = String(Date.now()); detectTelegramIdentity();
     window.scrollTo({top:0,behavior:"smooth"});
   } catch(e) {
     $("formError").textContent = e.message || "Registration failed. Please try again.";
@@ -137,7 +156,7 @@ async function toggleRegistration(){
   catch(e){ alert(e.message); }
 }
 async function loadRows(){
-  $("recordsBody").innerHTML = '<tr><td colspan="9" class="muted">Loading records…</td></tr>';
+  $("recordsBody").innerHTML = '<tr><td colspan="10" class="muted">Loading records…</td></tr>';
   try {
     allRows=[]; let page=0, total=0;
     do {
@@ -147,19 +166,20 @@ async function loadRows(){
     } while(allRows.length<total);
     $("totalCount").textContent=String(total);
     renderRows();
-  } catch(e) { $("recordsBody").innerHTML='<tr><td colspan="9">'+esc(e.message)+'</td></tr>'; }
+  } catch(e) { $("recordsBody").innerHTML='<tr><td colspan="10">'+esc(e.message)+'</td></tr>'; }
 }
 function renderRows(){
   const term=value("adminSearch").toLowerCase(), filter=value("statusFilter");
-  const rows=allRows.filter(r=>(!filter||r.status===filter) && (!term||[r.registration_no,r.student_name,r.email,r.mobile,r.university_name,r.college_name,r.district,r.state].join(" ").toLowerCase().includes(term)));
+  const rows=allRows.filter(r=>(!filter||r.status===filter) && (!term||[r.registration_no,r.student_name,r.telegram_id,r.email,r.mobile,r.university_name,r.college_name,r.district,r.state].join(" ").toLowerCase().includes(term)));
   $("visibleCount").textContent=rows.length+" shown";
   $("pendingCount").textContent=allRows.filter(r=>r.status==="pending").length;
   $("verifiedCount").textContent=allRows.filter(r=>r.status==="verified").length;
   $("rejectedCount").textContent=allRows.filter(r=>r.status==="rejected").length;
-  if(!rows.length){$("recordsBody").innerHTML='<tr><td colspan="9" class="muted">No registrations found.</td></tr>';return;}
+  if(!rows.length){$("recordsBody").innerHTML='<tr><td colspan="10" class="muted">No registrations found.</td></tr>';return;}
   $("recordsBody").innerHTML=rows.map(r=>'<tr>'+
     '<td><b>'+esc(r.registration_no)+'</b><small>'+esc(new Date(r.submitted_at).toLocaleString())+'</small></td>'+
     '<td>'+esc(r.student_name)+'<small>'+esc(r.email)+'</small><small>'+esc(r.mobile)+'</small></td>'+
+    '<td>'+esc(r.telegram_id||"—")+'</td>'+
     '<td>'+esc(r.course_level)+'<small>'+esc(r.course_name)+'</small><small>'+esc(r.subject||"")+'</small></td>'+
     '<td>'+esc(r.university_name||"")+'<small>'+esc(r.college_name||"")+'</small></td>'+
     '<td>'+esc(r.district)+', '+esc(r.state)+'<small>'+esc(r.tehsil_taluk||"")+' '+esc(r.pincode||"")+'</small></td>'+
@@ -188,7 +208,7 @@ function exportExcel(){
   if(!allRows.length){alert("No records to export.");return;}
   const data=allRows.map(r=>({
     "Registration No":r.registration_no,"Submitted At":r.submitted_at,"Student Name":r.student_name,"Father/Guardian":r.father_name,
-    "Email":r.email,"Mobile":r.mobile,"WhatsApp":r.whatsapp,"Gender":r.gender,"Date of Birth":r.date_of_birth,
+    "Email":r.email,"Mobile":r.mobile,"Telegram User ID":r.telegram_id,"WhatsApp":r.whatsapp,"Gender":r.gender,"Date of Birth":r.date_of_birth,
     "Course Level":r.course_level,"Course/Programme":r.course_name,"Subject":r.subject,"Specialization":r.specialization,"Year/Semester":r.year_semester,
     "Institution Type":r.institution_type,"University":r.university_name,"College/Campus":r.college_name,"Institution District":r.institution_district,"Institution State":r.institution_state,
     "Tehsil/Taluk":r.tehsil_taluk,"District":r.district,"State":r.state,"PIN":r.pincode,"Country":r.country,
@@ -207,7 +227,7 @@ document.addEventListener("click",e=>{
   const d=e.target.closest("[data-detail]");if(d)showDetails(d.dataset.detail);
 });
 if(adminMode){showAdmin();$("adminLoginForm").addEventListener("submit",adminLogin);$("toggleRegistration").addEventListener("click",toggleRegistration);$("refreshBtn").addEventListener("click",loadRows);$("exportBtn").addEventListener("click",exportExcel);$("adminSearch").addEventListener("input",renderRows);$("statusFilter").addEventListener("change",renderRows);$("closeDetails").addEventListener("click",()=>$("detailsModal").classList.add("hidden"));}
-else {populateLists();$("startedAt").value=String(Date.now());$("regForm").addEventListener("submit",submitRegistration);checkOpen();}
+else {populateLists();detectTelegramIdentity();$("startedAt").value=String(Date.now());$("regForm").addEventListener("submit",submitRegistration);checkOpen();}
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -238,6 +258,7 @@ else {populateLists();$("startedAt").value=String(Date.now());$("regForm").addEv
 <div class="field"><label>Email / Gmail <span class="req">*</span></label><input id="email" type="email" required maxlength="180" autocomplete="email" placeholder="name@gmail.com"><p class="hint">No Microsoft/Google login is needed; enter your contact email only.</p></div>
 <div class="field"><label>Mobile number <span class="req">*</span></label><input id="mobile" type="tel" required maxlength="24" autocomplete="tel" placeholder="+91 98765 43210"></div>
 <div class="field"><label>WhatsApp number</label><input id="whatsapp" type="tel" maxlength="24" placeholder="If different from mobile"></div>
+<div class="field"><label>Telegram User ID <span class="req">*</span></label><input id="telegramId" required inputmode="numeric" pattern="[0-9]{1,20}" maxlength="20" placeholder="Auto-detected in Mini App"><p class="hint" id="telegramIdHint">Auto-detected inside the Horticulture Master Mini App. Otherwise, enter your numeric Telegram User ID.</p></div>
 <div class="field"><label>Gender</label><select id="gender"><option value="">Select (optional)</option><option>Female</option><option>Male</option><option>Other</option><option>Prefer not to say</option></select></div>
 <div class="field"><label>Date of birth</label><input id="dateOfBirth" type="date"></div>
 </div>
@@ -292,7 +313,7 @@ else {populateLists();$("startedAt").value=String(Date.now());$("regForm").addEv
 </div>
 <div class="admin-tools"><input id="adminSearch" placeholder="Search name, email, phone, college…"><select id="statusFilter"><option value="">All statuses</option><option value="pending">Pending</option><option value="verified">Verified</option><option value="rejected">Rejected</option></select><button class="btn secondary" id="refreshBtn">Refresh</button><button class="btn" id="exportBtn">Export Excel</button><span class="hint" id="visibleCount"></span></div>
 <div class="notice">Payment proofs open through a private, time-limited link. Exported workbooks contain student contact/address details and proof paths; keep all exports private.</div>
-<div class="table-wrap" style="margin-top:14px"><table><thead><tr><th>Registration</th><th>Student</th><th>Course</th><th>Institution</th><th>Address</th><th>Payment</th><th>Status</th><th>Proof</th><th>Admin actions</th></tr></thead><tbody id="recordsBody"><tr><td colspan="9">Sign in to load records.</td></tr></tbody></table></div>
+<div class="table-wrap" style="margin-top:14px"><table><thead><tr><th>Registration</th><th>Student</th><th>Telegram ID</th><th>Course</th><th>Institution</th><th>Address</th><th>Payment</th><th>Status</th><th>Proof</th><th>Admin actions</th></tr></thead><tbody id="recordsBody"><tr><td colspan="10">Sign in to load records.</td></tr></tbody></table></div>
 </div>
 </section>
 <div class="foot">Horticulture Master · Agriculture & Horticulture Student Registration<br><a href="?admin=1">Admin access</a></div>
