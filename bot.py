@@ -379,6 +379,8 @@ system_data = {
     "premium_required": True,
     "guest_access_enabled": True,  # /guestaccess on|off — private chat guest switch
     "qr_file_id": None,
+    "prime_business_connection_id": None,
+    "prime_business_flows": {},
     "gemini_api_key": GEMINI_API_KEY,
     "feat_channel_force": True,
     "feat_revision_mode": True,
@@ -1648,6 +1650,8 @@ async def guestaccess_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def access_middleware(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Lightweight middleware – force channel + guest access switch. No Boss Mode."""
     global needs_save
+    if update.business_connection or update.business_message:
+        return
     if not update.effective_user:
         return
 
@@ -4180,55 +4184,133 @@ async def security_scan_handler(update: Update, context: ContextTypes.DEFAULT_TY
         try: await context.bot.send_message(ADMIN_ID, details + f"\nCould not remove message: {exc.__class__.__name__}", parse_mode="Markdown")
         except Exception: pass
 
-async def start_prime_payment_flow(chat_id, user, context):
-    """Send the UPI QR, start waiting for the payment screenshot, and notify Admin."""
-    uid = int(user.id)
-    creation[uid] = {
-        "mode": "wait_payment_screenshot",
-        "payment_flow": "upi_qr",
-        "payment_amount": PRIME_PAYMENT_AMOUNT,
-        "started_at": time.time(),
-    }
-    caption = (
-        "⭐ HORTICULTURE MASTER PRIME\n\n"
-        f"Scan this QR code to pay ₹{PRIME_PAYMENT_AMOUNT} using UPI.\n\n"
-        "After completing the payment, please send the payment screenshot in this chat.\n"
-        "Once your screenshot is received, the registration form link will be sent automatically.\n\n"
-        "Admin will verify the payment before your Prime Membership is activated."
-    )
-    try:
-        with open(PRIME_PAYMENT_QR_PATH, "rb") as qr_file:
-            await context.bot.send_photo(chat_id=chat_id, photo=qr_file, caption=caption)
-    except Exception as exc:
-        creation.pop(uid, None)
-        logger.exception("Prime payment QR could not be sent: %s", exc)
-        await context.bot.send_message(
-            chat_id,
-            "The Prime payment QR is temporarily unavailable. Please contact Admin and try again later."
-        )
-        return False
+async def prime_business_update_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle Prime QR and registration entirely inside the Admin's Telegram Business chat."""
+    global needs_save, system_data
 
+    connection = update.business_connection
+    if connection:
+        if not connection.user or int(connection.user.id) != ADMIN_ID:
+            return
+        rights = connection.rights
+        can_reply = bool(getattr(rights, "can_reply", False)) if rights else False
+        if connection.is_enabled and can_reply:
+            system_data["prime_business_connection_id"] = str(connection.id)
+            logger.info("PRIME_BUSINESS: Admin account connection enabled with reply permission")
+        else:
+            if str(system_data.get("prime_business_connection_id") or "") == str(connection.id):
+                system_data.pop("prime_business_connection_id", None)
+            logger.warning(
+                "PRIME_BUSINESS: connection disabled or can_reply permission missing; enabled=%s can_reply=%s",
+                bool(connection.is_enabled), can_reply,
+            )
+        needs_save = True
+        await save_db_sync()
+        return
+
+    message = update.business_message
+    if not message or not message.business_connection_id or not message.from_user:
+        return
+    if message.chat.type != "private":
+        return
+
+    connection_id = str(system_data.get("prime_business_connection_id") or "")
+    if not connection_id or str(message.business_connection_id) != connection_id:
+        return
+
+    student = message.from_user
+    uid = int(student.id)
+    if uid == ADMIN_ID or await is_banned(uid):
+        return
+    ensure_user(uid, student.full_name, student.username)
+
+    flows = system_data.setdefault("prime_business_flows", {})
+    uid_key = str(uid)
+    request_text = normalize(message.text or "").casefold()
+    is_prime_request = (
+        "horticulture master prime payment request" in request_text
+        and ("8_month" in request_text or "299" in request_text)
+    )
+
+    if is_prime_request:
+        caption = (
+            "⭐ HORTICULTURE MASTER PRIME\n\n"
+            "Selected Plan: 8 Months\n"
+            "Payment Amount: ₹299\n\n"
+            "After completing the payment, please send the payment screenshot in this chat.\n"
+            "Once your screenshot is received, the student registration form link will be sent automatically.\n\n"
+            "Admin will verify the payment before activating your Prime Membership."
+        )
+        try:
+            with open(PRIME_PAYMENT_QR_PATH, "rb") as qr_file:
+                await context.bot.send_photo(
+                    chat_id=message.chat_id,
+                    photo=qr_file,
+                    caption=caption,
+                    business_connection_id=connection_id,
+                    reply_to_message_id=message.message_id,
+                )
+            flows[uid_key] = {
+                "plan": "8_month",
+                "amount": 299,
+                "chat_id": str(message.chat_id),
+                "connection_id": connection_id,
+                "student_name": student.full_name or "Telegram learner",
+                "username": student.username or "",
+                "started_at": int(time.time()),
+            }
+            needs_save = True
+            await save_db_sync()
+            logger.info("PRIME_BUSINESS: QR sent from Admin account to student_id=%s", uid)
+        except Exception as exc:
+            logger.exception("PRIME_BUSINESS: QR send failed for student_id=%s", uid)
+            try:
+                await context.bot.send_message(
+                    chat_id=message.chat_id,
+                    text="The payment QR could not be sent right now. Please try again or contact Admin.",
+                    business_connection_id=connection_id,
+                    reply_to_message_id=message.message_id,
+                )
+            except Exception:
+                logger.exception("PRIME_BUSINESS: unable to send QR failure notice")
+        return
+
+    flow = flows.get(uid_key)
+    if not flow or str(flow.get("connection_id") or "") != connection_id:
+        return
+
+    is_payment_proof = bool(message.photo) or bool(
+        message.document
+        and (
+            (message.document.mime_type or "").startswith("image/")
+            or message.document.mime_type == "application/pdf"
+        )
+    )
+    if not is_payment_proof:
+        return
+
+    form_url = f"{PRIME_REGISTRATION_URL}/?telegram_id={uid}&source=bot_payment"
     try:
-        username = getattr(user, "username", None)
-        admin_note = (
-            "🟡 PRIME PAYMENT FLOW STARTED\n\n"
-            f"Name: {getattr(user, 'full_name', '') or 'Telegram learner'}\n"
-            f"Telegram ID: {uid}\n"
-            f"Username: @{username or 'Not set'}\n"
-            f"Amount shown on QR: ₹{PRIME_PAYMENT_AMOUNT}\n"
-            "Status: Waiting for payment screenshot."
-        )
-        contact_url = f"https://t.me/{username}" if username else f"tg://user?id={uid}"
         await context.bot.send_message(
-            ADMIN_ID,
-            admin_note,
+            chat_id=message.chat_id,
+            text=(
+                "✅ Payment screenshot received.\n\n"
+                "Please complete your student registration using the button below. "
+                "Your screenshot is already visible in this Admin chat. "
+                "Admin will verify the payment before activating Prime Membership."
+            ),
             reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton("Open Student Chat", url=contact_url)
-            ]])
+                InlineKeyboardButton("📝 Open Student Registration Form", url=form_url)
+            ]]),
+            business_connection_id=connection_id,
+            reply_to_message_id=message.message_id,
         )
-    except Exception as exc:
-        logger.warning("Prime payment start notification to Admin failed: %s", exc.__class__.__name__)
-    return True
+        flows.pop(uid_key, None)
+        needs_save = True
+        await save_db_sync()
+        logger.info("PRIME_BUSINESS: registration form link sent from Admin account to student_id=%s", uid)
+    except Exception:
+        logger.exception("PRIME_BUSINESS: form link send failed for student_id=%s", uid)
 
 
 async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4239,17 +4321,6 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await is_banned(uid):
         return
     message = update.effective_message
-    if (
-        uid != ADMIN_ID
-        and message
-        and update.effective_chat
-        and update.effective_chat.type == "private"
-        and normalize(message.text or "").strip().casefold() in {
-            "prime subscription", "prime membership", "buy prime", "subscribe to prime"
-        }
-    ):
-        await start_prime_payment_flow(message.chat_id, update.effective_user, context)
-        return
     track_msg(uid, message.message_id)
     st = creation.get(uid)
     if not st:
@@ -4658,85 +4729,6 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     pass
     else:
         text = normalize(message.text)
-
-    # Prime payment screenshot: forward the original message to Admin and then send the form link.
-    if st.get("mode") == "wait_payment_screenshot":
-        is_payment_file = bool(message.photo) or bool(
-            message.document
-            and (
-                (message.document.mime_type or "").startswith("image/")
-                or message.document.mime_type == "application/pdf"
-            )
-        )
-        if is_payment_file:
-            form_url = f"{PRIME_REGISTRATION_URL}/?telegram_id={uid}&source=bot_payment"
-            try:
-                try:
-                    await context.bot.forward_message(
-                        chat_id=ADMIN_ID,
-                        from_chat_id=message.chat_id,
-                        message_id=message.message_id,
-                    )
-                except Exception:
-                    if message.photo:
-                        await context.bot.send_photo(
-                            ADMIN_ID, photo=message.photo[-1].file_id,
-                            caption="Payment screenshot from Telegram user " + str(uid),
-                        )
-                    elif message.document:
-                        await context.bot.send_document(
-                            ADMIN_ID, document=message.document.file_id,
-                            caption="Payment proof from Telegram user " + str(uid),
-                        )
-
-                student_name = update.effective_user.full_name or "Telegram learner"
-                username = update.effective_user.username
-                admin_note = (
-                    "💳 PRIME PAYMENT SCREENSHOT RECEIVED\n\n"
-                    f"Name: {student_name}\n"
-                    f"Telegram ID: {uid}\n"
-                    f"Username: @{username or 'Not set'}\n"
-                    f"Registration form: {form_url}\n\n"
-                    "Please review the forwarded screenshot and verify payment manually."
-                )
-                try:
-                    contact_url = f"https://t.me/{username}" if username else f"tg://user?id={uid}"
-                    await context.bot.send_message(
-                        ADMIN_ID,
-                        admin_note,
-                        reply_markup=InlineKeyboardMarkup([[
-                            InlineKeyboardButton("Open Student Chat", url=contact_url),
-                            InlineKeyboardButton("Open Registration", url=form_url),
-                        ]])
-                    )
-                except Exception as admin_notice_error:
-                    logger.warning(
-                        "Prime payment Admin details message failed: %s",
-                        admin_notice_error.__class__.__name__,
-                    )
-
-                creation.pop(uid, None)
-                await message.reply_text(
-                    "✅ Payment screenshot received.\n\n"
-                    "Please complete your student registration using the button below. "
-                    "Admin has also received your screenshot and will verify the payment. "
-                    "Prime Membership will be activated after Admin verification.",
-                    reply_markup=InlineKeyboardMarkup([[
-                        InlineKeyboardButton("📝 Open Student Registration Form", url=form_url)
-                    ]])
-                )
-            except Exception as e:
-                logger.exception("Prime screenshot forwarding failed: %s", e)
-                await message.reply_text(
-                    "❌ I could not forward your screenshot to Admin. Please send it again in this chat."
-                )
-            return
-        else:
-            await message.reply_text(
-                "📸 Please send your payment screenshot as a photo or PDF document. "
-                "The registration form link will be sent automatically after it is received."
-            )
-            return
 
     # custom timer etc. (kept similar to original)
     if st.get("mode") == "wait_custom_timer":
@@ -12913,6 +12905,7 @@ def main():
     app.add_handler(MessageHandler(filters.CONTACT, phone_contact_handler))
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, message_handler))
     app.add_handler(MessageHandler(filters.Document.ALL, security_scan_handler), group=1)
+    app.add_handler(TypeHandler(Update, prime_business_update_handler), group=2)
     app.add_handler(ChatMemberHandler(my_chat_member_handler, ChatMemberHandler.MY_CHAT_MEMBER))
     from telegram.ext import PreCheckoutQueryHandler
     app.add_handler(PreCheckoutQueryHandler(precheckout_handler))
