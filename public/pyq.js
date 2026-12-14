@@ -200,6 +200,7 @@
     var score=correct*session.settings.correctMarks+wrong*session.settings.wrongMarks;
     var maximum=session.questions.length*session.settings.correctMarks;
     session.result={correct:correct,wrong:wrong,unattempted:unattempted,score:score,maximum:maximum,percentage:maximum?score/maximum*100:0,timedOut:timedOut};
+    api("/api/practice/attempt",{source_kind:session.sourceKind==="mini"?"mini":"pyq",mode:session.settings.mode,topic:session.topic,total:session.questions.length,correct:correct,incorrect:wrong,unanswered:unattempted,score:score,maximum:maximum,percentage:session.result.percentage}).then(function(){session.result.saved=true;}).catch(function(error){session.result.saveError=error.message||"Unable to save this attempt.";});
     renderResults();
   }
   function renderResults(){
