@@ -337,21 +337,29 @@ async function exportExcel(){
     workbook.creator="Horticulture Master";
     workbook.created=new Date();
     const sheet=workbook.addWorksheet("Registrations",{
-      views:[{state:"frozen",ySplit:1,topLeftCell:"A2"}],
+      views:[{state:"frozen",ySplit:2,topLeftCell:"A3"}],
       properties:{defaultRowHeight:24}
     });
+    // Prominent report title, followed by a clearly labeled heading for every column.
+    sheet.addRow(["HORTICULTURE MASTER — COMPLETE STUDENT REGISTRATION DETAILS"]);
+    sheet.mergeCells(1,1,1,headers.length);
     sheet.addRow(headers);
     values.forEach(row=>sheet.addRow(row));
     sheet.columns.forEach((column,index)=>{column.width=widths[index];});
-    const header=sheet.getRow(1);
-    header.height=34;
+    const title=sheet.getRow(1);
+    title.height=36;
+    title.getCell(1).font={bold:true,size:16,color:{argb:"FFFFFFFF"}};
+    title.getCell(1).fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF123B2B"}};
+    title.getCell(1).alignment={vertical:"middle",horizontal:"center"};
+    const header=sheet.getRow(2);
+    header.height=42;
     header.eachCell(cell=>{
-      cell.font={bold:true,color:{argb:"FFFFFFFF"}};
-      cell.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF174B36"}};
+      cell.font={bold:true,size:11,color:{argb:"FFFFFFFF"}};
+      cell.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF24734F"}};
       cell.alignment={vertical:"middle",horizontal:"center",wrapText:true,shrinkToFit:false};
       cell.border={bottom:{style:"medium",color:{argb:"FFC99A36"}}};
     });
-    for(let rowNumber=2;rowNumber<=sheet.rowCount;rowNumber++){
+    for(let rowNumber=3;rowNumber<=sheet.rowCount;rowNumber++){
       const row=sheet.getRow(rowNumber);
       let maxLines=1;
       row.eachCell({includeEmpty:true},(cell,columnNumber)=>{
@@ -365,17 +373,18 @@ async function exportExcel(){
       });
       row.height=Math.min(409,Math.max(24,maxLines*16+8));
     }
-    sheet.autoFilter={from:{row:1,column:1},to:{row:1,column:headers.length}};
+    sheet.autoFilter={from:{row:2,column:1},to:{row:2,column:headers.length}};
     const buffer=await workbook.xlsx.writeBuffer();
     const blob=new Blob([buffer],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
     const url=URL.createObjectURL(blob);
     const a=document.createElement("a");a.href=url;a.download="Horticulture_Master_Registrations.xlsx";a.click();
     setTimeout(()=>URL.revokeObjectURL(url),1500);
   }else if(window.XLSX){
-    const ws=XLSX.utils.aoa_to_sheet([headers,...values]);
+    const ws=XLSX.utils.aoa_to_sheet([["HORTICULTURE MASTER — COMPLETE STUDENT REGISTRATION DETAILS"],headers,...values]);
+    ws["!merges"]=[{s:{r:0,c:0},e:{r:0,c:headers.length-1}}];
     ws["!cols"]=widths.map(w=>({wch:w}));
-    ws["!rows"]=[{hpt:34},...values.map(()=>({hpt:28}))];
-    ws["!autofilter"]={ref:ws["!ref"]};
+    ws["!rows"]=[{hpt:36},{hpt:42},...values.map(()=>({hpt:28}))];
+    ws["!autofilter"]={ref:XLSX.utils.encode_range({s:{r:1,c:0},e:{r:1,c:headers.length-1}})};
     const wb=XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb,ws,"Registrations");
     XLSX.writeFile(wb,"Horticulture_Master_Registrations.xlsx");
