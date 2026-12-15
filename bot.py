@@ -10562,6 +10562,48 @@ def _parse_practice_question_text(raw_text):
 
 
 
+ICAR_PYQ_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "icar_phd_jrf_srf")
+_ICAR_PYQ_CATALOG_CACHE = None
+_ICAR_PYQ_TEST_CACHE = {}
+
+
+def load_icar_pyq_catalog():
+    global _ICAR_PYQ_CATALOG_CACHE
+    if _ICAR_PYQ_CATALOG_CACHE is None:
+        catalog_path = os.path.join(ICAR_PYQ_DATA_DIR, "catalog.json")
+        with open(catalog_path, "r", encoding="utf-8") as source_file:
+            catalog = json.load(source_file)
+        if not isinstance(catalog, dict) or not isinstance(catalog.get("tests"), list):
+            raise ValueError("Invalid ICAR Ph.D. JRF/SRF catalog")
+        _ICAR_PYQ_CATALOG_CACHE = catalog
+    return _ICAR_PYQ_CATALOG_CACHE
+
+
+def load_icar_pyq_static_test(test_id):
+    test_id = str(test_id or "").strip()
+    if not test_id.startswith("icar_phd_jrf_srf__"):
+        return None
+    if test_id in _ICAR_PYQ_TEST_CACHE:
+        return _ICAR_PYQ_TEST_CACHE[test_id]
+    catalog = load_icar_pyq_catalog()
+    entry = next((item for item in catalog["tests"] if str(item.get("test_id")) == test_id), None)
+    if not entry:
+        return None
+    filename = os.path.basename(str(entry.get("file") or ""))
+    if not filename.endswith(".json") or filename != entry.get("file"):
+        raise ValueError("Invalid ICAR PYQ catalog filename")
+    path = os.path.join(ICAR_PYQ_DATA_DIR, filename)
+    with open(path, "r", encoding="utf-8") as source_file:
+        test = json.load(source_file)
+    if not isinstance(test, dict) or str(test.get("test_id")) != test_id:
+        raise ValueError("ICAR PYQ static paper identity mismatch")
+    questions = test.get("questions")
+    if not isinstance(questions, list) or len(questions) != int(entry.get("question_count") or 120):
+        raise ValueError("ICAR PYQ static paper question count mismatch")
+    _ICAR_PYQ_TEST_CACHE[test_id] = test
+    return test
+
+
 class MiniAppHandler(BaseHTTPRequestHandler):
     db_path = ""
     bot_token = ""
@@ -11268,6 +11310,14 @@ createEffects();loadHome();
         if not user:
             self._json(401, {"error": "invalid_or_expired_init_data"}); return
         uid = str(user["id"])
+        if path == "/api/icar-pyq/catalog":
+            try:
+                catalog = load_icar_pyq_catalog()
+                self._json(200, catalog)
+            except Exception:
+                logger.exception("ICAR_PYQ_CATALOG_READ_FAILED")
+                self._json(500, {"error": "icar_pyq_catalog_unavailable"})
+            return
         if path == "/api/admin/ai-settings":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             settings=ai_assistant_settings(); providers=[]
@@ -12805,8 +12855,20 @@ createEffects();loadHome();
             test_id=str(body.get("test_id",""))
             with self._db() as db:
                 row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
-                if not row or row["status"] not in ("published","active"): self._json(404,{"error":"test_unavailable"}); return
+            is_static_icar_pyq = False
+            if row:
+                if row["status"] not in ("published","active"):
+                    self._json(404,{"error":"test_unavailable"}); return
                 test=json.loads(row["data"])
+            else:
+                try:
+                    test=load_icar_pyq_static_test(test_id)
+                except Exception:
+                    logger.exception("ICAR_PYQ_STATIC_LOAD_FAILED: %s",test_id)
+                    self._json(500,{"error":"icar_pyq_unavailable"}); return
+                if not test:
+                    self._json(404,{"error":"test_unavailable"}); return
+                is_static_icar_pyq = True
                 now=int(time.time()); scheduled_at=int(test.get("scheduled_open_at") or 0)
                 if scheduled_at>now:
                     open_date=datetime.datetime.fromtimestamp(scheduled_at,datetime.timezone.utc).strftime("%d %b %Y %H:%M UTC")
@@ -12858,7 +12920,7 @@ createEffects();loadHome();
                 now=int(time.time()); attempt=uuid.uuid4().hex
                 deadline=now+duration*60 if duration else 0
                 db.execute("INSERT INTO mock_attempts(attempt_id,test_id,uid,started_at,deadline_at,status,answers_json) VALUES(?,?,?,?,?,'running',?)",(attempt,test_id,uid,str(now),str(deadline),json.dumps({"__settings__":settings},ensure_ascii=False)))
-            private_fields=("correct","answer","answer_key","explanation","book_reference","page_reference","reference_pages","source_title","source_date","source_reference","source_url","source_type","source_mode","source_note")
+            private_fields=("correct","answer","answer_key","explanation","book_reference","page_reference","reference_pages","source_title","source_date","source_url","source_type","source_mode","source_note","source_answer_note")
             safe_questions=[{k:v for k,v in q.items() if k not in private_fields} for q in selected]
             safe=self._with_question_photo_urls(safe_questions, uid)
             self._json(201,{"attempt_id":attempt,"deadline":deadline,"questions":safe,"mode":mode,"question_count":len(selected)}); return
@@ -12875,7 +12937,11 @@ createEffects();loadHome();
                     else:
                         qid=str(body.get("question_id","")); answer=body.get("answer")
                         testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-                        live_questions=json.loads(testrow["data"]).get("questions",[])
+                        if testrow:
+                            live_questions=json.loads(testrow["data"]).get("questions",[])
+                        else:
+                            static_test=load_icar_pyq_static_test(row["test_id"])
+                            live_questions=(static_test or {}).get("questions",[])
                         selected_ids=set(str(x) for x in settings.get("question_ids",[]))
                         valid_ids={str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i):q for i,q in enumerate(live_questions)}
                         if qid not in valid_ids or (selected_ids and qid not in selected_ids) or (answer is not None and not isinstance(answer,(int,list))): self._json(400,{"error":"invalid_answer"}); return
@@ -12886,29 +12952,57 @@ createEffects();loadHome();
                         db.execute("UPDATE mock_attempts SET answers_json=? WHERE attempt_id=?",(json.dumps(saved,ensure_ascii=False),aid))
                         response={"saved":True,"deadline":int(row["deadline_at"])}
                         if settings.get("mode")=="practice":
-                            expected=q.get("correct",0); expected_list=expected if isinstance(expected,list) else [expected]
-                            chosen=answer if isinstance(answer,list) else [answer]; correct=(set(chosen)==set(expected_list))
-                            answer_label=", ".join(chr(65+x) for x in expected if isinstance(x,int) and 0<=x<len(options)) if isinstance(expected,list) else (chr(65+expected) if isinstance(expected,int) and 0<=expected<len(options) else str(expected))
-                            response.update({"correct":correct,"correct_index":expected if isinstance(expected,int) else None,"correct_answer":answer_label,"explanation":q.get("explanation",""),"book_reference":q.get("book_reference",""),"page_reference":q.get("page_reference",""),"reference_pages":q.get("reference_pages",[]),"source_title":q.get("source_title",""),"source_date":q.get("source_date",""),"source_reference":q.get("source_reference") or q.get("source_url",""),"book_title":q.get("book_title") or q.get("book_tag",""),"book_tag":q.get("book_tag") or q.get("book_title",""),"book_author":q.get("book_author",""),"book_edition":q.get("book_edition",""),"chapter_tag":q.get("chapter_tag",""),"format_family":q.get("format_family",""),"sequence_items":q.get("sequence_items",[]),"sequence_direction":q.get("sequence_direction",""),"list1_title":q.get("list1_title","List I"),"list2_title":q.get("list2_title","List II"),"list1":q.get("list1",[]),"list2":q.get("list2",[]),"matching_rows":q.get("matching_rows",[])})
+                            expected=q.get("correct")
+                            is_scored=expected is not None and q.get("is_scored",True) is not False
+                            expected_list=expected if isinstance(expected,list) else ([] if expected is None else [expected])
+                            chosen=answer if isinstance(answer,list) else [answer]
+                            correct=(set(chosen)==set(expected_list)) if is_scored else None
+                            answer_label=", ".join(chr(65+x) for x in expected if isinstance(x,int) and 0<=x<len(options)) if isinstance(expected,list) else (chr(65+expected) if isinstance(expected,int) and 0<=expected<len(options) else ("Not scored — answer key unavailable or question dropped in source" if expected is None else str(expected)))
+                            response.update({"correct":correct,"is_scored":is_scored,"correct_index":expected if isinstance(expected,int) else None,"correct_answer":answer_label,"explanation":q.get("explanation",""),"book_reference":q.get("book_reference",""),"page_reference":q.get("page_reference",""),"reference_pages":q.get("reference_pages",[]),"source_title":q.get("source_title",""),"source_date":q.get("source_date",""),"source_reference":q.get("source_reference") or q.get("source_url",""),"source_question_id":q.get("source_question_id") or q.get("id",""),"source_answer_note":q.get("source_answer_note",""),"book_title":q.get("book_title") or q.get("book_tag",""),"book_tag":q.get("book_tag") or q.get("book_title",""),"book_author":q.get("book_author",""),"book_edition":q.get("book_edition",""),"chapter_tag":q.get("chapter_tag",""),"format_family":q.get("format_family",""),"sequence_items":q.get("sequence_items",[]),"sequence_direction":q.get("sequence_direction",""),"list1_title":q.get("list1_title","List I"),"list2_title":q.get("list2_title","List II"),"list1":q.get("list1",[]),"list2":q.get("list2",[]),"matching_rows":q.get("matching_rows",[])})
                         self._json(200,response); return
                 testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-                test=json.loads(testrow["data"]); all_qs=test.get("questions",[])
+                if testrow:
+                    test=json.loads(testrow["data"])
+                else:
+                    test=load_icar_pyq_static_test(row["test_id"])
+                    if not test:
+                        self._json(404,{"error":"test_unavailable"}); return
+                all_qs=test.get("questions",[])
                 selected_ids=set(str(x) for x in settings.get("question_ids",[]))
                 qs=[q for i,q in enumerate(all_qs) if not selected_ids or str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i) in selected_ids]
                 marking=settings.get("marking") if isinstance(settings.get("marking"),dict) else test.get("marking",{})
-                positive=float(marking.get("correct",1)); negative=float(marking.get("incorrect",0)); correct=attempted=0; answer_review=[]
+                positive=float(marking.get("correct",1)); negative=float(marking.get("incorrect",0))
+                correct=attempted=scored_total=unscored_total=0
+                answer_review=[]
                 for i,q in enumerate(qs):
-                    qid=str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i); ans=answers.get(qid); expected=q.get("correct",0)
-                    expected_list=expected if isinstance(expected,list) else [expected]; chosen=ans if isinstance(ans,list) else ([] if ans is None else [ans])
+                    qid=str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i)
+                    ans=answers.get(qid)
+                    expected=q.get("correct")
+                    source_id=str(q.get("source_question_id") or q.get("id") or qid)
+                    source_reference=str(q.get("source_reference") or ("Horticulture Master, Question ID: "+source_id if source_id else "Horticulture Master"))
+                    base_review={"question":q.get("question") or q.get("text") or "","options":q.get("options",[]),"user_answer":ans,"source_question_id":source_id,"source_reference":source_reference,"source_answer_note":q.get("source_answer_note",""),"format_family":q.get("format_family",""),"list1_title":q.get("list1_title","List I"),"list2_title":q.get("list2_title","List II"),"list1":q.get("list1",[]),"list2":q.get("list2",[]),"matching_rows":q.get("matching_rows",[]),"source_note":q.get("source_note","")}
+                    if expected is None or q.get("is_scored",True) is False:
+                        unscored_total+=1
+                        base_review.update({"is_correct":None,"scoring_status":"unscored","correct_index":None,"correct_answer":"Not scored — answer key unavailable or question dropped in source","explanation":q.get("explanation",""),"book_reference":q.get("book_reference",""),"page_reference":q.get("page_reference",""),"reference_pages":q.get("reference_pages",[])})
+                        answer_review.append(base_review)
+                        continue
+                    scored_total+=1
+                    expected_list=expected if isinstance(expected,list) else [expected]
+                    chosen=ans if isinstance(ans,list) else ([] if ans is None else [ans])
                     ok=(set(chosen)==set(expected_list)) if ans is not None else False
                     if ans is not None:
-                        attempted+=1; correct+=int(ok)
+                        attempted+=1
+                        correct+=int(ok)
                         if not ok:
                             db.execute("INSERT INTO mock_error_bank(error_id,uid,test_id,attempt_id,question_id,question_json,user_answer,correct_answer,created_at) VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,uid,row["test_id"],aid,qid,json.dumps(q,ensure_ascii=False),json.dumps(ans,ensure_ascii=False),json.dumps(expected,ensure_ascii=False),str(int(time.time()))))
                     answer_label=", ".join(chr(65+x) for x in expected if isinstance(x,int) and 0<=x<len(q.get("options",[]))) if isinstance(expected,list) else (chr(65+expected) if isinstance(expected,int) and 0<=expected<len(q.get("options",[])) else str(expected))
-                    answer_review.append({"question":q.get("question") or q.get("text") or "","options":q.get("options",[]),"user_answer":ans,"is_correct":ok,"correct_index":expected if isinstance(expected,int) else None,"correct_answer":answer_label,"explanation":q.get("explanation",""),"book_reference":q.get("book_reference",""),"page_reference":q.get("page_reference",""),"reference_pages":q.get("reference_pages",[]),"source_title":q.get("source_title",""),"source_date":q.get("source_date",""),"source_reference":q.get("source_reference") or q.get("source_url",""),"source_note":q.get("source_note",""),"book_title":q.get("book_title") or q.get("book_tag",""),"book_tag":q.get("book_tag") or q.get("book_title",""),"book_author":q.get("book_author",""),"book_edition":q.get("book_edition",""),"chapter_tag":q.get("chapter_tag",""),"format_family":q.get("format_family",""),"sequence_items":q.get("sequence_items",[]),"sequence_direction":q.get("sequence_direction",""),"list1_title":q.get("list1_title","List I"),"list2_title":q.get("list2_title","List II"),"list1":q.get("list1",[]),"list2":q.get("list2",[]),"matching_rows":q.get("matching_rows",[])})
-                score=correct*positive-(attempted-correct)*negative; now=int(time.time())
-                result={"total":len(qs),"attempted":attempted,"correct":correct,"incorrect":attempted-correct,"unattempted":len(qs)-attempted,"score":score,"maximum":len(qs)*positive,"percentage":(100*score/(len(qs)*positive)) if qs and positive else 0,"time_taken":max(0,now-int(row["started_at"])),"mode":settings.get("mode","exam"),"marking":{"correct":positive,"incorrect":negative},"answer_review":answer_review}
+                    base_review.update({"is_correct":ok,"scoring_status":"scored","correct_index":expected if isinstance(expected,int) else None,"correct_answer":answer_label,"explanation":q.get("explanation",""),"book_reference":q.get("book_reference",""),"page_reference":q.get("page_reference",""),"reference_pages":q.get("reference_pages",[]),"source_title":q.get("source_title",""),"source_date":q.get("source_date",""),"book_title":q.get("book_title") or q.get("book_tag",""),"book_tag":q.get("book_tag") or q.get("book_title",""),"book_author":q.get("book_author",""),"book_edition":q.get("book_edition",""),"chapter_tag":q.get("chapter_tag",""),"sequence_items":q.get("sequence_items",[]),"sequence_direction":q.get("sequence_direction","")})
+                    answer_review.append(base_review)
+                score=correct*positive-(attempted-correct)*negative
+                now=int(time.time())
+                unattempted=max(0,scored_total-attempted)
+                maximum=scored_total*positive
+                result={"total":len(qs),"scored_total":scored_total,"unscored":unscored_total,"attempted":attempted,"correct":correct,"incorrect":attempted-correct,"unattempted":unattempted,"score":score,"maximum":maximum,"percentage":(100*score/maximum) if maximum else 0,"time_taken":max(0,now-int(row["started_at"])),"mode":settings.get("mode","exam"),"marking":{"correct":positive,"incorrect":negative},"answer_review":answer_review}
                 db.execute("UPDATE mock_attempts SET status='submitted',submitted_at=?,result_json=? WHERE attempt_id=? AND status='running'",(str(now),json.dumps(result,ensure_ascii=False),aid))
             self._record_study(uid,user,points=max(0,correct*10-(attempted-correct)*2),played=1)
             self._json(200,{"result":result}); return
