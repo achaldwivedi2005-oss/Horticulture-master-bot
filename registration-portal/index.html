@@ -252,7 +252,7 @@ async function viewProof(id){
     if(path.endsWith(".pdf") || proof.contentType.toLowerCase().includes("pdf")){
       viewer.status.textContent="Opening PDF with your current Admin password…";
       const pdfjs=await getProofPdfJs();
-      const pdf=await pdfjs.getDocument({data:proof.bytes,password:adminPassword}).promise;
+      const pdf=await pdfjs.getDocument({data:proof.bytes}).promise;
       viewer.status.textContent="Payment proof loaded ("+pdf.numPages+" page"+(pdf.numPages===1?"":"s") + ").";
       for(let pageNumber=1;pageNumber<=pdf.numPages;pageNumber++){
         const page=await pdf.getPage(pageNumber);
