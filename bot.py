@@ -5607,11 +5607,10 @@ async def send_group_question(sid, context):
 
 async def group_timer(sid, context, seconds):
     try:
+        # Telegram's poll open_period closes the question at its deadline.
+        # Keep a short 0.5s delivery buffer, then advance without another full
+        # second of idle time so the next question appears promptly.
         await asyncio.sleep(seconds + 0.5)
-        session = group_sessions.get(sid)
-        if not session or not session.get("running"):
-            return
-        await asyncio.sleep(1)
         session = group_sessions.get(sid)
         if not session or not session.get("running"):
             return
