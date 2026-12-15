@@ -350,7 +350,7 @@ async function exportExcel(){
     title.height=36;
     title.getCell(1).font={bold:true,size:16,color:{argb:"FFFFFFFF"}};
     title.getCell(1).fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF123B2B"}};
-    title.getCell(1).alignment={vertical:"middle",horizontal:"center"};
+    title.getCell(1).alignment={vertical:"middle",horizontal:"left",indent:1};
     const header=sheet.getRow(2);
     header.height=42;
     header.eachCell(cell=>{
