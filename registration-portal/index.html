@@ -304,8 +304,14 @@ function showDetails(id){
   const details=Object.entries(r).filter(([k])=>!["payment_proof_path","address_line","village_city","post_office"].includes(k)).map(([k,v])=>'<div><b>'+esc(k.replaceAll("_"," "))+'</b><span>'+esc(v??"")+'</span></div>').join("");
   $("detailContent").innerHTML=details; $("detailsModal").classList.remove("hidden");
 }
-function exportExcel(){
+async function exportExcel(){
   if(!allRows.length){alert("No records to export.");return;}
+  const headers=[
+    "Registration No","Submitted At","Student Name","Father/Guardian","Email","Mobile","Telegram User ID","WhatsApp","Gender","Date of Birth",
+    "Course Level","Course/Programme","Subject","Specialization","Year/Semester","Institution Type","University","College/Campus",
+    "Institution District","Institution State","Tehsil/Taluk","District","State","PIN","Country","Payment Amount","Payment Mode",
+    "Transaction Reference","Payment Proof Path (Admin only)","Status","Admin Note","Verified At","Verified By"
+  ];
   const data=allRows.map(r=>({
     "Registration No":r.registration_no,"Submitted At":r.submitted_at,"Student Name":r.student_name,"Father/Guardian":r.father_name,
     "Email":r.email,"Mobile":r.mobile,"Telegram User ID":r.telegram_id,"WhatsApp":r.whatsapp,"Gender":r.gender,"Date of Birth":r.date_of_birth,
@@ -315,10 +321,66 @@ function exportExcel(){
     "Payment Amount":r.payment_amount,"Payment Mode":r.payment_mode,"Transaction Reference":r.transaction_reference,"Payment Proof Path (Admin only)":r.payment_proof_path,
     "Status":r.status,"Admin Note":r.admin_note,"Verified At":r.verified_at,"Verified By":r.verified_by
   }));
-  if(window.XLSX){const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(data),"Registrations");XLSX.writeFile(wb,"Horticulture_Master_Registrations.xlsx");}
-  else {
-    const headers=Object.keys(data[0]); const csv=[headers,...data.map(x=>headers.map(h=>x[h]??""))].map(row=>row.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(",")).join("\r\n");
-    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}));a.download="Horticulture_Master_Registrations.csv";a.click();URL.revokeObjectURL(a.href);
+  const values=data.map(row=>headers.map(h=>row[h]??""));
+  const preferredWidths={
+    "Registration No":22,"Submitted At":23,"Student Name":24,"Father/Guardian":26,"Email":36,"Mobile":18,
+    "Telegram User ID":20,"WhatsApp":18,"Gender":14,"Date of Birth":16,"Course Level":22,"Course/Programme":30,
+    "Subject":28,"Specialization":30,"Year/Semester":22,"Institution Type":32,"University":42,"College/Campus":42,
+    "Institution District":24,"Institution State":22,"Tehsil/Taluk":24,"District":20,"State":22,"PIN":12,"Country":14,
+    "Payment Amount":18,"Payment Mode":22,"Transaction Reference":32,"Payment Proof Path (Admin only)":48,
+    "Status":14,"Admin Note":42,"Verified At":23,"Verified By":34
+  };
+  const widths=headers.map((header,index)=>{
+    const longest=Math.max(header.length,...values.map(row=>String(row[index]).length));
+    const preferred=preferredWidths[header]||24;
+    return Math.min(52,Math.max(preferred,Math.min(longest+2,52)));
+  });
+  if(window.ExcelJS){
+    const workbook=new ExcelJS.Workbook();
+    workbook.creator="Horticulture Master";
+    workbook.created=new Date();
+    const sheet=workbook.addWorksheet("Registrations",{views:[{state:"frozen",ySplit:1,topLeftCell:"A2"}]});
+    sheet.addRow(headers);
+    values.forEach(row=>sheet.addRow(row));
+    sheet.columns.forEach((column,index)=>{column.width=widths[index];});
+    const header=sheet.getRow(1);
+    header.height=32;
+    header.eachCell(cell=>{
+      cell.font={bold:true,color:{argb:"FFFFFFFF"}};
+      cell.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF174B36"}};
+      cell.alignment={vertical:"middle",horizontal:"center",wrapText:true};
+      cell.border={bottom:{style:"medium",color:{argb:"FFC99A36"}}};
+    });
+    for(let rowNumber=2;rowNumber<=sheet.rowCount;rowNumber++){
+      const row=sheet.getRow(rowNumber);
+      let visualLines=1;
+      row.eachCell({includeEmpty:true},(cell,columnNumber)=>{
+        const width=widths[columnNumber-1]||24;
+        const text=String(cell.value??"");
+        const lineCount=Math.max(1,...text.split(/\\r?\\n/).map(line=>Math.ceil(Math.max(1,line.length)/(width-2))));
+        visualLines=Math.max(visualLines,lineCount);
+        cell.alignment={vertical:"top",wrapText:true};
+        if(rowNumber%2===0) cell.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFF5F8F5"}};
+      });
+      row.height=Math.min(300,Math.max(24,visualLines*15+8));
+    }
+    sheet.autoFilter={from:{row:1,column:1},to:{row:1,column:headers.length}};
+    sheet.eachRow(row=>row.commit?.());
+    const buffer=await workbook.xlsx.writeBuffer();
+    const blob=new Blob([buffer],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement("a");a.href=url;a.download="Horticulture_Master_Registrations.xlsx";a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1500);
+  }else if(window.XLSX){
+    const ws=XLSX.utils.aoa_to_sheet([headers,...values]);
+    ws["!cols"]=widths.map(w=>({wch:w}));
+    ws["!autofilter"]={ref:ws["!ref"]};
+    const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,ws,"Registrations");
+    XLSX.writeFile(wb,"Horticulture_Master_Registrations.xlsx");
+  }else{
+    const csv=[headers,...values].map(row=>row.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")).join("\\r\\n");
+    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\\ufeff"+csv],{type:"text/csv;charset=utf-8"}));a.download="Horticulture_Master_Registrations.csv";a.click();URL.revokeObjectURL(a.href);
   }
 }
 document.addEventListener("click",e=>{
@@ -330,6 +392,7 @@ if(adminMode){showAdmin();$("adminLoginForm").addEventListener("submit",adminLog
 else {populateLists();detectTelegramIdentity();$("paymentProof").required=!fromBotPayment;if(fromBotPayment){$("paymentProofRequiredMark").classList.add("hidden");$("paymentProofHint").textContent="Your payment screenshot has already been sent to the Horticulture Master Telegram bot and shared with Admin. You can leave this upload blank.";}$("startedAt").value=String(Date.now());$("regForm").addEventListener("submit",submitRegistration);checkOpen();}
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
 :root{--green:#123d2c;--green2:#1d5b40;--gold:#c99a36;--ink:#17231d;--muted:#6d7a72;--line:#dce6df;--bg:#f4f7f4;--white:#fff;--red:#a23c34}
