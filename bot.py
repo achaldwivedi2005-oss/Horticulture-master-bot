@@ -366,6 +366,7 @@ IST_TZ = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 
 creation = {}
 group_sessions = {}
+leaderboard_views = {}
 quizzes = {}
 saved_groups = {}
 users_data = {}
@@ -1477,15 +1478,20 @@ async def resume_active_quizzes(context):
 # 🛡️ ACCESS, PREMIUM, CHANNEL, REFERRAL HELPERS
 # =========================================================
 
-async def is_channel_member(context, user_id):
+async def channel_membership_status(context, user_id):
     try:
         member = await context.bot.get_chat_member(chat_id=CHANNEL_USERNAME, user_id=user_id)
         return (
             member.status in ("member", "administrator", "creator")
             or (member.status == "restricted" and bool(getattr(member, "is_member", False)))
         )
-    except Exception:
-        return False
+    except Exception as exc:
+        logger.warning("Channel membership check failed for user %s: %s", user_id, exc)
+        return None
+
+
+async def is_channel_member(context, user_id):
+    return (await channel_membership_status(context, user_id)) is True
 
 async def is_required_group_member(context, user_id):
     try:
@@ -3285,9 +3291,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         in_group = await is_required_group_member(context, uid)
         if not (in_channel and in_group):
             if not in_channel:
-                prompt = "Pehle official channel subscribe karein, phir quiz group join karein."
+                prompt = "Please join the official channel first, then join the quiz group."
             else:
-                prompt = "Channel membership verified. Ab pehle quiz group join karein."
+                prompt = "Channel membership verified. Please join the quiz group next."
             markup = InlineKeyboardMarkup([
                 [InlineKeyboardButton("📢 Join Official Channel", url=CHANNEL_LINK)],
                 [InlineKeyboardButton("💬 Join Quiz Group", url=GROUP_LINK)],
@@ -3461,29 +3467,115 @@ async def unregister_group(update: Update, context: ContextTypes.DEFAULT_TYPE):
         needs_save = True
         await update.effective_message.reply_text("✅ Group unregistered.")
 
+def store_leaderboard_view(view_id, snapshot):
+    now = time.time()
+    for key, saved in list(leaderboard_views.items()):
+        if now - float(saved.get("created", now)) > 21600:
+            leaderboard_views.pop(key, None)
+    while len(leaderboard_views) >= 80:
+        oldest = min(leaderboard_views, key=lambda key: leaderboard_views[key].get("created", 0))
+        leaderboard_views.pop(oldest, None)
+    snapshot["created"] = now
+    leaderboard_views[str(view_id)] = snapshot
+
+
+def render_leaderboard_view(view_id, mode="10", page=0):
+    snapshot = leaderboard_views.get(str(view_id))
+    if not snapshot:
+        return "This leaderboard has expired. Run /rank or complete a new quiz to open a fresh leaderboard.", None
+
+    mode = "all" if str(mode).lower() == "all" else "20" if str(mode) == "20" else "10"
+    rows = snapshot.get("ranking", [])
+    total = len(rows)
+    page_size = 15
+    if mode == "all":
+        pages = max(1, (total + page_size - 1) // page_size)
+        page = max(0, min(int(page or 0), pages - 1))
+        start = page * page_size
+        end = min(total, start + page_size)
+    else:
+        page = 0
+        pages = 1
+        start = 0
+        end = min(total, int(mode))
+
+    lines = list(snapshot.get("header", []))
+    if lines and lines[-1] != "":
+        lines.append("")
+    label = "All Participants" if mode == "all" else f"Top {mode}"
+    lines.append(f"🏆 *LEADERBOARD — {label}*")
+    if mode == "all" and total:
+        lines.append(f"_Showing {start + 1}–{end} of {total} participants · Page {page + 1}/{pages}_")
+    lines.append("")
+
+    for rank, player in enumerate(rows[start:end], start + 1):
+        medal = "🥇" if rank == 1 else "🥈" if rank == 2 else "🥉" if rank == 3 else f"{rank}."
+        name = clean_markdown_name(player.get("name") or "Student")
+        if snapshot.get("kind") == "xp":
+            rank_title = get_user_rank_title(player.get("xp", 0))
+            xp_code = chr(96) + str(f"{player.get('xp', 0):g}") + chr(96)
+            streak_code = chr(96) + str(player.get("streak", 0)) + chr(96)
+            lines.append(f"{medal} *{name}*\n   {escape_markdown(rank_title)} · XP: {xp_code} · 🔥 {streak_code}")
+        else:
+            prime = " ⭐" if player.get("is_prime") else ""
+            lines.append(
+                f"{medal} *{name}*{prime} — *{player.get('score', 0):g} pts*\n"
+                f"   ✅ {player.get('correct', 0)} · ❌ {player.get('wrong', 0)} · ⚡ {player.get('fast', 0)} · ⏱ {format_time(player.get('time', 0))}"
+            )
+        lines.append("")
+
+    if not total:
+        lines.append("No participants are ranked yet.")
+
+    buttons = [[
+        InlineKeyboardButton("Top 10", callback_data=f"lbview|{view_id}|10|0"),
+        InlineKeyboardButton("Top 20", callback_data=f"lbview|{view_id}|20|0"),
+        InlineKeyboardButton("All", callback_data=f"lbview|{view_id}|all|0"),
+    ]]
+    if mode == "all" and pages > 1:
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("← Previous", callback_data=f"lbview|{view_id}|all|{page - 1}"))
+        if page < pages - 1:
+            nav.append(InlineKeyboardButton("Next →", callback_data=f"lbview|{view_id}|all|{page + 1}"))
+        if nav:
+            buttons.append(nav)
+    return "\n".join(lines).strip(), InlineKeyboardMarkup(buttons)
+
+
 async def rank_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = str(update.effective_user.id)
     if await is_banned(update.effective_user.id):
         return
     user = users_data.get(uid, {"xp": 0, "played": 0, "streak": 0, "coins": 0})
-    lb = sorted(users_data.values(), key=lambda x: x.get("xp", 0), reverse=True)
-    text = (
-        f"🌍 *--- Horticulture Master Prime Leaderboard ---*\n\n"
-        f"✨ Your XP: *{user.get('xp', 0):g}*\n"
-        f"🪙 Coins: *{user.get('coins', 0)}*\n"
-        f"📝 Played: *{user.get('played', 0)}*\n"
-        f"🔥 Streak: *{user.get('streak', 0)}*\n\n"
-        f"🏆 *TOP 10 PLAYERS*\n\n"
-    )
-    for i, p in enumerate(lb[:10], 1):
-        medal = "🥇" if i == 1 else "🥈" if i == 2 else "🥉" if i == 3 else "🏅"
-        p_title = get_user_rank_title(p.get('xp', 0))
-        text += f"{medal} *{clean_markdown_name(p.get('name'))}*\n ↳ {p_title} | XP: `{p.get('xp', 0):g}` | 🔥 `{p.get('streak', 0)}`\n\n"
+    lb = [
+        {
+            "uid": str(player_uid),
+            "name": player.get("name") or "Student",
+            "xp": player.get("xp", 0),
+            "streak": player.get("streak", 0),
+        }
+        for player_uid, player in users_data.items()
+        if not player.get("is_blocked")
+    ]
+    lb.sort(key=lambda player: player.get("xp", 0), reverse=True)
+    view_id = f"rank_{uid}_{int(time.time() * 1000)}"
+    header = [
+        "🌍 *Horticulture Master Prime Leaderboard*",
+        "",
+        f"Your XP: *{user.get('xp', 0):g}* · Coins: *{user.get('coins', 0)}*",
+        f"Quizzes played: *{user.get('played', 0)}* · Current streak: *{user.get('streak', 0)}*",
+    ]
+    store_leaderboard_view(view_id, {"kind": "xp", "chat_id": update.effective_chat.id, "header": header, "ranking": lb})
+    mode = str(system_data.get("default_leaderboard_mode", "top10"))
+    mode = "all" if mode == "all" else "20" if mode == "top20" else "10"
+    text, markup = render_leaderboard_view(view_id, mode, 0)
     target = update.callback_query.message if update.callback_query else update.effective_message
     if update.callback_query:
-        await target.edit_text(text, parse_mode="Markdown")
+        await target.edit_text(text, parse_mode="Markdown", reply_markup=markup)
+        await update.callback_query.answer()
     else:
-        msg = await target.reply_text(text, parse_mode="Markdown")
+        msg = await target.reply_text(text, parse_mode="Markdown", reply_markup=markup)
         track_msg(update.effective_user.id, msg.message_id)
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -3783,6 +3875,8 @@ async def finalize_quiz(uid, context, target_message):
         "auto_delete": st["auto_delete"],
         "schedule_time": st.get("schedule_time", "Off"),
         "end_message": st.get("end_message", ""),
+        "quiz_report_enabled": True,
+        "question_bank_enabled": False,
         "difficulty": st.get("difficulty", "mixed"),
         "qtype": st.get("qtype", "mixed"),
         "owner": uid,
@@ -4876,6 +4970,8 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "auto_delete": 0,
             "schedule_time": schedule_str,
             "end_message": "",
+            "quiz_report_enabled": True,
+            "question_bank_enabled": False,
             "owner": uid,
             "created": time.time(),
             "leaderboard": []
@@ -5647,10 +5743,14 @@ async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
         "first_seen": participant_entry.get("first_seen", time.time()),
     })
     if system_data.get("feat_channel_force", True):
-        member_ok = await is_channel_member(context, uid)
+        member_status = await channel_membership_status(context, uid)
         participant_entry["channel_required"] = True
-        participant_entry["channel_member"] = bool(member_ok)
-        participant_entry["eligibility"] = "eligible" if member_ok else "not_verified"
+        participant_entry["channel_member"] = member_status
+        participant_entry["eligibility"] = (
+            "eligible" if member_status is True
+            else "not_verified" if member_status is False
+            else "verification_unavailable"
+        )
     else:
         participant_entry["channel_required"] = False
         participant_entry["channel_member"] = None
@@ -5663,12 +5763,21 @@ async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
         if not participant_entry.get("channel_member"):
             if not participant_entry.get("channel_notice_sent"):
                 try:
+                    if participant_entry.get("eligibility") == "verification_unavailable":
+                        notice = (
+                            "⚠️ *Channel verification is temporarily unavailable.*\n\n"
+                            "Your score will not be ranked until membership can be verified. "
+                            "Please contact the admin; the bot may need channel admin access."
+                        )
+                    else:
+                        notice = (
+                            "⚠️ *Please join our official channel to qualify for the leaderboard.*\n\n"
+                            f"📢 {CHANNEL_LINK}\n\n"
+                            "Your name will remain in the participant report, but your score will be excluded until channel membership is verified."
+                        )
                     await context.bot.send_message(
                         uid,
-                        f"⚠️ *To play Live Quiz, join our official channel first.*\n\n"
-                        f"📢 {CHANNEL_LINK}\n\n"
-                        f"Your name and username are saved in the participant roster. Channel verification is required for the scored leaderboard.\n\n"
-                        f"*Horticulture Master Prime* ⭐",
+                        notice + "\n\n*Horticulture Master Prime* ⭐",
                         parse_mode="Markdown",
                         disable_web_page_preview=True
                     )
@@ -5892,6 +6001,7 @@ async def finish_group(sid, context):
     session["running"] = False
     needs_save = True
     report_task = None
+    question_bank_task = None
     await force_remove_session_db(sid)
     try:
         task = session.get("timer_task")
@@ -5928,8 +6038,10 @@ async def finish_group(sid, context):
         for participant in ranking:
             participant_registry.setdefault(str(participant["uid"]), {"name": participant["name"]})
         participant_count = len(participant_registry) or len(ranking)
-        if system_data.get("feat_ms_word_reports", True):
+        if system_data.get("feat_ms_word_reports", True) and quiz.get("quiz_report_enabled", True):
             report_task = asyncio.create_task(create_word_report(session, quiz, ranking, context))
+        if quiz.get("question_bank_enabled", False):
+            question_bank_task = asyncio.create_task(generate_word_doc(quiz, context, session["chat_id"]))
 
         for uid, p in players.items():
             uid_str = str(uid)
@@ -6039,72 +6151,54 @@ async def finish_group(sid, context):
         quiz_lb.sort(key=lambda x: x.get("score", 0), reverse=True)
         needs_save = True
 
-        # ---- DETAILED CHAT LEADERBOARD (with options) ----
-        mode = system_data.get("default_leaderboard_mode", "top10")
-        show_count = 10 if mode == "top10" else (20 if mode == "top20" else len(ranking))
-        show_count = min(show_count, len(ranking))
+        # ---- LIVE QUIZ LEADERBOARD: Top 10 / Top 20 / All ----
+        for player in ranking:
+            user_profile = users_data.get(str(player.get("uid")), {})
+            prime_record = premium_members.get(str(player.get("uid")), {})
+            player["is_prime"] = bool(user_profile.get("stars_prime") or prime_record.get("status") == "active")
 
-        lines = [
+        leaderboard_header = [
             "🏁 *QUIZ FINISHED!*",
             "",
-            f"✨🌿 *Horticulture Master Prime* ⭐✨",
-            f"📚 *{escape_markdown(quiz.get('subject', 'Uncategorized'))}* - *{escape_markdown(quiz.get('topic', 'General'))}*",
+            "✨🌿 *Horticulture Master Prime* ⭐✨",
+            f"📚 *{escape_markdown(quiz.get('subject', 'Uncategorized'))}* — *{escape_markdown(quiz.get('topic', 'General'))}*",
             f"❓ Questions: *{len(session['questions'])}*",
-            f"⏱ Timer: *{quiz.get('timer', 30)}s* | Marking: *+{quiz.get('mark_correct', 4):g} / {quiz.get('mark_wrong', -1):g}*",
+            f"⏱ Timer: *{quiz.get('timer', 30)}s* · Marking: *+{quiz.get('mark_correct', 4):g} / {quiz.get('mark_wrong', -1):g}*",
             f"👥 Participants: *{participant_count}*",
-            "",
-            f"🏆 *LEADERBOARD (Top {show_count})*",
-            ""
         ]
-        for rank, p in enumerate(ranking[:show_count], 1):
-            medal = "🥇" if rank == 1 else "🥈" if rank == 2 else "🥉" if rank == 3 else f"{rank}."
-            star = ""
-            try:
-                pud = users_data.get(str(p["uid"]), {})
-                if pud.get("stars_prime") or (str(p["uid"]) in premium_members and premium_members[str(p["uid"])].get("status") == "active"):
-                    star = " ⭐"
-            except Exception:
-                pass
-            lines.append(
-                f"{medal} {clean_markdown_name(p['name'])}{star} — *{p['score']:g} pts*\n"
-                f"   ✅{p['correct']} ❌{p['wrong']} ⚡{p['fast']} ⏱{format_time(p['time'])}"
-            )
+        store_leaderboard_view(
+            sid,
+            {"kind": "live", "chat_id": session["chat_id"], "header": leaderboard_header, "ranking": ranking},
+        )
+        default_mode = str(system_data.get("default_leaderboard_mode", "top10"))
+        default_mode = "all" if default_mode == "all" else "20" if default_mode == "top20" else "10"
+        leaderboard_text, leaderboard_markup = render_leaderboard_view(sid, default_mode, 0)
+        await send_with_retry(
+            context,
+            session["chat_id"],
+            text=leaderboard_text,
+            parse_mode="Markdown",
+            reply_markup=leaderboard_markup,
+        )
+
         unverified = [
             (participant_id, item) for participant_id, item in participant_registry.items()
             if isinstance(item, dict)
-            and item.get("eligibility") == "not_verified"
+            and item.get("eligibility") in ("not_verified", "verification_unavailable")
             and str(participant_id) not in {str(x["uid"]) for x in ranking}
         ]
         if unverified:
-            lines.extend(["", "📢 *CHANNEL NOT VERIFIED — NOT RANKED*"])
+            notice_lines = ["📢 *CHANNEL MEMBERSHIP — NOT RANKED*"]
             for participant_id, item in unverified:
                 display_name = clean_markdown_name(item.get("name") or "Telegram user")
                 username = str(item.get("username") or "").strip().lstrip("@")
                 username_text = f" (@{escape_markdown(username)})" if username else ""
-                lines.append(f"• {display_name}{username_text} — _Channel subscribe/verification नहीं मिली; score leaderboard में शामिल नहीं है._")
-        lines.append("")
-        lines.append("📄 Full detailed report (with all participants, marking, times) is in the MS Word file below.")
-        lines.append("")
-        lines.append("✨ *Horticulture Master Prime* ⭐")
-        lines.append("_Conducted by Horticulture Master Team_")
-
-        await send_with_retry(context, session["chat_id"], text="\n".join(lines), parse_mode="Markdown")
-
-        # buttons for more views
-        if len(ranking) > 10:
-            kb = InlineKeyboardMarkup([
-                [
-                    InlineKeyboardButton("Top 10", callback_data=f"lbview|{sid}|10"),
-                    InlineKeyboardButton("Top 20", callback_data=f"lbview|{sid}|20"),
-                    InlineKeyboardButton("All", callback_data=f"lbview|{sid}|all")
-                ]
-            ])
-            # store ranking temporarily is hard; just inform
-            await context.bot.send_message(
-                session["chat_id"],
-                "Want different ranking view? (Admin can change default in Admin Control)",
-                reply_markup=kb
-            )
+                if item.get("eligibility") == "verification_unavailable":
+                    reason = "Channel membership could not be verified; score excluded."
+                else:
+                    reason = "Not subscribed to the official channel; score excluded."
+                notice_lines.append(f"• {display_name}{username_text} — _{reason}_")
+            await send_with_retry(context, session["chat_id"], text="\n".join(notice_lines), parse_mode="Markdown")
 
     except Exception as e:
         logger.error(f"Error during finish_group calculations: {e}")
@@ -6115,9 +6209,14 @@ async def finish_group(sid, context):
             await report_task
         except Exception as e:
             logger.error(f"Failed to deliver generated MS Word report: {e}")
+    if question_bank_task:
+        try:
+            await question_bank_task
+        except Exception as e:
+            logger.error(f"Failed to deliver separate Question Bank: {e}")
     await send_effect(context, session["chat_id"], "quiz_complete")
     await send_effect(context, session["chat_id"], "leaderboard")
-    if system_data.get("feat_ms_word_reports", True):
+    if system_data.get("feat_ms_word_reports", True) and quiz.get("quiz_report_enabled", True):
         await send_effect(context, session["chat_id"], "report_card")
 
     try:
@@ -6354,13 +6453,15 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
                 username = str(profile.get("username") or "").strip()
                 eligibility = profile.get("eligibility")
                 if eligibility == "not_verified":
-                    verification = "Not subscribed / not verified — not ranked"
+                    verification = "Not subscribed to the official channel — not ranked"
+                elif eligibility == "verification_unavailable":
+                    verification = "Channel membership could not be verified — not ranked"
                 elif profile.get("channel_required") is False:
-                    verification = "Channel force OFF — eligible"
+                    verification = "Channel requirement OFF — eligible"
                 elif eligibility == "eligible":
-                    verification = "Subscribed / channel verified"
+                    verification = "Subscribed to the official channel — verified"
                 else:
-                    verification = "Not recorded"
+                    verification = "Verification not recorded"
                 values = [f"{index}. {profile['name']}", ("@" + username.lstrip("@")) if username else "Not available", verification]
                 for cell, value in zip(cells, values):
                     cell.text = value
@@ -6398,46 +6499,8 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
                 if rank % 2 == 0:
                     set_cell_background(cells[i], "F5F5F5")
 
-        doc.add_page_break()
-        doc.add_heading("QUESTION-WISE REVIEW", level=1)
-        for question_index, question in enumerate(session_questions, 1):
-            title_para = doc.add_paragraph()
-            title_run = title_para.add_run(f"Q{question_index}. ")
-            title_run.bold = True
-            title_run.font.color.rgb = RGBColor(0, 100, 0)
-            title_para.add_run(str(question.get("question") or "Question"))
-            matching_rows = question.get("matching_rows") or []
-            if isinstance(matching_rows, list) and matching_rows:
-                match_table = doc.add_table(rows=1, cols=2)
-                match_table.style = "Light Shading Accent 1"
-                headers = [
-                    str(question.get("list1_title") or "List I"),
-                    str(question.get("list2_title") or "List II"),
-                ]
-                for cell, label in zip(match_table.rows[0].cells, headers):
-                    cell.text = label
-                    set_cell_background(cell, "DCEBDD")
-                    for run in cell.paragraphs[0].runs:
-                        run.bold = True
-                for row_data in matching_rows:
-                    cells = match_table.add_row().cells
-                    left_marker = str(row_data.get("left_marker") or "")
-                    right_marker = str(row_data.get("right_marker") or "")
-                    cells[0].text = (left_marker + ". " if left_marker else "") + str(row_data.get("left") or row_data.get("list1") or "")
-                    cells[1].text = (right_marker + ". " if right_marker else "") + str(row_data.get("right") or row_data.get("list2") or "")
-            for option_index, option in enumerate(question.get("options") or []):
-                option_para = doc.add_paragraph()
-                option_run = option_para.add_run(f"{chr(65 + option_index)}) {option}")
-                if option_index == int(question.get("correct", -1)):
-                    option_run.bold = True
-                    option_run.font.color.rgb = RGBColor(0, 100, 0)
-            explanation = str(question.get("explanation") or "").strip()
-            if explanation:
-                explanation_para = doc.add_paragraph()
-                explanation_run = explanation_para.add_run("Explanation: " + explanation)
-                explanation_run.italic = True
-                explanation_run.font.color.rgb = RGBColor(100, 100, 100)
-            doc.add_paragraph()
+        # Keep question content out of the quiz report. Question banks are delivered
+        # separately only when the quiz's Question Bank setting is enabled.
 
         doc.add_paragraph()
         footer_table = doc.add_table(rows=1, cols=3)
@@ -7157,6 +7220,8 @@ async def generate_ai_quiz(uid, topic, count, context, chat_id, config=None):
             "auto_delete": 0,
             "schedule_time": "Off",
             "end_message": "",
+            "quiz_report_enabled": True,
+            "question_bank_enabled": False,
             "owner": uid,
             "created": time.time(),
             "leaderboard": [],
@@ -9020,7 +9085,13 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [InlineKeyboardButton("All Participants" + (" ✅" if current == "all" else ""), callback_data="set_lb|all")],
             [InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]
         ]
-        await query.edit_message_text("🏆 *Default Leaderboard Mode after quiz ends:*", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        await query.edit_message_text(
+            "🏆 *Default Leaderboard View*\n\n"
+            "Choose the default view for live quizzes and /rank. "
+            "Participants can switch between Top 10, Top 20 and All at any time.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(buttons)
+        )
         return
 
     if data.startswith("set_lb|"):
@@ -9029,7 +9100,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         mode = data.split("|")[1]
         system_data["default_leaderboard_mode"] = mode
         needs_save = True
-        await query.edit_message_text(f"✅ Default leaderboard set to *{mode}*.", parse_mode="Markdown",
+        display_mode = "All Participants" if mode == "all" else "Top 20" if mode == "top20" else "Top 10"
+        await query.edit_message_text(f"✅ Default leaderboard view set to *{display_mode}*.", parse_mode="Markdown",
                                       reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]]))
         return
 
@@ -9328,6 +9400,30 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data == "show_rank":
         await rank_cmd(update, context)
+        return
+
+    if data.startswith("lbview|"):
+        parts = data.split("|")
+        if len(parts) < 3:
+            await query.answer("Invalid leaderboard view.", show_alert=True)
+            return
+        view_id = parts[1]
+        mode = parts[2]
+        try:
+            page = int(parts[3]) if len(parts) > 3 else 0
+        except (TypeError, ValueError):
+            page = 0
+        snapshot = leaderboard_views.get(str(view_id))
+        if not snapshot or str(snapshot.get("chat_id")) != str(query.message.chat_id):
+            await query.answer("This leaderboard has expired. Run a new quiz or /rank.", show_alert=True)
+            return
+        leaderboard_text, leaderboard_markup = render_leaderboard_view(view_id, mode, page)
+        await query.edit_message_text(
+            leaderboard_text,
+            parse_mode="Markdown",
+            reply_markup=leaderboard_markup,
+        )
+        await query.answer()
         return
 
     if data.startswith("histpage|"):
@@ -9741,6 +9837,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"🔀 Shuffle: {quiz.get('shuffle', 'none')} · Mode: {quiz.get('mode', 'live').title()}\n"
             f"🕘 Schedule: {quiz.get('schedule_time', 'Off')}\n"
             f"🗑️ Auto-Delete: {del_str}\n"
+            f"📄 Quiz Report: *{'ON' if quiz.get('quiz_report_enabled', True) else 'OFF'}*\n"
+            f"📚 Auto Question Bank: *{'ON' if quiz.get('question_bank_enabled', False) else 'OFF'}*\n"
             f"🔐 Status: *{appr_txt}*\n"
         )
         await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
@@ -9805,6 +9903,25 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if action=="unlock": db.execute("UPDATE mock_tests SET status='published',updated_at=? WHERE test_id LIKE ? AND status='archived'",(now,"botquiz_"+quiz_id+"_s%"))
         await query.edit_message_text("✅ Mini App quiz settings updated.",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📱 Open Mini App settings",callback_data=f"miniappquiz|{quiz_id}")],[InlineKeyboardButton("🔙 Edit Quiz",callback_data=f"editquiz|{quiz_id}")]])); return
 
+    if data.startswith("eq_toggle_report|") or data.startswith("eq_toggle_qbank|"):
+        quiz_id = data.split("|", 1)[1]
+        quiz = quizzes.get(quiz_id)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            await query.answer("Access denied.", show_alert=True)
+            return
+        if data.startswith("eq_toggle_report|"):
+            quiz["quiz_report_enabled"] = not quiz.get("quiz_report_enabled", True)
+            state = "ON" if quiz["quiz_report_enabled"] else "OFF"
+            await query.answer(f"Quiz Report {state}")
+        else:
+            quiz["question_bank_enabled"] = not quiz.get("question_bank_enabled", False)
+            state = "ON" if quiz["question_bank_enabled"] else "OFF"
+            await query.answer(f"Auto Question Bank {state}")
+        needs_save = True
+        query.data = f"editquiz|{quiz_id}"
+        await callback_handler(update, context)
+        return
+
     if data.startswith("editquiz|"):
         quiz_id = data.split("|", 1)[1]
         quiz = quizzes.get(quiz_id)
@@ -9825,8 +9942,16 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                [InlineKeyboardButton("🤖 AI Question Studio", web_app=WebAppInfo(url=MINI_APP_URL))]]
               if uid == ADMIN_ID and MINI_APP_URL.startswith("https://") else []),
             [InlineKeyboardButton("🏁 End Message", callback_data=f"eq_menu_end|{quiz_id}")],
-            [InlineKeyboardButton("📄 MS Word QBank", callback_data=f"eq_dl_word|{quiz_id}")],
-            [InlineKeyboardButton("📕 PDF Question Bank", callback_data=f"eq_dl_pdf|{quiz_id}")],
+            [InlineKeyboardButton(
+                f"📄 Quiz Report: {'ON' if quiz.get('quiz_report_enabled', True) else 'OFF'}",
+                callback_data=f"eq_toggle_report|{quiz_id}"
+            )],
+            [InlineKeyboardButton(
+                f"📚 Auto Question Bank: {'ON' if quiz.get('question_bank_enabled', False) else 'OFF'}",
+                callback_data=f"eq_toggle_qbank|{quiz_id}"
+            )],
+            [InlineKeyboardButton("📄 Download Word Question Bank", callback_data=f"eq_dl_word|{quiz_id}")],
+            [InlineKeyboardButton("📕 Download PDF Question Bank", callback_data=f"eq_dl_pdf|{quiz_id}")],
             [InlineKeyboardButton("🔙 Back to Quiz", callback_data=f"quizview|{quiz_id}")]
         ]
         if uid == ADMIN_ID:
@@ -9843,7 +9968,11 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"🔀 Shuffle: {quiz.get('shuffle', 'none')}\n"
             f"🔄 Mode: {quiz.get('mode', 'live').title()}\n"
             f"🕤 Schedule: {quiz.get('schedule_time', 'Off')}\n"
-            f"🗑️ Auto-Delete: {auto_del_str}",
+            f"🗑️ Auto-Delete: {auto_del_str}\n"
+            f"📄 Quiz Report: {'ON' if quiz.get('quiz_report_enabled', True) else 'OFF'}\n"
+            f"📚 Auto Question Bank: {'ON' if quiz.get('question_bank_enabled', False) else 'OFF'}\n\n"
+            "The Quiz Report contains results and participant details only. "
+            "The Question Bank is a separate file sent only when enabled.",
             parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons)
         )
         return
