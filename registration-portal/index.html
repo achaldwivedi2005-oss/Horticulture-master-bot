@@ -203,6 +203,19 @@ async function saveStatus(id){
   try { await adminCall("update-status",{id,status,adminNote}); const r=allRows.find(x=>x.id===id); if(r){r.status=status;r.admin_note=adminNote;} renderRows(); }
   catch(e){alert(e.message);}
 }
+async function fetchProofFile(id){
+  const response=await fetch(PROJECT_FN+"registration-admin",{
+    method:"POST",
+    headers:{"Content-Type":"application/json","apikey":SUPABASE_KEY,"Authorization":"Bearer "+SUPABASE_KEY},
+    body:JSON.stringify({action:"proof-file",email:adminEmail,password:adminPassword,id})
+  });
+  if(!response.ok){
+    const data=await response.json().catch(()=>({}));
+    throw new Error(data.error||"Could not download payment proof ("+response.status+").");
+  }
+  const contentType=response.headers.get("content-type")||"application/octet-stream";
+  return {bytes:new Uint8Array(await response.arrayBuffer()),contentType};
+}
 let proofPdfJsPromise;
 async function getProofPdfJs(){
   if(window.pdfjsLib) return window.pdfjsLib;
@@ -233,13 +246,13 @@ async function viewProof(id){
   let viewer=null;
   try {
     const record=allRows.find(x=>x.id===id);
-    const r=await adminCall("proof-url",{id});
+    const proof=await fetchProofFile(id);
     viewer=createProofViewer();
     const path=(record?.payment_proof_path||"").toLowerCase();
-    if(path.endsWith(".pdf")){
+    if(path.endsWith(".pdf") || proof.contentType.toLowerCase().includes("pdf")){
       viewer.status.textContent="Opening PDF with your current Admin password…";
       const pdfjs=await getProofPdfJs();
-      const pdf=await pdfjs.getDocument({url:r.signedUrl,password:adminPassword}).promise;
+      const pdf=await pdfjs.getDocument({data:proof.bytes,password:adminPassword}).promise;
       viewer.status.textContent="Payment proof loaded ("+pdf.numPages+" page"+(pdf.numPages===1?"":"s") + ").";
       for(let pageNumber=1;pageNumber<=pdf.numPages;pageNumber++){
         const page=await pdf.getPage(pageNumber);
@@ -266,7 +279,9 @@ async function viewProof(id){
     }else{
       viewer.status.textContent="Payment proof image";
       const img=document.createElement("img");
-      img.src=r.signedUrl;
+      const objectUrl=URL.createObjectURL(new Blob([proof.bytes],{type:proof.contentType}));
+      img.src=objectUrl;
+      img.onload=()=>URL.revokeObjectURL(objectUrl);
       img.alt="Student payment proof";
       img.style.display="block";
       img.style.maxWidth="100%";
