@@ -166,7 +166,7 @@ def extract_matching_structure(question: str | list[str]) -> dict[str, Any] | No
         if re.match(r"^List\s*[- ]?I\s*\|\s*List\s*[- ]?II$", line, re.I):
             continue
         pipe_titles = re.match(
-            r"^List\\s*[- ]?I\\s*(?:\\((.*?)\\))?\\s*\\|\\s*List\\s*[- ]?II\\s*(?:\\((.*?)\\))?$",
+            r"^List\s*[- ]?I\s*(?:\((.*?)\))?\s*\|\s*List\s*[- ]?II\s*(?:\((.*?)\))?$",
             line, re.I
         )
         if pipe_titles:
@@ -329,7 +329,7 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
             continue
 
         # "Options:" labels the answer section; it is not part of the question stem.
-        if re.match(r"^Options?\\s*[:：]?\\s*$", line, re.I):
+        if re.match(r"^Options?\s*[:：]?\s*$", line, re.I):
             continue
 
         option_match = OPTION_MARKER.match(line)
@@ -540,7 +540,7 @@ def extract_docx_text(data: bytes) -> str:
                 if _is_green(str(color or "")) or "GREEN" in highlight:
                     is_green = True
                     break
-            if is_green and re.match(r"^\\s*(?:\\(?[A-E1-5][).:-])", value, re.I):
+            if is_green and re.match(r"^\s*(?:\(?[A-E1-5][).:-])", value, re.I):
                 value = "✓ " + value
             return value
 
@@ -566,7 +566,7 @@ def extract_docx_text(data: bytes) -> str:
                             row_values.append(" ".join(values))
                     if row_values:
                         lines.append(" | ".join(row_values))
-        return "\\n".join(lines)
+        return "\n".join(lines)
     except Exception as exc:
         raise ValueError("Could not read this Word document.") from exc
 
