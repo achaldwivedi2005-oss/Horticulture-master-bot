@@ -5359,6 +5359,11 @@ def prepare_quiz_for_run(quiz):
             for photo_meta in ("photo_source", "photo_title", "photo_credit", "photo_license", "photo_source_url"):
                 if original.get(photo_meta):
                     q[photo_meta] = original[photo_meta]
+            # Matching lists are separate question metadata, not poll choices.
+            # Keep them through the live-quiz sanitization step.
+            for matching_key in ("matching_rows", "list1_title", "list2_title", "tag", "source_question_id"):
+                if original.get(matching_key):
+                    q[matching_key] = copy.deepcopy(original[matching_key])
             if original.get("timer"):
                 try:
                     q["timer"] = max(5, min(600, int(original["timer"])))
@@ -5633,16 +5638,27 @@ async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
     # Keep a separate roster of all distinct voters, even when channel/Prime
     # eligibility prevents their answer from contributing to the scored table.
     participant_roster = session.setdefault("participants", {})
-    participant_roster[str(uid)] = {
+    participant_entry = participant_roster.setdefault(str(uid), {})
+    participant_entry.update({
         "name": answer.user.full_name,
         "username": getattr(answer.user, "username", None) or "",
-        "first_seen": participant_roster.get(str(uid), {}).get("first_seen", time.time()),
-    }
+        "first_seen": participant_entry.get("first_seen", time.time()),
+    })
+    if system_data.get("feat_channel_force", True):
+        member_ok = await is_channel_member(context, uid)
+        participant_entry["channel_required"] = True
+        participant_entry["channel_member"] = bool(member_ok)
+        participant_entry["eligibility"] = "eligible" if member_ok else "not_verified"
+    else:
+        participant_entry["channel_required"] = False
+        participant_entry["channel_member"] = None
+        participant_entry["eligibility"] = "eligible"
     needs_save = True
 
-    # Everyone in group can play after joining channel (admin can turn channel force off)
+    # Channel-force ON: a non-member stays in the participant roster but is not ranked.
+    # Channel-force OFF: everyone can be ranked normally.
     if system_data.get("feat_channel_force", True):
-        if not await is_channel_member(context, uid):
+        if not participant_entry.get("channel_member"):
             try:
                 await context.bot.send_message(
                     uid,
@@ -5694,8 +5710,9 @@ async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
     time_spent = time.time() - session.get("question_start", time.time())
     player["time_taken"] += time_spent
     uid_str = str(uid)
-    ensure_user(uid, answer.user.full_name)
+    ensure_user(uid, answer.user.full_name, getattr(answer.user, "username", None) or "")
     users_data[uid_str]["name"] = answer.user.full_name
+    users_data[uid_str]["username"] = getattr(answer.user, "username", None) or ""
     topic_stats = users_data[uid_str].setdefault("topic_stats", {})
     if quiz_subject not in topic_stats:
         topic_stats[quiz_subject] = {"correct": 0, "wrong": 0}
@@ -5827,6 +5844,10 @@ def build_quiz_attempt_record(quiz, session, player):
             "number": index,
             "tag": str(question.get("tag", "")),
             "question": str(question.get("question", "")),
+            "matching_rows": copy.deepcopy(question.get("matching_rows") or []),
+            "list1_title": str(question.get("list1_title") or "List I"),
+            "list2_title": str(question.get("list2_title") or "List II"),
+            "options": list(options),
             "selected_option": selected_option,
             "correct_option": correct_option,
             "status": status,
@@ -6043,6 +6064,19 @@ async def finish_group(sid, context):
                 f"{medal} {clean_markdown_name(p['name'])}{star} — *{p['score']:g} pts*\n"
                 f"   ✅{p['correct']} ❌{p['wrong']} ⚡{p['fast']} ⏱{format_time(p['time'])}"
             )
+        unverified = [
+            (participant_id, item) for participant_id, item in participant_registry.items()
+            if isinstance(item, dict)
+            and item.get("eligibility") == "not_verified"
+            and str(participant_id) not in {str(x["uid"]) for x in ranking}
+        ]
+        if unverified:
+            lines.extend(["", "📢 *CHANNEL NOT VERIFIED — NOT RANKED*"])
+            for participant_id, item in unverified:
+                display_name = clean_markdown_name(item.get("name") or "Telegram user")
+                username = str(item.get("username") or "").strip().lstrip("@")
+                username_text = f" (@{escape_markdown(username)})" if username else ""
+                lines.append(f"• {display_name}{username_text} — _Channel subscribe/verification नहीं मिली; score leaderboard में शामिल नहीं है._")
         lines.append("")
         lines.append("📄 Full detailed report (with all participants, marking, times) is in the MS Word file below.")
         lines.append("")
@@ -6186,23 +6220,40 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
         return None
     try:
         doc = Document()
-        participant_names_by_id = {}
+        participant_records = {}
         if isinstance(participants, dict):
             for participant_id, participant in participants.items():
-                name = str((participant or {}).get("name", "") if isinstance(participant, dict) else participant).strip()
+                profile = participant if isinstance(participant, dict) else {"name": participant}
+                name = str(profile.get("name") or "").strip()
                 if name:
-                    participant_names_by_id[str(participant_id)] = name
+                    participant_records[str(participant_id)] = {
+                        "name": name,
+                        "username": str(profile.get("username") or ""),
+                        "eligibility": str(profile.get("eligibility") or ""),
+                        "channel_required": profile.get("channel_required"),
+                        "channel_member": profile.get("channel_member"),
+                    }
         elif isinstance(participants, list):
             for index, participant in enumerate(participants):
-                name = str((participant or {}).get("name", "") if isinstance(participant, dict) else participant).strip()
+                profile = participant if isinstance(participant, dict) else {"name": participant}
+                name = str(profile.get("name") or "").strip()
                 if name:
-                    participant_names_by_id[str(index)] = name
+                    participant_records[str(index)] = {
+                        "name": name,
+                        "username": str(profile.get("username") or ""),
+                        "eligibility": str(profile.get("eligibility") or ""),
+                        "channel_required": profile.get("channel_required"),
+                        "channel_member": profile.get("channel_member"),
+                    }
         for player in ranking:
             player_id = str(player.get("uid", ""))
             player_name = str(player.get("name", "")).strip()
-            if player_name and player_id not in participant_names_by_id:
-                participant_names_by_id[player_id or f"rank-{len(participant_names_by_id)}"] = player_name
-        participant_names = list(participant_names_by_id.values())
+            if player_name and player_id not in participant_records:
+                participant_records[player_id or f"rank-{len(participant_records)}"] = {
+                    "name": player_name, "username": "", "eligibility": "eligible",
+                    "channel_required": None, "channel_member": None,
+                }
+        participant_names = [item["name"] for item in participant_records.values()]
         document_cfg = get_document_settings()
         report_cfg = document_cfg["types"]["word_report"]
         student_cfg = document_cfg["types"]["student_report_card"]
@@ -6284,8 +6335,8 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
             roster_title.bold = True
             roster_title.font.size = Pt(11)
             roster_title.font.color.rgb = RGBColor(0, 100, 0)
-            roster_table = doc.add_table(rows=1, cols=4)
-            roster_headers = ["No. / Name", "No. / Name", "No. / Name", "No. / Name"]
+            roster_table = doc.add_table(rows=1, cols=3)
+            roster_headers = ["Participant", "Telegram Username", "Channel Verification"]
             for column, label in enumerate(roster_headers):
                 header_cell = roster_table.rows[0].cells[column]
                 header_cell.text = label
@@ -6293,12 +6344,22 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
                 for run in header_cell.paragraphs[0].runs:
                     run.bold = True
                     run.font.size = Pt(8)
-            for start in range(0, len(participant_names), 4):
+            for index, (participant_id, profile) in enumerate(participant_records.items(), 1):
                 cells = roster_table.add_row().cells
-                for offset in range(4):
-                    index = start + offset
-                    cells[offset].text = f"{index + 1}. {participant_names[index]}" if index < len(participant_names) else ""
-                    for paragraph in cells[offset].paragraphs:
+                username = str(profile.get("username") or "").strip()
+                eligibility = profile.get("eligibility")
+                if eligibility == "not_verified":
+                    verification = "Not subscribed / not verified — not ranked"
+                elif profile.get("channel_required") is False:
+                    verification = "Channel force OFF — eligible"
+                elif eligibility == "eligible":
+                    verification = "Subscribed / eligible"
+                else:
+                    verification = "Not recorded"
+                values = [f"{index}. {profile['name']}", ("@" + username.lstrip("@")) if username else "Not available", verification]
+                for cell, value in zip(cells, values):
+                    cell.text = value
+                    for paragraph in cell.paragraphs:
                         for run in paragraph.runs:
                             run.font.size = Pt(8)
 
@@ -6331,6 +6392,47 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
                     run.font.color.rgb = RGBColor(0, 100, 0)
                 if rank % 2 == 0:
                     set_cell_background(cells[i], "F5F5F5")
+
+        doc.add_page_break()
+        doc.add_heading("QUESTION-WISE REVIEW", level=1)
+        for question_index, question in enumerate(session_questions, 1):
+            title_para = doc.add_paragraph()
+            title_run = title_para.add_run(f"Q{question_index}. ")
+            title_run.bold = True
+            title_run.font.color.rgb = RGBColor(0, 100, 0)
+            title_para.add_run(str(question.get("question") or "Question"))
+            matching_rows = question.get("matching_rows") or []
+            if isinstance(matching_rows, list) and matching_rows:
+                match_table = doc.add_table(rows=1, cols=2)
+                match_table.style = "Light Shading Accent 1"
+                headers = [
+                    str(question.get("list1_title") or "List I"),
+                    str(question.get("list2_title") or "List II"),
+                ]
+                for cell, label in zip(match_table.rows[0].cells, headers):
+                    cell.text = label
+                    set_cell_background(cell, "DCEBDD")
+                    for run in cell.paragraphs[0].runs:
+                        run.bold = True
+                for row_data in matching_rows:
+                    cells = match_table.add_row().cells
+                    left_marker = str(row_data.get("left_marker") or "")
+                    right_marker = str(row_data.get("right_marker") or "")
+                    cells[0].text = (left_marker + ". " if left_marker else "") + str(row_data.get("left") or row_data.get("list1") or "")
+                    cells[1].text = (right_marker + ". " if right_marker else "") + str(row_data.get("right") or row_data.get("list2") or "")
+            for option_index, option in enumerate(question.get("options") or []):
+                option_para = doc.add_paragraph()
+                option_run = option_para.add_run(f"{chr(65 + option_index)}) {option}")
+                if option_index == int(question.get("correct", -1)):
+                    option_run.bold = True
+                    option_run.font.color.rgb = RGBColor(0, 100, 0)
+            explanation = str(question.get("explanation") or "").strip()
+            if explanation:
+                explanation_para = doc.add_paragraph()
+                explanation_run = explanation_para.add_run("Explanation: " + explanation)
+                explanation_run.italic = True
+                explanation_run.font.color.rgb = RGBColor(100, 100, 100)
+            doc.add_paragraph()
 
         doc.add_paragraph()
         footer_table = doc.add_table(rows=1, cols=3)
@@ -6622,6 +6724,24 @@ def sync_generate_word_doc(quiz, downloaded_photos):
                     doc.add_picture(BytesIO(wm_img_bytes), width=Inches(3.5))
                 except Exception as e:
                     logger.error(f"Failed to embed photo: {e}")
+            matching_rows = q.get("matching_rows") or []
+            if isinstance(matching_rows, list) and matching_rows:
+                match_table = doc.add_table(rows=1, cols=2)
+                match_table.style = "Light Shading Accent 1"
+                for cell, label in zip(
+                    match_table.rows[0].cells,
+                    [str(q.get("list1_title") or "List I"), str(q.get("list2_title") or "List II")]
+                ):
+                    cell.text = label
+                    set_cell_background(cell, "DCEBDD")
+                    for run in cell.paragraphs[0].runs:
+                        run.bold = True
+                for row_data in matching_rows:
+                    cells = match_table.add_row().cells
+                    left_marker = str(row_data.get("left_marker") or "")
+                    right_marker = str(row_data.get("right_marker") or "")
+                    cells[0].text = (left_marker + ". " if left_marker else "") + str(row_data.get("left") or row_data.get("list1") or "")
+                    cells[1].text = (right_marker + ". " if right_marker else "") + str(row_data.get("right") or row_data.get("list2") or "")
             for opt_idx, opt in enumerate(q['options']):
                 p_opt = doc.add_paragraph(f"   {chr(65 + opt_idx)}) {opt}")
                 if cfg.get("include_answers", True) and opt_idx == q['correct']:
