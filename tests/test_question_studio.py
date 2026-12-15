@@ -432,5 +432,32 @@ D) Banana
         self.assertEqual(caught.exception.code, "no_bulk_changes")
 
 
+    def test_litchi_matching_layout_preserves_both_lists_and_four_mapping_choices(self):
+        from question_studio import parse_question_text
+
+        source = """Match the Litchi Cultivar with its Major Growing State in India:
+List I (Cultivar) List II (Primary State)
+A. Shahi &amp; China 1. West Bengal
+B. Bombai &amp; Elaichi 2. Punjab &amp; Uttarakhand
+C. Calcuttia 3. Bihar
+D. Bilati &amp; Piazi 4. Assam
+Options:
+A) A-3, B-1, C-2, D-4
+B) A-1, B-2, C-3, D-4
+C) A-4, B-3, C-1, D-2
+D) A-2, B-4, C-3, D-1
+Answer: A
+Explanation: Each litchi belt favors adapted cultivars."""
+
+        parsed = parse_question_text(source, deduplicate=False)["questions"]
+        self.assertEqual(len(parsed), 1)
+        question = parsed[0]
+        self.assertEqual(len(question.get("matching_rows", [])), 4)
+        self.assertEqual(len(question["options"]), 4)
+        self.assertEqual(question["options"][0], "A-3, B-1, C-2, D-4")
+        self.assertEqual(question["correct"], 0)
+        self.assertIn("Shahi", question["matching_rows"][0]["left"])
+        self.assertIn("West Bengal", question["matching_rows"][0]["right"])
+
 if __name__ == "__main__":
     unittest.main()

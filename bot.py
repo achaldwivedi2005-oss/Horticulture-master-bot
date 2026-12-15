@@ -2436,8 +2436,18 @@ def parse_many(text):
             and len(q.get("options", [])) == 4
             for q in structured_questions
         )
+        # Matching questions must prefer the source-aware parser: the legacy
+        # parser can mistake List-I/List-II rows for extra poll choices and
+        # return only the four A-3/B-1 style mappings, losing both lists.
+        has_structured_matching = any(
+            isinstance(q.get("matching_rows"), list)
+            and len(q.get("matching_rows", [])) >= 2
+            and len(q.get("options", [])) == 4
+            for q in structured_questions
+        )
         if structured_questions and (
             has_structured_sequence
+            or has_structured_matching
             or (len(structured_questions) >= len(deduped) and structured_answered >= legacy_answered)
         ):
             for index, question in enumerate(structured_questions):
