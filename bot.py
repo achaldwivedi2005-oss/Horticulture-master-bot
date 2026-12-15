@@ -1480,7 +1480,10 @@ async def resume_active_quizzes(context):
 async def is_channel_member(context, user_id):
     try:
         member = await context.bot.get_chat_member(chat_id=CHANNEL_USERNAME, user_id=user_id)
-        return member.status in ("member", "administrator", "creator")
+        return (
+            member.status in ("member", "administrator", "creator")
+            or (member.status == "restricted" and bool(getattr(member, "is_member", False)))
+        )
     except Exception:
         return False
 
@@ -5659,18 +5662,21 @@ async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
     # Channel-force OFF: everyone can be ranked normally.
     if system_data.get("feat_channel_force", True):
         if not participant_entry.get("channel_member"):
-            try:
-                await context.bot.send_message(
-                    uid,
-                    f"⚠️ *To play Live Quiz, join our official channel first.*\n\n"
-                    f"📢 {CHANNEL_LINK}\n\n"
-                    f"Your name is saved in the participant roster. Channel verification is required for the scored leaderboard.\n\n"
-                    f"*Horticulture Master Prime* ⭐",
-                    parse_mode="Markdown",
-                    disable_web_page_preview=True
-                )
-            except Exception:
-                pass
+            if not participant_entry.get("channel_notice_sent"):
+                try:
+                    await context.bot.send_message(
+                        uid,
+                        f"⚠️ *To play Live Quiz, join our official channel first.*\n\n"
+                        f"📢 {CHANNEL_LINK}\n\n"
+                        f"Your name and username are saved in the participant roster. Channel verification is required for the scored leaderboard.\n\n"
+                        f"*Horticulture Master Prime* ⭐",
+                        parse_mode="Markdown",
+                        disable_web_page_preview=True
+                    )
+                except Exception:
+                    pass
+                participant_entry["channel_notice_sent"] = True
+                needs_save = True
             return
     # Guest: 1 free live quiz then Prime (admin toggle feat_guest_one_free)
     if system_data.get("feat_guest_one_free", True):
@@ -6353,7 +6359,7 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
                 elif profile.get("channel_required") is False:
                     verification = "Channel force OFF — eligible"
                 elif eligibility == "eligible":
-                    verification = "Subscribed / eligible"
+                    verification = "Subscribed / channel verified"
                 else:
                     verification = "Not recorded"
                 values = [f"{index}. {profile['name']}", ("@" + username.lstrip("@")) if username else "Not available", verification]
