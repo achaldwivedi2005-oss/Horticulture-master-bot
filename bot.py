@@ -11318,6 +11318,31 @@ createEffects();loadHome();
                 logger.exception("ICAR_PYQ_CATALOG_READ_FAILED")
                 self._json(500, {"error": "icar_pyq_catalog_unavailable"})
             return
+        if path == "/api/icar-pyq/questions":
+            params=urllib.parse.parse_qs(urlparse(self.path).query)
+            test_id=str((params.get("test_id") or [""])[0]).strip()
+            try:
+                test=load_icar_pyq_static_test(test_id)
+                if not test:
+                    self._json(404,{"error":"icar_pyq_paper_not_found"}); return
+                with self._db() as db:
+                    prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
+                is_prime=self._is_admin(user) or bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
+                if not is_prime:
+                    self._json(403,{"error":"prime_membership_required","message":"This ICAR Ph.D. JRF/SRF paper is available to Prime Members only."}); return
+                try: limit=max(1,min(120,int((params.get("limit") or ["120"])[0])))
+                except Exception: limit=120
+                shuffle=str((params.get("shuffle") or ["0"])[0]).strip().lower() in ("1","true","yes","on")
+                questions=json.loads(json.dumps(test.get("questions",[]),ensure_ascii=False))
+                if limit<len(questions):
+                    questions=random.sample(questions,limit) if shuffle else questions[:limit]
+                elif shuffle:
+                    random.shuffle(questions)
+                self._json(200,{"questions":questions,"total":len(questions),"paper_title":test.get("title",""),"source_brand":"Horticulture Master"})
+            except Exception:
+                logger.exception("ICAR_PYQ_QUESTIONS_READ_FAILED: %s",test_id)
+                self._json(500,{"error":"icar_pyq_questions_unavailable"})
+            return
         if path == "/api/admin/ai-settings":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             settings=ai_assistant_settings(); providers=[]
