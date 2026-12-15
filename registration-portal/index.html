@@ -321,51 +321,51 @@ async function exportExcel(){
     "Payment Amount":r.payment_amount,"Payment Mode":r.payment_mode,"Transaction Reference":r.transaction_reference,"Payment Proof Path (Admin only)":r.payment_proof_path,
     "Status":r.status,"Admin Note":r.admin_note,"Verified At":r.verified_at,"Verified By":r.verified_by
   }));
-  const values=data.map(row=>headers.map(h=>row[h]??""));
-  const preferredWidths={
-    "Registration No":22,"Submitted At":23,"Student Name":24,"Father/Guardian":26,"Email":36,"Mobile":18,
-    "Telegram User ID":20,"WhatsApp":18,"Gender":14,"Date of Birth":16,"Course Level":22,"Course/Programme":30,
-    "Subject":28,"Specialization":30,"Year/Semester":22,"Institution Type":32,"University":42,"College/Campus":42,
-    "Institution District":24,"Institution State":22,"Tehsil/Taluk":24,"District":20,"State":22,"PIN":12,"Country":14,
-    "Payment Amount":18,"Payment Mode":22,"Transaction Reference":32,"Payment Proof Path (Admin only)":48,
-    "Status":14,"Admin Note":42,"Verified At":23,"Verified By":34
-  };
+  // Export every value as text to preserve complete mobile numbers, IDs, PINs and leading zeroes.
+  const values=data.map(row=>headers.map(h=>{
+    const value=row[h];
+    return value===null || value===undefined ? "" : String(value);
+  }));
+  // Fit every column to its longest actual value (up to Excel's 255-character column limit).
+  // Long values beyond Excel's limit remain wrapped inside the cell; nothing is truncated.
   const widths=headers.map((header,index)=>{
-    const longest=Math.max(header.length,...values.map(row=>String(row[index]).length));
-    const preferred=preferredWidths[header]||24;
-    return Math.min(52,Math.max(preferred,Math.min(longest+2,52)));
+    const longest=Math.max(header.length,...values.map(row=>row[index].length));
+    return Math.min(255,Math.max(16,longest+3));
   });
   if(window.ExcelJS){
     const workbook=new ExcelJS.Workbook();
     workbook.creator="Horticulture Master";
     workbook.created=new Date();
-    const sheet=workbook.addWorksheet("Registrations",{views:[{state:"frozen",ySplit:1,topLeftCell:"A2"}]});
+    const sheet=workbook.addWorksheet("Registrations",{
+      views:[{state:"frozen",ySplit:1,topLeftCell:"A2"}],
+      properties:{defaultRowHeight:24}
+    });
     sheet.addRow(headers);
     values.forEach(row=>sheet.addRow(row));
     sheet.columns.forEach((column,index)=>{column.width=widths[index];});
     const header=sheet.getRow(1);
-    header.height=32;
+    header.height=34;
     header.eachCell(cell=>{
       cell.font={bold:true,color:{argb:"FFFFFFFF"}};
       cell.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF174B36"}};
-      cell.alignment={vertical:"middle",horizontal:"center",wrapText:true};
+      cell.alignment={vertical:"middle",horizontal:"center",wrapText:true,shrinkToFit:false};
       cell.border={bottom:{style:"medium",color:{argb:"FFC99A36"}}};
     });
     for(let rowNumber=2;rowNumber<=sheet.rowCount;rowNumber++){
       const row=sheet.getRow(rowNumber);
-      let visualLines=1;
+      let maxLines=1;
       row.eachCell({includeEmpty:true},(cell,columnNumber)=>{
-        const width=widths[columnNumber-1]||24;
+        const width=widths[columnNumber-1]||16;
         const text=String(cell.value??"");
-        const lineCount=Math.max(1,...text.split(/\\r?\\n/).map(line=>Math.ceil(Math.max(1,line.length)/(width-2))));
-        visualLines=Math.max(visualLines,lineCount);
-        cell.alignment={vertical:"top",wrapText:true};
+        const lines=text.split(/\\r?\\n/).reduce((sum,line)=>sum+Math.max(1,Math.ceil(line.length/Math.max(1,width-2))),0);
+        maxLines=Math.max(maxLines,lines);
+        cell.numFmt="@";
+        cell.alignment={vertical:"top",horizontal:"left",wrapText:true,shrinkToFit:false};
         if(rowNumber%2===0) cell.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFF5F8F5"}};
       });
-      row.height=Math.min(300,Math.max(24,visualLines*15+8));
+      row.height=Math.min(409,Math.max(24,maxLines*16+8));
     }
     sheet.autoFilter={from:{row:1,column:1},to:{row:1,column:headers.length}};
-    sheet.eachRow(row=>row.commit?.());
     const buffer=await workbook.xlsx.writeBuffer();
     const blob=new Blob([buffer],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
     const url=URL.createObjectURL(blob);
@@ -374,6 +374,7 @@ async function exportExcel(){
   }else if(window.XLSX){
     const ws=XLSX.utils.aoa_to_sheet([headers,...values]);
     ws["!cols"]=widths.map(w=>({wch:w}));
+    ws["!rows"]=[{hpt:34},...values.map(()=>({hpt:28}))];
     ws["!autofilter"]={ref:ws["!ref"]};
     const wb=XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb,ws,"Registrations");
