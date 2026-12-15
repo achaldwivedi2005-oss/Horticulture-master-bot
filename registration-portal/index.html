@@ -250,9 +250,10 @@ async function viewProof(id){
     viewer=createProofViewer();
     const path=(record?.payment_proof_path||"").toLowerCase();
     if(path.endsWith(".pdf") || proof.contentType.toLowerCase().includes("pdf")){
-      viewer.status.textContent="Opening PDF with your current Admin password…";
+      viewer.status.textContent="Opening payment proof…";
       const pdfjs=await getProofPdfJs();
-      const pdf=await pdfjs.getDocument({data:proof.bytes}).promise;
+      // Try an empty PDF password automatically. Admin password is used only for the private download request.
+      const pdf=await pdfjs.getDocument({data:proof.bytes,password:""}).promise;
       viewer.status.textContent="Payment proof loaded ("+pdf.numPages+" page"+(pdf.numPages===1?"":"s") + ").";
       for(let pageNumber=1;pageNumber<=pdf.numPages;pageNumber++){
         const page=await pdf.getPage(pageNumber);
@@ -292,7 +293,7 @@ async function viewProof(id){
     }
   }catch(e){
     const message=(e&&e.name==="PasswordException")
-      ?"This PDF did not accept the current Admin password. The file may be password-protected with a different password."
+      ?"This PDF file itself requires a non-empty PDF password. No password prompt is enabled here; please ask the student to send an unlocked copy or a JPG/PNG screenshot."
       :(e?.message||"Could not open payment proof. Please ask the student to re-upload it.");
     if(viewer) viewer.status.textContent=message;
     else alert(message);
