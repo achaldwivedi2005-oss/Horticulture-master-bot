@@ -203,9 +203,85 @@ async function saveStatus(id){
   try { await adminCall("update-status",{id,status,adminNote}); const r=allRows.find(x=>x.id===id); if(r){r.status=status;r.admin_note=adminNote;} renderRows(); }
   catch(e){alert(e.message);}
 }
+let proofPdfJsPromise;
+async function getProofPdfJs(){
+  if(window.pdfjsLib) return window.pdfjsLib;
+  if(!proofPdfJsPromise){
+    proofPdfJsPromise = import("https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.mjs").then(lib=>{
+      lib.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.worker.mjs";
+      window.pdfjsLib = lib;
+      return lib;
+    }).catch(error=>{ proofPdfJsPromise=null; throw error; });
+  }
+  return proofPdfJsPromise;
+}
+function createProofViewer(){
+  const modal=document.createElement("div");
+  modal.className="modal";
+  modal.style.zIndex="60";
+  modal.innerHTML='<div class="modal-card" style="width:min(1000px,100%);max-height:90vh"><div class="actions"><h3 style="font:700 17px Manrope;margin:0">Payment proof</h3><button type="button" class="btn secondary" data-proof-close>Close</button></div><div class="hint" data-proof-status>Opening payment proof…</div><div data-proof-pages style="overflow:auto;max-height:76vh;margin-top:12px"></div></div>';
+  const close=()=>modal.remove();
+  modal.querySelector("[data-proof-close]").addEventListener("click",close);
+  modal.addEventListener("click",event=>{if(event.target===modal)close();});
+  document.addEventListener("keydown",function escProof(event){
+    if(event.key==="Escape" && document.body.contains(modal)){close();document.removeEventListener("keydown",escProof);}
+  });
+  document.body.appendChild(modal);
+  return {modal,status:modal.querySelector("[data-proof-status]"),pages:modal.querySelector("[data-proof-pages]")};
+}
 async function viewProof(id){
-  try { const r=await adminCall("proof-url",{id}); window.open(r.signedUrl,"_blank","noopener"); }
-  catch(e){alert(e.message);}
+  let viewer=null;
+  try {
+    const record=allRows.find(x=>x.id===id);
+    const r=await adminCall("proof-url",{id});
+    viewer=createProofViewer();
+    const path=(record?.payment_proof_path||"").toLowerCase();
+    if(path.endsWith(".pdf")){
+      viewer.status.textContent="Opening PDF with your current Admin password…";
+      const pdfjs=await getProofPdfJs();
+      const pdf=await pdfjs.getDocument({url:r.signedUrl,password:adminPassword}).promise;
+      viewer.status.textContent="Payment proof loaded ("+pdf.numPages+" page"+(pdf.numPages===1?"":"s") + ").";
+      for(let pageNumber=1;pageNumber<=pdf.numPages;pageNumber++){
+        const page=await pdf.getPage(pageNumber);
+        const base=page.getViewport({scale:1});
+        const scale=Math.min(1.5,900/base.width);
+        const viewport=page.getViewport({scale});
+        const canvas=document.createElement("canvas");
+        const context=canvas.getContext("2d");
+        const outputScale=window.devicePixelRatio||1;
+        canvas.width=Math.floor(viewport.width*outputScale);
+        canvas.height=Math.floor(viewport.height*outputScale);
+        canvas.style.width=Math.floor(viewport.width)+"px";
+        canvas.style.maxWidth="100%";
+        canvas.style.height="auto";
+        canvas.style.display="block";
+        canvas.style.margin="12px auto";
+        canvas.style.background="#fff";
+        canvas.style.borderRadius="8px";
+        canvas.style.boxShadow="0 2px 14px #00000018";
+        context.setTransform(outputScale,0,0,outputScale,0,0);
+        viewer.pages.appendChild(canvas);
+        await page.render({canvasContext:context,viewport}).promise;
+      }
+    }else{
+      viewer.status.textContent="Payment proof image";
+      const img=document.createElement("img");
+      img.src=r.signedUrl;
+      img.alt="Student payment proof";
+      img.style.display="block";
+      img.style.maxWidth="100%";
+      img.style.maxHeight="72vh";
+      img.style.objectFit="contain";
+      img.style.margin="12px auto";
+      viewer.pages.appendChild(img);
+    }
+  }catch(e){
+    const message=(e&&e.name==="PasswordException")
+      ?"This PDF did not accept the current Admin password. The file may be password-protected with a different password."
+      :(e?.message||"Could not open payment proof. Please ask the student to re-upload it.");
+    if(viewer) viewer.status.textContent=message;
+    else alert(message);
+  }
 }
 function showDetails(id){
   const r=allRows.find(x=>x.id===id); if(!r)return;
