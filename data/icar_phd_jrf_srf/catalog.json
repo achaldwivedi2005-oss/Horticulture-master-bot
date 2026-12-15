@@ -1,0 +1,376 @@
+{
+  "series_name": "ICAR Ph.D. JRF/SRF Previous Year Questions",
+  "source_brand": "Horticulture Master",
+  "access_tier": "premium",
+  "prime_only": true,
+  "total_papers": 15,
+  "total_questions": 1800,
+  "subjects": [
+    "Vegetable Science",
+    "Fruit Science",
+    "Floriculture"
+  ],
+  "tests": [
+    {
+      "test_id": "icar_phd_jrf_srf__2020_floriculture",
+      "file": "2020_floriculture.json",
+      "title": "ICAR Ph.D. JRF/SRF 2020 - Floriculture",
+      "subject": "Floriculture",
+      "year": 2020,
+      "exam": "ICAR Ph.D. JRF/SRF",
+      "question_count": 120,
+      "duration_minutes": 120,
+      "marking": {
+        "correct": 4,
+        "incorrect": 1
+      },
+      "access_tier": "premium",
+      "prime_only": true,
+      "question_formats": {
+        "direct": 81,
+        "statement_combination": 16,
+        "statement_pair": 6,
+        "matching": 17
+      },
+      "unscored_questions": []
+    },
+    {
+      "test_id": "icar_phd_jrf_srf__2021_floriculture",
+      "file": "2021_floriculture.json",
+      "title": "ICAR Ph.D. JRF/SRF 2021 - Floriculture",
+      "subject": "Floriculture",
+      "year": 2021,
+      "exam": "ICAR Ph.D. JRF/SRF",
+      "question_count": 120,
+      "duration_minutes": 120,
+      "marking": {
+        "correct": 4,
+        "incorrect": 1
+      },
+      "access_tier": "premium",
+      "prime_only": true,
+      "question_formats": {
+        "direct": 90,
+        "matching": 7,
+        "statement_pair": 6,
+        "assertion_reason": 6,
+        "statement_combination": 11
+      },
+      "unscored_questions": []
+    },
+    {
+      "test_id": "icar_phd_jrf_srf__2022_floriculture",
+      "file": "2022_floriculture.json",
+      "title": "ICAR Ph.D. JRF/SRF 2022 - Floriculture",
+      "subject": "Floriculture",
+      "year": 2022,
+      "exam": "ICAR Ph.D. JRF/SRF",
+      "question_count": 120,
+      "duration_minutes": 120,
+      "marking": {
+        "correct": 4,
+        "incorrect": 1
+      },
+      "access_tier": "premium",
+      "prime_only": true,
+      "question_formats": {
+        "direct": 90,
+        "statement_combination": 15,
+        "matching": 5,
+        "statement_pair": 7,
+        "assertion_reason": 3
+      },
+      "unscored_questions": []
+    },
+    {
+      "test_id": "icar_phd_jrf_srf__2023_floriculture",
+      "file": "2023_floriculture.json",
+      "title": "ICAR Ph.D. JRF/SRF 2023 - Floriculture",
+      "subject": "Floriculture",
+      "year": 2023,
+      "exam": "ICAR Ph.D. JRF/SRF",
+      "question_count": 120,
+      "duration_minutes": 120,
+      "marking": {
+        "correct": 4,
+        "incorrect": 1
+      },
+      "access_tier": "premium",
+      "prime_only": true,
+      "question_formats": {
+        "direct": 92,
+        "statement_combination": 13,
+        "matching": 4,
+        "statement_pair": 8,
+        "assertion_reason": 3
+      },
+      "unscored_questions": []
+    },
+    {
+      "test_id": "icar_phd_jrf_srf__2024_floriculture",
+      "file": "2024_floriculture.json",
+      "title": "ICAR Ph.D. JRF/SRF 2024 - Floriculture",
+      "subject": "Floriculture",
+      "year": 2024,
+      "exam": "ICAR Ph.D. JRF/SRF",
+      "question_count": 120,
+      "duration_minutes": 120,
+      "marking": {
+        "correct": 4,
+        "incorrect": 1
+      },
+      "access_tier": "premium",
+      "prime_only": true,
+      "question_formats": {
+        "direct": 93,
+        "statement_pair": 11,
+        "statement_combination": 3,
+        "matching": 11,
+        "assertion_reason": 2
+      },
+      "unscored_questions": []
+    },
+    {
+      "test_id": "icar_phd_jrf_srf__2020_fruit_science",
+      "file": "2020_fruit_science.json",
+      "title": "ICAR Ph.D. JRF/SRF 2020 - Fruit Science",
+      "subject": "Fruit Science",
+      "year": 2020,
+      "exam": "ICAR Ph.D. JRF/SRF",
+      "question_count": 120,
+      "duration_minutes": 120,
+      "marking": {
+        "correct": 4,
+        "incorrect": 1
+      },
+      "access_tier": "premium",
+      "prime_only": true,
+      "question_formats": {
+        "direct": 98,
+        "statement_combination": 4,
+        "statement_pair": 5,
+        "assertion_reason": 3,
+        "matching": 10
+      },
+      "unscored_questions": []
+    },
+    {
+      "test_id": "icar_phd_jrf_srf__2021_fruit_science",
+      "file": "2021_fruit_science.json",
+      "title": "ICAR Ph.D. JRF/SRF 2021 - Fruit Science",
+      "subject": "Fruit Science",
+      "year": 2021,
+      "exam": "ICAR Ph.D. JRF/SRF",
+      "question_count": 120,
+      "duration_minutes": 120,
+      "marking": {
+        "correct": 4,
+        "incorrect": 1
+      },
+      "access_tier": "premium",
+      "prime_only": true,
+      "question_formats": {
+        "direct": 101,
+        "statement_combination": 9,
+        "matching": 5,
+        "assertion_reason": 4,
+        "statement_pair": 1
+      },
+      "unscored_questions": []
+    },
+    {
+      "test_id": "icar_phd_jrf_srf__2022_fruit_science",
+      "file": "2022_fruit_science.json",
+      "title": "ICAR Ph.D. JRF/SRF 2022 - Fruit Science",
+      "subject": "Fruit Science",
+      "year": 2022,
+      "exam": "ICAR Ph.D. JRF/SRF",
+      "question_count": 120,
+      "duration_minutes": 120,
+      "marking": {
+        "correct": 4,
+        "incorrect": 1
+      },
+      "access_tier": "premium",
+      "prime_only": true,
+      "question_formats": {
+        "direct": 90,
+        "statement_combination": 13,
+        "statement_pair": 9,
+        "assertion_reason": 3,
+        "matching": 5
+      },
+      "unscored_questions": []
+    },
+    {
+      "test_id": "icar_phd_jrf_srf__2023_fruit_science",
+      "file": "2023_fruit_science.json",
+      "title": "ICAR Ph.D. JRF/SRF 2023 - Fruit Science",
+      "subject": "Fruit Science",
+      "year": 2023,
+      "exam": "ICAR Ph.D. JRF/SRF",
+      "question_count": 120,
+      "duration_minutes": 120,
+      "marking": {
+        "correct": 4,
+        "incorrect": 1
+      },
+      "access_tier": "premium",
+      "prime_only": true,
+      "question_formats": {
+        "direct": 99,
+        "statement_combination": 7,
+        "statement_pair": 9,
+        "assertion_reason": 1,
+        "matching": 4
+      },
+      "unscored_questions": []
+    },
+    {
+      "test_id": "icar_phd_jrf_srf__2024_fruit_science",
+      "file": "2024_fruit_science.json",
+      "title": "ICAR Ph.D. JRF/SRF 2024 - Fruit Science",
+      "subject": "Fruit Science",
+      "year": 2024,
+      "exam": "ICAR Ph.D. JRF/SRF",
+      "question_count": 120,
+      "duration_minutes": 120,
+      "marking": {
+        "correct": 4,
+        "incorrect": 1
+      },
+      "access_tier": "premium",
+      "prime_only": true,
+      "question_formats": {
+        "direct": 88,
+        "statement_pair": 12,
+        "statement_combination": 8,
+        "matching": 8,
+        "assertion_reason": 4
+      },
+      "unscored_questions": []
+    },
+    {
+      "test_id": "icar_phd_jrf_srf__2020_vegetable_science",
+      "file": "2020_vegetable_science.json",
+      "title": "ICAR Ph.D. JRF/SRF 2020 - Vegetable Science",
+      "subject": "Vegetable Science",
+      "year": 2020,
+      "exam": "ICAR Ph.D. JRF/SRF",
+      "question_count": 120,
+      "duration_minutes": 120,
+      "marking": {
+        "correct": 4,
+        "incorrect": 1
+      },
+      "access_tier": "premium",
+      "prime_only": true,
+      "question_formats": {
+        "direct": 88,
+        "statement_combination": 5,
+        "statement_pair": 10,
+        "assertion_reason": 10,
+        "matching": 7
+      },
+      "unscored_questions": []
+    },
+    {
+      "test_id": "icar_phd_jrf_srf__2021_vegetable_science",
+      "file": "2021_vegetable_science.json",
+      "title": "ICAR Ph.D. JRF/SRF 2021 - Vegetable Science",
+      "subject": "Vegetable Science",
+      "year": 2021,
+      "exam": "ICAR Ph.D. JRF/SRF",
+      "question_count": 120,
+      "duration_minutes": 120,
+      "marking": {
+        "correct": 4,
+        "incorrect": 1
+      },
+      "access_tier": "premium",
+      "prime_only": true,
+      "question_formats": {
+        "direct": 94,
+        "matching": 8,
+        "assertion_reason": 7,
+        "statement_combination": 7,
+        "statement_pair": 4
+      },
+      "unscored_questions": []
+    },
+    {
+      "test_id": "icar_phd_jrf_srf__2022_vegetable_science",
+      "file": "2022_vegetable_science.json",
+      "title": "ICAR Ph.D. JRF/SRF 2022 - Vegetable Science",
+      "subject": "Vegetable Science",
+      "year": 2022,
+      "exam": "ICAR Ph.D. JRF/SRF",
+      "question_count": 120,
+      "duration_minutes": 120,
+      "marking": {
+        "correct": 4,
+        "incorrect": 1
+      },
+      "access_tier": "premium",
+      "prime_only": true,
+      "question_formats": {
+        "direct": 89,
+        "statement_combination": 10,
+        "matching": 6,
+        "assertion_reason": 9,
+        "statement_pair": 6
+      },
+      "unscored_questions": []
+    },
+    {
+      "test_id": "icar_phd_jrf_srf__2023_vegetable_science",
+      "file": "2023_vegetable_science.json",
+      "title": "ICAR Ph.D. JRF/SRF 2023 - Vegetable Science",
+      "subject": "Vegetable Science",
+      "year": 2023,
+      "exam": "ICAR Ph.D. JRF/SRF",
+      "question_count": 120,
+      "duration_minutes": 120,
+      "marking": {
+        "correct": 4,
+        "incorrect": 1
+      },
+      "access_tier": "premium",
+      "prime_only": true,
+      "question_formats": {
+        "direct": 93,
+        "statement_combination": 9,
+        "matching": 9,
+        "statement_pair": 3,
+        "assertion_reason": 6
+      },
+      "unscored_questions": []
+    },
+    {
+      "test_id": "icar_phd_jrf_srf__2024_vegetable_science",
+      "file": "2024_vegetable_science.json",
+      "title": "ICAR Ph.D. JRF/SRF 2024 - Vegetable Science",
+      "subject": "Vegetable Science",
+      "year": 2024,
+      "exam": "ICAR Ph.D. JRF/SRF",
+      "question_count": 120,
+      "duration_minutes": 120,
+      "marking": {
+        "correct": 4,
+        "incorrect": 1
+      },
+      "access_tier": "premium",
+      "prime_only": true,
+      "question_formats": {
+        "direct": 94,
+        "statement_pair": 5,
+        "matching": 11,
+        "assertion_reason": 9,
+        "statement_combination": 1
+      },
+      "unscored_questions": [
+        21
+      ]
+    }
+  ]
+}
