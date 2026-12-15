@@ -165,6 +165,14 @@ def extract_matching_structure(question: str | list[str]) -> dict[str, Any] | No
             continue
         if re.match(r"^List\s*[- ]?I\s*\|\s*List\s*[- ]?II$", line, re.I):
             continue
+        pipe_titles = re.match(
+            r"^List\\s*[- ]?I\\s*(?:\\((.*?)\\))?\\s*\\|\\s*List\\s*[- ]?II\\s*(?:\\((.*?)\\))?$",
+            line, re.I
+        )
+        if pipe_titles:
+            left_title = "List I" + (": " + pipe_titles.group(1).strip() if pipe_titles.group(1) else "")
+            right_title = "List II" + (": " + pipe_titles.group(2).strip() if pipe_titles.group(2) else "")
+            continue
         both_titles = re.match(r"^List\s*[- ]?I\s*[:.\-]?\s*(.*?)\s+List\s*[- ]?II\s*[:.\-]?\s*(.*?)$", line, re.I)
         if both_titles:
             if both_titles.group(1).strip():
@@ -318,6 +326,10 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
 
         if in_explanation:
             explanation_lines.append(line)
+            continue
+
+        # "Options:" labels the answer section; it is not part of the question stem.
+        if re.match(r"^Options?\\s*[:：]?\\s*$", line, re.I):
             continue
 
         option_match = OPTION_MARKER.match(line)
@@ -510,9 +522,14 @@ def _is_green(value: Any) -> bool:
 
 
 def extract_docx_text(data: bytes) -> str:
+    """Extract Word paragraphs and tables in their original document order."""
     try:
         from io import BytesIO
         from docx import Document
+        from docx.text.paragraph import Paragraph
+        from docx.table import Table
+        from docx.oxml.text.paragraph import CT_P
+        from docx.oxml.table import CT_Tbl
 
         def paragraph_text(paragraph: Any) -> str:
             value = paragraph.text
@@ -523,27 +540,33 @@ def extract_docx_text(data: bytes) -> str:
                 if _is_green(str(color or "")) or "GREEN" in highlight:
                     is_green = True
                     break
-            if is_green and re.match(r"^\s*(?:\(?[A-E1-5][).:-])", value, re.I):
+            if is_green and re.match(r"^\\s*(?:\\(?[A-E1-5][).:-])", value, re.I):
                 value = "✓ " + value
             return value
 
         doc = Document(BytesIO(data))
-        lines = [paragraph_text(p) for p in doc.paragraphs if p.text.strip()]
-        for table in doc.tables:
-            for row in table.rows:
-                row_values = []
-                seen_cells = set()
-                for cell in row.cells:
-                    cell_key = id(cell._tc)
-                    if cell_key in seen_cells:
-                        continue
-                    seen_cells.add(cell_key)
-                    values = [paragraph_text(p) for p in cell.paragraphs if p.text.strip()]
-                    if values:
-                        row_values.append(" ".join(values))
-                if row_values:
-                    lines.append(" | ".join(row_values))
-        return "\n".join(lines)
+        lines: list[str] = []
+        for child in doc.element.body.iterchildren():
+            if isinstance(child, CT_P):
+                value = paragraph_text(Paragraph(child, doc))
+                if value.strip():
+                    lines.append(value)
+            elif isinstance(child, CT_Tbl):
+                table = Table(child, doc)
+                for row in table.rows:
+                    row_values = []
+                    seen_cells = set()
+                    for cell in row.cells:
+                        cell_key = id(cell._tc)
+                        if cell_key in seen_cells:
+                            continue
+                        seen_cells.add(cell_key)
+                        values = [paragraph_text(p) for p in cell.paragraphs if p.text.strip()]
+                        if values:
+                            row_values.append(" ".join(values))
+                    if row_values:
+                        lines.append(" | ".join(row_values))
+        return "\\n".join(lines)
     except Exception as exc:
         raise ValueError("Could not read this Word document.") from exc
 
