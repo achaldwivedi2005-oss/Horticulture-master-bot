@@ -10628,10 +10628,21 @@ def load_icar_pyq_static_test(test_id):
                 continue
             source_id = str(question.get("source_question_id") or question.get("id") or "")
             corrected = paper_overrides.get(source_id)
-            if not isinstance(corrected, dict):
+            if not isinstance(corrected, list) or len(corrected) != 2:
                 continue
-            question["list1"] = corrected.get("list1", question.get("list1", []))
-            question["list2"] = corrected.get("list2", question.get("list2", []))
+            list1_values, list2_values = corrected
+            if not isinstance(list1_values, list) or len(list1_values) != 4:
+                continue
+            if not isinstance(list2_values, list) or len(list2_values) not in (4, 5):
+                continue
+            question["list1"] = [
+                {"label": label, "text": str(value)}
+                for label, value in zip(("A", "B", "C", "D"), list1_values)
+            ]
+            question["list2"] = [
+                {"label": label, "text": str(value)}
+                for label, value in zip(("I", "II", "III", "IV", "V"), list2_values)
+            ]
             question["list1_title"] = "List I"
             question["list2_title"] = "List II"
             question["matching_rows"] = []
