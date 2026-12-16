@@ -2,6 +2,102 @@
 (function(){
 "use strict";
 const E=function(v){return typeof esc==="function"?esc(String(v==null?"":v)):String(v==null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));};
+const icarQuestionStyles=document.createElement("style");
+icarQuestionStyles.id="hmIcarQuestionStyles";
+icarQuestionStyles.textContent=[
+ ".hm-icar-match{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin:14px 0}",
+ ".hm-icar-match-col{min-width:0;border:1px solid #d6ad4870;border-radius:13px;overflow:hidden;background:linear-gradient(145deg,#182c20,#101c16)}",
+ ".hm-icar-match-title{padding:10px 11px;background:#263c2b;color:#ffe49a;font-weight:900;font-size:13px;border-bottom:1px solid #d6ad4844}",
+ ".hm-icar-match-row{display:grid;grid-template-columns:25px minmax(0,1fr);gap:6px;padding:10px 9px;border-bottom:1px solid #ffffff18;font-size:13px;line-height:1.45;overflow-wrap:anywhere}",
+ ".hm-icar-match-row:last-child{border-bottom:0}.hm-icar-match-label{color:#f4d78a;font-weight:900}",
+ ".hm-icar-statement{margin:10px 0;padding:12px;border:1px solid #547b5f;border-left:4px solid #d7b45b;border-radius:12px;background:#12271b;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}",
+ ".hm-icar-statement b{display:block;color:#ffe49a;font-size:11px;letter-spacing:.08em;margin-bottom:5px}",
+ ".hm-icar-question-prompt{font-size:14px;line-height:1.5;color:#e6f0e8;margin:10px 0}",
+ "@media(max-width:360px){.hm-icar-match{gap:6px}.hm-icar-match-row{grid-template-columns:21px minmax(0,1fr);padding:8px 6px;font-size:12px}.hm-icar-match-title{padding:8px 7px;font-size:12px}}"
+].join("");
+if(!document.getElementById(icarQuestionStyles.id))document.head.appendChild(icarQuestionStyles);
+function icarStripQuestionPrompt(value){
+ return String(value||"").replace(/\r/g,"").replace(/(?:\n|\s)*(?:In light of the above statements?|In the light of the above statements?|Choose the correct answer|Choose the most appropriate answer|In light of the following statements?).*$/is,"").trim();
+}
+function icarQuestionMarkup(q){
+ q=q||{};
+ const raw=String(q.question||q.text||"").replace(/\r/g,"").trim();
+ const family=String(q.format_family||"").toLowerCase();
+ const promptHtml=function(value){return value?'<div class="hm-icar-question-prompt">'+E(value)+'</div>':"";};
+ if(family==="matching"||((q.list1||[]).length&&(q.list2||[]).length)){
+  const clean=function(rows,allowed){
+   const byLabel={};
+   (Array.isArray(rows)?rows:[]).forEach(function(row){
+    if(!row)return;
+    const label=String(row.label||row.key||"").trim().toUpperCase();
+    const text=String(row.text||row.value||"").replace(/\s+/g," ").trim();
+    if(!allowed.includes(label)||!text)return;
+    byLabel[label]={label:label,text:text};
+   });
+   return allowed.filter(function(label){return !!byLabel[label];}).map(function(label){return byLabel[label];});
+  };
+  const left=clean(q.list1,["A","B","C","D","E","F"]);
+  const right=clean(q.list2,["I","II","III","IV","V","VI"]);
+  const prompt=raw.replace(/(?:^|\n)\s*(?:List\s*[- ]?I\b|\(?A\)?[.)]\s).*/is,"").trim();
+  const col=function(title,rows){
+   return '<div class="hm-icar-match-col"><div class="hm-icar-match-title">'+E(title)+'</div>'+
+    rows.map(function(row){return '<div class="hm-icar-match-row"><span class="hm-icar-match-label">'+E(row.label)+'.</span><span>'+E(row.text)+'</span></div>';}).join("")+'</div>';
+  };
+  if(left.length&&right.length){
+   return promptHtml(prompt||"Match the items in List I with the corresponding items in List II.")+
+    '<div class="hm-icar-match">'+col(q.list1_title||"List I",left)+col(q.list2_title||"List II",right)+'</div>';
+  }
+ }
+ if(family==="assertion_reason"){
+  const aRe=/Assertion\s*(?:\(\s*A\s*\)|A)\s*[:.)]?\s*/i;
+  const rRe=/Reason\s*(?:\(\s*R\s*\)|R)\s*[:.)]?\s*/i;
+  const a=raw.match(aRe);
+  const r=a?new RegExp(rRe.source,"i").exec(raw.slice(a.index+a[0].length)):null;
+  if(a&&r){
+   const aStart=a.index+a[0].length,rStart=aStart+r.index,rEnd=rStart+r[0].length;
+   const intro=raw.slice(0,a.index).replace(/labelled as reason\s*\(?R\)?/ig,"").replace(/^Reason\s*R\s*/i,"").trim();
+   const assertion=icarStripQuestionPrompt(raw.slice(aStart,rStart));
+   const reason=icarStripQuestionPrompt(raw.slice(rEnd));
+   return promptHtml(intro)+
+    '<div class="hm-icar-statement"><b>ASSERTION (A)</b>'+E(assertion)+'</div>'+
+    '<div class="hm-icar-statement"><b>REASON (R)</b>'+E(reason)+'</div>';
+  }
+ }
+ if(family==="statement_pair"||family==="statement_combination"){
+  const statementRe=/Statement\s*\(?([IVX]+|[A-Z])\)?\s*[:.)]\s*/gi;
+  const statements=[];let m;const matches=[];
+  while((m=statementRe.exec(raw))!==null)matches.push({index:m.index,end:statementRe.lastIndex,label:m[1].toUpperCase()});
+  if(matches.length>=2){
+   const intro=raw.slice(0,matches[0].index).trim();
+   matches.forEach(function(item,i){
+    const end=i+1<matches.length?matches[i+1].index:raw.length;
+    const value=icarStripQuestionPrompt(raw.slice(item.end,end));
+    if(value)statements.push({label:item.label,value:value});
+   });
+   if(statements.length){
+    return promptHtml(intro)+statements.map(function(item){
+     return '<div class="hm-icar-statement"><b>STATEMENT '+E(item.label)+'</b>'+E(item.value)+'</div>';
+    }).join("");
+   }
+  }
+  if(family==="statement_combination"){
+   const lines=raw.split("\n"),items=[],intro=[];
+   lines.forEach(function(line){
+    const match=line.match(/^\s*(?:\(([A-D])\)|([A-D])[.)])\s*(.+)$/);
+    if(match)items.push({label:(match[1]||match[2]).toUpperCase(),value:match[3].trim()});
+    else if(!items.length)intro.push(line.trim());
+    else if(line.trim()&&items.length)items[items.length-1].value+=" "+line.trim();
+   });
+   if(items.length>=2){
+    return promptHtml(intro.join(" ")) + items.map(function(item){
+     return '<div class="hm-icar-statement"><b>STATEMENT '+E(item.label)+'</b>'+E(item.value)+'</div>';
+    }).join("");
+   }
+  }
+ }
+ return '<div class="qtext" style="white-space:pre-line">'+E(raw)+'</div>';
+}
+
 const backToFolder=function(){window.hmCurrentMode=null;window.hmCurrentTestId=null;showIcarPyqFolder();};
 window.hmIcarPyqCatalog=null;
 window.hmIcarPyqTests={};
