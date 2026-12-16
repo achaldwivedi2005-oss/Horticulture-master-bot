@@ -89,8 +89,10 @@ function icarQuestionMarkup(q){
     else if(line.trim()&&items.length)items[items.length-1].value+=" "+line.trim();
    });
    if(items.length>=2){
+    const isSequence=/\\b(?:arrange|sequence|sequentially|order|steps|operations)\\b/i.test(raw);
     return promptHtml(intro.join(" ")) + items.map(function(item){
-     return '<div class="hm-icar-statement"><b>STATEMENT '+E(item.label)+'</b>'+E(item.value)+'</div>';
+     const itemLabel=isSequence?E(item.label)+".":"STATEMENT "+E(item.label);
+     return '<div class="hm-icar-statement"><b>'+itemLabel+'</b>'+E(item.value)+'</div>';
     }).join("");
    }
   }
@@ -198,7 +200,7 @@ window.renderQuestion=function(){
  let feedback="";
  if(practice&&fb){
   const unscored=fb.is_scored===false||fb.correct===null;
-  feedback='<div class="panel" style="margin-top:12px;border-color:'+(unscored?'#62706b':(fb.correct?'#75d69b':'#30343b'))+'"><b>'+(unscored?'Not scored':(fb.correct?'Correct answer ✓':'Incorrect answer'))+'</b>'+(unscored?'':('<p>Correct option: '+E(fb.correct_answer||"")+'</p>'))+'<p class="sub"><b>Source:</b> '+E(fb.source_reference||source)+'</p>'+(fb.source_answer_note?'<p class="sub">'+E(fb.source_answer_note)+'</p>':'')+'</div>';
+  feedback='<div class="panel" style="margin-top:12px;border-color:'+(unscored?'#62706b':(fb.correct?'#75d69b':'#30343b'))+'"><b>'+(unscored?'Not scored':(fb.correct?'Correct answer ✓':'Incorrect answer'))+'</b>'+(unscored?'':('<p>Correct option: '+E(fb.correct_answer||"")+'</p>'))+'<p class="sub"><b>Source:</b> '+E(fb.source_reference||source)+'</p>'+((fb.explanation||fb.source_answer_note)?'<p><b>Explanation:</b> '+E(fb.explanation||fb.source_answer_note)+'</p>':'')+'</div>';
  }
  const stem=icarQuestionMarkup(q);
  setPage('<button class="back" onclick="showIcarPyqFolder()">← ICAR Ph.D. JRF/SRF</button>'+
@@ -236,7 +238,7 @@ window.submitTest=async function(confirmIt){
     const style=right?'background:#173b27;border:1px solid #78d99c;color:#fff':(!unscored&&picked?'background:#111827;border:1px solid #30343b;color:#fff':'');
     return '<div style="padding:7px 9px;border-radius:7px;margin:3px 0;'+style+'">'+String.fromCharCode(65+j)+'. '+E(o)+'</div>';
    }).join("");
-   return '<div class="panel" style="margin:10px 0"><b>Q'+(i+1)+(unscored?' · Not scored':(q.is_correct?' · Correct ✓':(q.user_answer==null?' · Unattempted':' · Incorrect')))+'</b><div style="margin:8px 0">'+icarQuestionMarkup({question:q.question,format_family:q.format_family,list1:q.list1,list2:q.list2,matching_rows:q.matching_rows})+'</div>'+opts+'<p><b>'+(unscored?'Scoring status:':'Correct answer:')+'</b> '+E(q.correct_answer||"Not available")+'</p>'+(q.explanation?'<p><b>Explanation:</b> '+E(q.explanation)+'</p>':'')+'<p class="sub"><b>Source:</b> '+E(q.source_reference||"Horticulture Master")+'</p>'+(q.source_answer_note?'<p class="sub">'+E(q.source_answer_note)+'</p>':'')+'</div>';
+   return '<div class="panel" style="margin:10px 0"><b>Q'+(i+1)+(unscored?' · Not scored':(q.is_correct?' · Correct ✓':(q.user_answer==null?' · Unattempted':' · Incorrect')))+'</b><div style="margin:8px 0">'+icarQuestionMarkup({question:q.question,format_family:q.format_family,list1:q.list1,list2:q.list2,matching_rows:q.matching_rows})+'</div>'+opts+'<p><b>'+(unscored?'Scoring status:':'Correct answer:')+'</b> '+E(q.correct_answer||"Not available")+'</p>'+((q.explanation||q.source_answer_note)?'<p><b>Explanation:</b> '+E(q.explanation||q.source_answer_note)+'</p>':'')+'<p class="sub"><b>Source:</b> '+E(q.source_reference||"Horticulture Master")+'</p>'+(q.source_answer_note?'<p class="sub">'+E(q.source_answer_note)+'</p>':'')+'</div>';
   }).join("");
   setPage('<button class="back" onclick="showIcarPyqFolder()">← ICAR Ph.D. JRF/SRF</button><div class="hm-series-head"><span class="hm-book-ribbon">✦ ICAR PH.D. JRF/SRF ✦</span><span class="prime-tag">♛ PRIME</span></div>'+
    '<div class="hero"><div class="eyebrow">Test Completed</div><h1>Your Result is Ready</h1><div style="font-size:38px;color:var(--gold);font-weight:900;margin:15px 0">'+Number(r.percentage||0).toFixed(1)+'%</div><p>Score '+E(r.score)+' / '+E(r.maximum)+'</p></div>'+
