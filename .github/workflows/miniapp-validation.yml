@@ -22,6 +22,8 @@ jobs:
         run: python -m py_compile bot.py
       - name: Check Handbook series module JavaScript
         run: node --check public/handbook-series.js
+      - name: Check PYQ modules JavaScript
+        run: node --check public/pyq.js && node --check public/icar-pyq.js
       - name: Check Mini App HTML inline JavaScript
         run: |
           python - <<'PY'
