@@ -344,7 +344,9 @@
         "statement_pair": 3,
         "assertion_reason": 6
       },
-      "unscored_questions": []
+      "unscored_questions": [
+        101
+      ]
     },
     {
       "test_id": "icar_phd_jrf_srf__2024_vegetable_science",
