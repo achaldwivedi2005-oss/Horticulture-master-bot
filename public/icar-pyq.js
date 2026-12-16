@@ -189,7 +189,7 @@ window.showIcarPgPYQ=async function(){
    const title='ICAR PG · '+year+(shift?' · '+shift:'');
    const locked=!!item.is_locked&&!isAdmin;
    const action=locked?'showPrimePlans()':'configurePYQTest(this.dataset.topic,Number(this.dataset.count))';
-   return '<button class="panel" style="'+cardStyle+'" data-topic="'+E(topic)+'" data-count="'+Number(item.count||0)+'" onclick="'+action+'">'+
+   return '<button class="panel hm-icar-gold-card" style="'+cardStyle+'" data-topic="'+E(topic)+'" data-count="'+Number(item.count||0)+'" onclick="'+action+'">'+
     '<div class="testrow"><b style="color:#ffe49a;font-size:16px">'+E(title)+'</b><span style="color:#ffe49a">♛</span></div>'+
     '<div class="sub" style="margin-top:9px;color:#e6d6ad;font-weight:850">'+(shift?E(shift):'FULL YEAR PAPER')+'</div>'+
     '<div class="sub" style="color:#d6c9a8">'+Number(item.count||0)+' Questions · Answer key linked</div>'+
@@ -229,7 +229,7 @@ window.showIcarPyqFolder=async function(){
    const subject=String(t.subject||"Horticulture").trim();
    const year=String(t.year||"Year not listed").trim();
    const title='ICAR Ph.D. SRF · '+subject+' · '+year;
-   return '<button class="panel" style="'+cardStyle+'" data-id="'+E(t.test_id)+'" onclick="configureIcarPyqTest(this.dataset.id)">'+
+   return '<button class="panel hm-icar-gold-card" style="'+cardStyle+'" data-id="'+E(t.test_id)+'" onclick="configureIcarPyqTest(this.dataset.id)">'+
     '<div class="testrow"><b style="color:#ffe49a;font-size:14px;line-height:1.35">'+E(title)+'</b><span style="color:#ffe49a">♛</span></div>'+
     '<div class="sub" style="margin-top:9px;color:#e6d6ad;font-weight:850">'+E(subject)+' · '+E(year)+'</div>'+
     '<div class="sub" style="color:#d6c9a8">'+E(t.question_count||120)+' Questions · '+E(t.duration_minutes||120)+' Minutes</div>'+
