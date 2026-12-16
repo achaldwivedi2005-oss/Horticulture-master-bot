@@ -10565,6 +10565,23 @@ def _parse_practice_question_text(raw_text):
 ICAR_PYQ_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "icar_phd_jrf_srf")
 _ICAR_PYQ_CATALOG_CACHE = None
 _ICAR_PYQ_TEST_CACHE = {}
+_ICAR_PYQ_MATCHING_OVERRIDES_CACHE = None
+
+
+def load_icar_pyq_matching_overrides():
+    """Read corrected List-I/List-II rows from the version-controlled GitHub question bank."""
+    global _ICAR_PYQ_MATCHING_OVERRIDES_CACHE
+    if _ICAR_PYQ_MATCHING_OVERRIDES_CACHE is None:
+        override_path = os.path.join(ICAR_PYQ_DATA_DIR, "matching_overrides.json")
+        if os.path.isfile(override_path):
+            with open(override_path, "r", encoding="utf-8") as source_file:
+                overrides = json.load(source_file)
+            if not isinstance(overrides, dict):
+                raise ValueError("Invalid ICAR PYQ matching overrides")
+            _ICAR_PYQ_MATCHING_OVERRIDES_CACHE = overrides
+        else:
+            _ICAR_PYQ_MATCHING_OVERRIDES_CACHE = {}
+    return _ICAR_PYQ_MATCHING_OVERRIDES_CACHE
 
 
 def load_icar_pyq_catalog():
@@ -10600,6 +10617,25 @@ def load_icar_pyq_static_test(test_id):
     questions = test.get("questions")
     if not isinstance(questions, list) or len(questions) != int(entry.get("question_count") or 120):
         raise ValueError("ICAR PYQ static paper question count mismatch")
+
+    # Restore authoritative two-column matching lists extracted from the original
+    # uploaded PDFs/DOCX files. Question IDs and answer keys remain unchanged.
+    paper_key = test_id.replace("icar_phd_jrf_srf__", "", 1)
+    paper_overrides = load_icar_pyq_matching_overrides().get(paper_key, {})
+    if paper_overrides:
+        for question in questions:
+            if not isinstance(question, dict):
+                continue
+            source_id = str(question.get("source_question_id") or question.get("id") or "")
+            corrected = paper_overrides.get(source_id)
+            if not isinstance(corrected, dict):
+                continue
+            question["list1"] = corrected.get("list1", question.get("list1", []))
+            question["list2"] = corrected.get("list2", question.get("list2", []))
+            question["list1_title"] = "List I"
+            question["list2_title"] = "List II"
+            question["matching_rows"] = []
+
     _ICAR_PYQ_TEST_CACHE[test_id] = test
     return test
 
@@ -11277,15 +11313,21 @@ function showProfile(){navActive(3);let avatar=userPhoto?'<span class="prime-ava
 function createEffects(){let root=document.getElementById("snow");if(!root)return;root.innerHTML="";let fx=window.hmEffects||{stars:true};let reduceMotion=!!(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches);for(let i=0;i<26;i++){let f=document.createElement("i");f.className="flake";let size=3+Math.random()*4;f.style.width=size+"px";f.style.height=size+"px";f.style.left=Math.random()*100+"%";f.style.animationDuration=(7+Math.random()*10)+"s";f.style.animationDelay=(-Math.random()*15)+"s";f.style.opacity=reduceMotion?"0.45":String(.35+Math.random()*.55);if(reduceMotion){f.style.top=(Math.random()*95)+"%";f.style.animation="none";f.style.position="absolute"}root.appendChild(f)}if(!reduceMotion){for(let i=0;i<4;i++){let f=document.createElement("i");f.className="starflake";f.textContent="✦";f.style.left=Math.random()*100+"%";f.style.animationDuration=(9+Math.random()*10)+"s";f.style.animationDelay=(-Math.random()*14)+"s";f.style.opacity=String(.3+Math.random()*.6);root.appendChild(f)}for(let i=0;i<6;i++){let leaf=document.createElement("i");leaf.className="leaf-fall";leaf.textContent=["❧","🍃","❦"][i%3];leaf.style.left=Math.random()*100+"%";leaf.style.animationDuration=(13+Math.random()*12)+"s";leaf.style.animationDelay=(-Math.random()*18)+"s";leaf.style.fontSize=(12+Math.random()*9)+"px";root.appendChild(leaf)}}}
 async function loadAnnouncements(){try{let d=await api("/api/announcements"),a=d.announcements||[];let old=document.getElementById("announcementTicker");if(old)old.remove();if(!a.length)return;let el=document.createElement("div");el.id="announcementTicker";el.className="ticker";let msgs=a.map(x=>'<span>'+esc(x.message)+'</span>').join("");el.innerHTML='<span class="ticker-label">📢 NOTICE</span><div class="ticker-window"><div class="ticker-track">'+msgs+msgs+'</div></div>';document.querySelector(".top")?.after(el)}catch(e){}}
 createEffects();loadHome();
-</script><script src="/assets/handbook-series.js?v=20261212"></script></body></html>'''
+</script><script src="/assets/handbook-series.js?v=20261212"></script><script src="/assets/icar-pyq.js?v=20261216"></script></body></html>'''
 
             page_bytes = page.encode("utf-8")
             self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0"); self.send_header("Pragma", "no-cache"); self.send_header("Expires", "0"); self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https:; font-src 'self' data: https:"); self.send_header("Content-Length", str(len(page_bytes))); self.end_headers(); self.wfile.write(page_bytes)
             return
-        if path in ("/assets/miniapp_leaf_crown.png", "/assets/chess.js", "/assets/handbook-series.js"):
+        if path in ("/assets/miniapp_leaf_crown.png", "/assets/chess.js", "/assets/handbook-series.js", "/assets/icar-pyq.js"):
             asset_name = path.rsplit("/", 1)[-1]
-            asset_filename = "miniapp_chess.js" if asset_name == "chess.js" else ("miniapp_handbook_series.js" if asset_name == "handbook-series.js" else asset_name)
+            asset_filename = (
+                "miniapp_chess.js" if asset_name == "chess.js"
+                else "miniapp_handbook_series.js" if asset_name == "handbook-series.js"
+                else asset_name
+            )
             asset_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), asset_filename)
+            if asset_name == "icar-pyq.js":
+                asset_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "public", "icar-pyq.js")
             try:
                 if asset_name == "miniapp_leaf_crown.png":
                     encoded_logo_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_leaf_crown.b64")
@@ -13062,7 +13104,7 @@ def main():
         asset_dir = os.path.join(RENDER_DISK_PATH, "gallery_originals")
 
         def do_GET(self):
-            if urlparse(self.path).path.startswith("/api/") or urlparse(self.path).path in ("/", "/app", "/assets/miniapp_leaf_crown.png", "/assets/chess.js"):
+            if urlparse(self.path).path.startswith("/api/") or urlparse(self.path).path in ("/", "/app", "/assets/miniapp_leaf_crown.png", "/assets/chess.js", "/assets/handbook-series.js", "/assets/icar-pyq.js"):
                 return MiniAppHandler.do_GET(self)
             ready = self.path.rstrip("/") == "/ready"
             is_ready = bool(bot_username) or wait_for_staging_token
