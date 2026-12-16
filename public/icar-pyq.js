@@ -211,16 +211,25 @@ window.renderQuestion=function(){
  const q=questions[current];if(!q)return;
  const key=String(q.id==null?current:q.id),chosen=answers[key],practice=window.hmCurrentMode==="practice",fb=(window.hmFeedbackById||{})[key];
  const sourceId=q.source_question_id||q.id||"",source=q.source_reference||("Horticulture Master, Question ID: "+sourceId);
+ const scoredFeedback=!!(fb&&fb.is_scored!==false&&fb.correct!==null&&Number.isInteger(fb.correct_index));
+ const unscoredFeedback=!!(fb&&(fb.is_scored===false||fb.correct===null));
  const opts=(q.options||[]).map((o,i)=>{
-  let style="";
-  if(fb&&fb.is_scored!==false&&Number.isInteger(fb.correct_index)&&fb.correct_index===i)style=' style="border-color:#91e5a3;background:#173b27;color:#fff"';
-  else if(fb&&Number(chosen)===i)style=' style="border-color:#30343b;background:#111827;color:#fff"';
-  return '<button class="option '+(String(chosen)===String(i)?"selected":"")+'"'+style+(practice&&chosen!==undefined?' disabled':'')+' onclick="chooseAnswer('+current+','+i+')">'+String.fromCharCode(65+i)+'. '+E(o)+'</button>';
+  const isCorrect=!!(scoredFeedback&&fb.correct_index===i);
+  const isWrong=!!(scoredFeedback&&fb.correct===false&&Number(chosen)===i&&!isCorrect);
+  const isNeutral=!!(unscoredFeedback&&Number(chosen)===i);
+  const feedbackClass=isCorrect?" hm-icar-feedback-correct":(isWrong?" hm-icar-feedback-wrong":(isNeutral?" hm-icar-feedback-neutral":""));
+  const classes="option"+(String(chosen)===String(i)?" selected":"")+(fb?" hm-icar-feedback-option":"")+feedbackClass;
+  return '<button class="'+classes+'"'+(practice&&chosen!==undefined?' disabled':'')+' onclick="chooseAnswer('+current+','+i+')">'+String.fromCharCode(65+i)+'. '+E(o)+'</button>';
  }).join("");
  let feedback="";
  if(practice&&fb){
-  const unscored=fb.is_scored===false||fb.correct===null;
-  feedback='<div class="panel" style="margin-top:12px;border-color:'+(unscored?'#62706b':(fb.correct?'#75d69b':'#30343b'))+'"><b>'+(unscored?'Not scored':(fb.correct?'Correct answer ✓':'Incorrect answer'))+'</b>'+(unscored?'':('<p><b>Correct option:</b> '+E(fb.correct_answer||"")+(Number.isInteger(fb.correct_index)&&q.options&&q.options[fb.correct_index]!==undefined?' — '+E(q.options[fb.correct_index]):'')+'</p>'))+(fb.explanation?'<p><b>Explanation:</b> '+E(fb.explanation)+'</p>':'')+'<p class="sub"><b>Source:</b> '+E(fb.source_reference||source)+'</p>'+(fb.source_answer_note?'<p class="sub">'+E(fb.source_answer_note)+'</p>':'')+'</div>';
+  const state=unscoredFeedback?"is-unscored":(fb.correct?"is-correct":"is-wrong");
+  const title=unscoredFeedback?"Not scored":(fb.correct?"Correct answer ✓":"Incorrect answer");
+  const correctOption=Number.isInteger(fb.correct_index)&&q.options&&q.options[fb.correct_index]!==undefined?E(q.options[fb.correct_index]):"";
+  feedback='<div class="hm-icar-feedback-panel '+state+'"><div class="hm-icar-feedback-title">'+title+'</div>'+
+   (unscoredFeedback?'':('<p><b>Correct option:</b> '+E(fb.correct_answer||"")+(correctOption?' — '+correctOption:'')+'</p>'))+
+   (fb.explanation?'<p><b>Explanation:</b> '+E(fb.explanation)+'</p>':'')+
+   '<p class="sub"><b>Source:</b> '+E(fb.source_reference||source)+'</p>'+(fb.source_answer_note?'<p class="sub">'+E(fb.source_answer_note)+'</p>':'')+'</div>';
  }
  const stem=icarQuestionMarkup(q);
  setPage('<button class="back" onclick="showIcarPyqFolder()">← ICAR Ph.D. JRF/SRF</button>'+
