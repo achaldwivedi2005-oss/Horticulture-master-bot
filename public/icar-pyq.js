@@ -331,8 +331,8 @@ window.renderQuestion=function(){
   const correctOption=Number.isInteger(fb.correct_index)&&q.options&&q.options[fb.correct_index]!==undefined?E(q.options[fb.correct_index]):"";
   feedback='<div class="hm-icar-feedback-panel '+state+'"><div class="hm-icar-feedback-title">'+title+'</div>'+
    (unscoredFeedback?'':('<p><b>Correct option:</b> '+E(fb.correct_answer||"")+(correctOption?' — '+correctOption:'')+'</p>'))+
-   (fb.explanation?'<p><b>Explanation:</b> '+E(fb.explanation)+'</p>':'')+
-   '<p class="sub"><b>Source:</b> '+E(fb.source_reference||source)+'</p>'+(fb.source_answer_note?'<p class="sub">'+E(fb.source_answer_note)+'</p>':'')+'</div>';
+   ((fb.explanation||fb.source_answer_note)?'<p><b>Explanation:</b> '+E(fb.explanation||fb.source_answer_note)+'</p>':'')+
+   '<p class="sub"><b>Source:</b> '+E(fb.source_reference||source)+'</p></div>';
  }
  const stem=icarQuestionMarkup(q);
  const secondsLeft=deadline>0?Math.max(0,Number(deadline)-Math.floor(Date.now()/1000)):0;
@@ -379,7 +379,7 @@ window.submitTest=async function(confirmIt){
    const unanswered=q.user_answer===null||q.user_answer===undefined;
    const statusClass=unscored||unanswered?"":(q.is_correct?" is-correct":" is-wrong");
    const statusText=unscored?"Not scored":(unanswered?"Unattempted":(q.is_correct?"Correct ✓":"Incorrect ✕"));
-   return '<div class="panel" style="margin:10px 0"><b>Q'+(i+1)+'</b> <span class="hm-icar-review-status'+statusClass+'">'+statusText+'</span><div style="margin:8px 0">'+icarQuestionMarkup({question:q.question,format_family:q.format_family,list1:q.list1,list2:q.list2,matching_rows:q.matching_rows})+'</div>'+opts+'<p><b>'+(unscored?'Scoring status:':'Correct answer:')+'</b> '+E(q.correct_answer||"Not available")+'</p>'+(q.explanation?'<p><b>Explanation:</b> '+E(q.explanation)+'</p>':'')+'<p class="sub"><b>Source:</b> '+E(q.source_reference||"Horticulture Master")+'</p>'+(q.source_answer_note?'<p class="sub">'+E(q.source_answer_note)+'</p>':'')+'</div>';
+   return '<div class="panel" style="margin:10px 0"><b>Q'+(i+1)+'</b> <span class="hm-icar-review-status'+statusClass+'">'+statusText+'</span><div style="margin:8px 0">'+icarQuestionMarkup({question:q.question,format_family:q.format_family,list1:q.list1,list2:q.list2,matching_rows:q.matching_rows})+'</div>'+opts+'<p><b>'+(unscored?'Scoring status:':'Correct answer:')+'</b> '+E(q.correct_answer||"Not available")+'</p>'+((q.explanation||q.source_answer_note)?'<p><b>Explanation:</b> '+E(q.explanation||q.source_answer_note)+'</p>':'')+'<p class="sub"><b>Source:</b> '+E(q.source_reference||"Horticulture Master")+'</p></div>';
 
 
   }).join("");
