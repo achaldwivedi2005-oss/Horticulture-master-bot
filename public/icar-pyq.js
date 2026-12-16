@@ -84,13 +84,13 @@ function icarQuestionMarkup(q){
    const lines=raw.split("\n"),items=[],intro=[];
    lines.forEach(function(line){
     const match=line.match(/^\s*(?:\(([A-D])\)|([A-D])[.)])\s*(.+)$/);
-    if(match)items.push({label:(match[1]||match[2]).toUpperCase(),value:match[3].trim()});
+    if(match)items.push({label:(match[1]||match[2]).toUpperCase(),value:icarStripQuestionPrompt(match[3].trim())});
     else if(!items.length)intro.push(line.trim());
     else if(line.trim()&&items.length)items[items.length-1].value+=" "+line.trim();
    });
    if(items.length>=2){
-    return promptHtml(intro.join(" ")) + items.map(function(item){
-     return '<div class="hm-icar-statement"><b>STATEMENT '+E(item.label)+'</b>'+E(item.value)+'</div>';
+    return promptHtml(icarStripQuestionPrompt(intro.join(" "))) + items.map(function(item){
+     return '<div class="hm-icar-statement"><b>STATEMENT '+E(item.label)+'</b>'+E(icarStripQuestionPrompt(item.value))+'</div>';
     }).join("");
    }
   }
@@ -198,15 +198,14 @@ window.renderQuestion=function(){
  let feedback="";
  if(practice&&fb){
   const unscored=fb.is_scored===false||fb.correct===null;
-  feedback='<div class="panel" style="margin-top:12px;border-color:'+(unscored?'#62706b':(fb.correct?'#75d69b':'#30343b'))+'"><b>'+(unscored?'Not scored':(fb.correct?'Correct answer ✓':'Incorrect answer'))+'</b>'+(unscored?'':('<p>Correct option: '+E(fb.correct_answer||"")+'</p>'))+'<p class="sub"><b>Source:</b> '+E(fb.source_reference||source)+'</p>'+(fb.source_answer_note?'<p class="sub">'+E(fb.source_answer_note)+'</p>':'')+'</div>';
+  feedback='<div class="panel" style="margin-top:12px;border-color:'+(unscored?'#62706b':(fb.correct?'#75d69b':'#30343b'))+'"><b>'+(unscored?'Not scored':(fb.correct?'Correct answer ✓':'Incorrect answer'))+'</b>'+(unscored?'':('<p><b>Correct option:</b> '+E(fb.correct_answer||"")+(Number.isInteger(fb.correct_index)&&q.options&&q.options[fb.correct_index]!==undefined?' — '+E(q.options[fb.correct_index]):'')+'</p>'))+(fb.explanation?'<p><b>Explanation:</b> '+E(fb.explanation)+'</p>':'')+'<p class="sub"><b>Source:</b> '+E(fb.source_reference||source)+'</p>'+(fb.source_answer_note?'<p class="sub">'+E(fb.source_answer_note)+'</p>':'')+'</div>';
  }
  const stem=icarQuestionMarkup(q);
  setPage('<button class="back" onclick="showIcarPyqFolder()">← ICAR Ph.D. JRF/SRF</button>'+
   '<div class="testrow"><span class="pill">'+(practice?'PRACTICE MODE':'EXAM MODE')+'</span><b id="clock" style="color:var(--gold);font-size:19px">--:--</b></div>'+
   '<div class="hm-series-head"><span class="hm-book-ribbon">✦ ICAR PH.D. JRF/SRF ✦</span><span class="prime-tag">♛ PRIME</span></div>'+
   '<div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div>'+
-  '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+' · QUESTION ID '+E(sourceId)+'</div>'+stem+
-  '<p class="sub"><b>Source:</b> '+E(source)+'</p>'+opts+feedback+
+  '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+' · QUESTION ID '+E(sourceId)+'</div>'+stem+opts+feedback+
   '<div class="testrow" style="margin-top:18px"><button class="btn secondary" onclick="moveQuestion(-1)" '+(current===0?'disabled':'')+'>← Previous</button><button class="btn" onclick="moveQuestion(1)">'+(current===questions.length-1?'Review':'Next →')+'</button></div>'+
   '<div class="section"><div class="sectionhead"><h2>Question Palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map((x,i)=>'<button class="pal '+(answers[String(x.id??i)]!==undefined?'done ':'')+(i===current?'current':'')+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>').join("")+'</div></div>'+
   '<button class="btn" style="width:100%" onclick="submitTest(true)">Submit Test</button>');
