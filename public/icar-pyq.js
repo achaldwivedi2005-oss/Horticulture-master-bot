@@ -102,6 +102,7 @@ const backToFolder=function(){window.hmCurrentMode=null;window.hmCurrentTestId=n
 window.hmIcarPyqCatalog=null;
 window.hmIcarPyqTests={};
 window.showPYQ=function(){
+ window.hmCurrentMode=null;window.hmCurrentTestId=null;window.hmCurrentBrand=null;window.hmFeedbackById={};
  navActive(1);
  setPage('<button class="back" onclick="showPractice()">← Practice Hub</button>'+
   '<div class="sectionhead"><h2>📜 Previous Year Questions</h2><span class="pill">Horticulture Master</span></div>'+
@@ -123,6 +124,7 @@ window.showIcarPgPYQ=function(){
 };
 window.showOtherPYQ=function(){window.showIcarPgPYQ();};
 window.showIcarPyqFolder=async function(){
+ window.hmCurrentMode=null;window.hmCurrentTestId=null;window.hmCurrentBrand=null;window.hmFeedbackById={};
  navActive(1);
  setPage('<button class="back" onclick="showPYQ()">← Previous Year Questions</button>'+
   '<div class="sectionhead"><h2>♛ ICAR Ph.D. JRF/SRF</h2><span class="prime-tag">PRIME ONLY</span></div>'+
