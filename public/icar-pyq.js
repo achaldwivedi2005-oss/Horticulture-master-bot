@@ -126,89 +126,112 @@ window.hmIcarPyqTests={};
 window.showPYQ=function(){
  window.hmCurrentMode=null;window.hmCurrentTestId=null;window.hmCurrentBrand=null;window.hmFeedbackById={};
  navActive(1);
+ const gold='text-align:left;display:block;min-height:154px;padding:17px;border:1px solid #e7c66d;background:linear-gradient(145deg,#403318 0%,#263323 54%,#111c16 100%);box-shadow:inset 0 1px 0 #fff3c455,0 9px 24px #0006;border-radius:17px;color:#fff4d3;width:100%;';
+ const card=function(title,sub,foot,action,disabled){
+  return '<button class="panel hm-pyq-gold-folder" '+(disabled?'disabled':'onclick="'+action+'"')+' style="'+gold+(disabled?'opacity:.82;cursor:default;':'')+'">'+
+   '<div class="testrow"><span style="font-size:21px;color:#ffe49a;font-weight:950">♛</span><span class="prime-tag">'+(disabled?'COMING SOON':'PRIME')+'</span></div>'+
+   '<h2 style="margin:10px 0 5px;color:#ffe49a;font-size:19px">'+E(title)+'</h2>'+
+   '<div style="color:#f5e8c4;font-size:12px;font-weight:700">'+E(sub)+'</div>'+
+   '<div style="margin-top:13px;padding-top:10px;border-top:1px solid #d6ad4866;color:#ffe49a;font-weight:900">'+E(foot)+'</div></button>';
+ };
  setPage('<button class="back" onclick="showPractice()">← Practice Hub</button>'+
   '<div class="sectionhead"><h2>📜 Previous Year Questions</h2><span class="pill">Horticulture Master</span></div>'+
-  '<div class="panel" style="border:1px solid #d6ad48;background:linear-gradient(145deg,#2c2615,#13251b);cursor:pointer" onclick="showIcarPyqFolder()">'+
-   '<div class="testrow"><b style="color:#ffe49a">♛ ICAR Ph.D. JRF/SRF</b><span class="prime-tag">PRIME</span></div>'+
-   '<h2 style="margin:8px 0">ICAR Ph.D. Previous Year Papers</h2>'+
-   '<p class="muted">Vegetable Science · Fruit Science · Floriculture</p>'+
-   '<p class="muted">2020–2024 · 15 papers · 1,800 questions</p><button class="btn" style="width:100%">Open Prime Folder →</button></div>'+
-  '<div class="panel" style="margin-top:12px;cursor:pointer" onclick="showIcarPgPYQ()">'+
-   '<b>📘 ICAR PG</b><p class="muted">Existing ICAR PG question collection</p><button class="btn secondary" style="width:100%">Open ICAR PG →</button></div>'+
-  '<div class="panel" style="margin-top:12px;cursor:pointer" onclick="showOtherPYQ()"><b>📚 Other Previous Year Questions</b><p class="muted">ASRB NET and other existing question collections</p><button class="btn secondary" style="width:100%">Open other PYQs →</button></div>');
+  '<p class="muted">Choose your exam folder.</p>'+
+  '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(225px,1fr));gap:12px">'+
+   card('ICAR Ph.D. (SRF)','Subject-wise previous year papers','15 Papers · 3 Subjects · 2020–2024','showIcarPyqFolder()',false)+
+   card('ICAR PG (JRF)','Year-wise previous year questions','2020–2026 · Latest papers first','showIcarPgPYQ()',false)+
+   card('CUET PG','Previous year question papers','Coming Soon','showCuetPgPYQ()',true)+
+  '</div>');
 };
-window.showIcarPgPYQ=function(){
- setPage('<button class="back" onclick="showPYQ()">← Previous Year Questions</button><h2>📘 ICAR PG</h2>'+
-  '<p class="muted">Existing ICAR PG question collection. This folder is kept separate from ICAR Ph.D. JRF/SRF.</p>'+
-  '<select id="pyqexam" class="field"><option value="">All exams</option><option>ICAR JRF</option><option>ICAR SRF</option><option>ASRB NET</option></select>'+
-  '<select id="pyqyear" class="field"><option value="">All years</option>'+Array.from({length:15},(_,i)=>'<option>'+(2026-i)+'</option>').join("")+'</select>'+
-  '<button class="btn" style="width:100%" onclick="loadPYQ()">Find questions</button>');
-};
-window.showOtherPYQ=function(){window.showIcarPgPYQ();};
-window.showIcarPyqFolder=async function(){
- window.hmCurrentMode=null;window.hmCurrentTestId=null;window.hmCurrentBrand=null;window.hmFeedbackById={};
- window.hmIcarPyqCurrentFolder="";
+window.showIcarPgPYQ=async function(){
  navActive(1);
  setPage('<button class="back" onclick="showPYQ()">← Previous Year Questions</button>'+
-  '<div class="sectionhead"><h2>♛ ICAR Ph.D. Previous Year Papers</h2><span class="prime-tag">PRIME ONLY</span></div>'+
-  '<p class="muted">Select your exam folder. Both folders use the available JRF/SRF source-paper collection.</p>'+
-  '<div class="hero"><div class="eyebrow">Horticulture Master Prime</div><h2>15 Papers · 1,800 Questions</h2><p>2020–2024 · 3 Subjects · 120 Questions per Paper · 120 Minutes</p></div>'+
-  '<div id="icarPyqFolderContent"><div class="panel">Loading ICAR papers…</div></div>');
+  '<div class="sectionhead"><h2 style="color:#ffe49a">♛ ICAR PG (JRF)</h2><span class="prime-tag">PRIME</span></div>'+
+  '<p class="muted">Previous year question papers · 2026 to 2020 · Latest year first.</p>'+
+  '<div class="hero" style="border:1px solid #d6ad48;background:linear-gradient(145deg,#403318,#1b2b20)"><div class="eyebrow">ICAR PG · JRF</div><h2>2026 – 2020</h2><p>Year-wise question sets · Select a year to practise or attempt in exam mode.</p></div>'+
+  '<div id="icarPgJrfFolders"><div class="panel">Loading ICAR PG papers…</div></div>');
+ try{
+  const data=await api("/api/practice/topics");
+  const all=data.topics||[];
+  const items=all.filter(function(item){
+   const topic=String(item.topic||"");
+   const match=topic.match(/\b(20\d{2})\b/);
+   const year=match?Number(match[1]):0;
+   return topic.indexOf("ICAR JRF PYQ · ")===0&&year>=2020&&year<=2026;
+  });
+  items.sort(function(a,b){
+   const getYear=function(x){const m=String(x.topic||"").match(/\b(20\d{2})\b/);return m?Number(m[1]):0;};
+   const getShift=function(x){const m=String(x.topic||"").match(/Shift\s*(\d+)/i);return m?Number(m[1]):0;};
+   return getYear(b)-getYear(a)||getShift(a)-getShift(b)||String(a.topic).localeCompare(String(b.topic));
+  });
+  const box=document.getElementById("icarPgJrfFolders");if(!box)return;
+  const cardStyle='text-align:left;min-width:0;padding:15px;border:1px solid #d6ad48;background:linear-gradient(145deg,#403318 0%,#263323 56%,#111c16 100%);box-shadow:inset 0 1px 0 #fff3c433,0 7px 18px #0005;border-radius:15px;color:#f8f1df;';
+  if(!items.length){
+   box.innerHTML='<div class="panel"><b>ICAR PG papers are not available right now.</b><p class="muted">The folder will show the 2020–2026 question sets as soon as the question library is available.</p></div>';
+   return;
+  }
+  box.innerHTML='<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(225px,1fr));gap:10px">'+items.map(function(item){
+   const topic=String(item.topic||"");
+   const year=(topic.match(/\b20\d{2}\b/)||[])[0]||"Year";
+   const shift=(topic.match(/Shift\s*\d+/i)||[])[0]||"";
+   const title='ICAR PG · '+year+(shift?' · '+shift:'');
+   const locked=!!item.is_locked&&!isAdmin;
+   const action=locked?'showPrimePlans()':'configurePYQTest(this.dataset.topic,Number(this.dataset.count))';
+   return '<button class="panel" style="'+cardStyle+'" data-topic="'+E(topic)+'" data-count="'+Number(item.count||0)+'" onclick="'+action+'">'+
+    '<div class="testrow"><b style="color:#ffe49a;font-size:16px">'+E(title)+'</b><span style="color:#ffe49a">♛</span></div>'+
+    '<div class="sub" style="margin-top:9px;color:#e6d6ad;font-weight:850">'+(shift?E(shift):'FULL YEAR PAPER')+'</div>'+
+    '<div class="sub" style="color:#d6c9a8">'+Number(item.count||0)+' Questions · Answer key linked</div>'+
+    '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #d6ad4855;color:#ffe49a;font-weight:900">'+(locked?'Unlock with Prime →':'Open Paper →')+'</div></button>';
+  }).join("")+'</div>';
+ }catch(e){
+  const box=document.getElementById("icarPgJrfFolders");
+  if(box)box.innerHTML='<div class="panel">Unable to load ICAR PG papers: '+E(e.message)+'</div>';
+ }
+};
+window.showCuetPgPYQ=function(){
+ navActive(1);
+ setPage('<button class="back" onclick="showPYQ()">← Previous Year Questions</button>'+
+  '<div class="sectionhead"><h2 style="color:#ffe49a">♛ CUET PG</h2><span class="prime-tag">COMING SOON</span></div>'+
+  '<div class="panel" style="margin-top:12px;border:1px solid #d6ad48;background:linear-gradient(145deg,#403318,#1b2b20);padding:22px;text-align:center"><div style="font-size:32px;color:#ffe49a">♛</div><h2 style="color:#ffe49a">CUET PG Question Papers</h2><p class="muted">Previous year papers and practice sets will be added here soon.</p><span class="prime-tag">COMING SOON</span></div>');
+};
+window.showOtherPYQ=function(){window.showCuetPgPYQ();};
+window.showIcarPyqFolder=async function(){
+ window.hmCurrentMode=null;window.hmCurrentTestId=null;window.hmCurrentBrand=null;window.hmFeedbackById={};
+ window.hmIcarPyqCurrentFolder="srf";
+ navActive(1);
+ setPage('<button class="back" onclick="showPYQ()">← Previous Year Questions</button>'+
+  '<div class="sectionhead"><h2 style="color:#ffe49a">♛ ICAR Ph.D. (SRF)</h2><span class="prime-tag">PRIME ONLY</span></div>'+
+  '<p class="muted">Subject-wise SRF previous year papers. Every paper card displays its subject and year.</p>'+
+  '<div class="hero" style="border:1px solid #d6ad48;background:linear-gradient(145deg,#403318,#1b2b20)"><div class="eyebrow">HORTICULTURE MASTER PRIME</div><h2>15 Papers · 1,800 Questions</h2><p>2020–2024 · Fruit Science · Vegetable Science · Floriculture</p></div>'+
+  '<div id="icarPyqFolderContent"><div class="panel">Loading SRF papers…</div></div>');
  try{
   const catalog=await api("/api/icar-pyq/catalog");
   window.hmIcarPyqCatalog=catalog;
-  const tests=catalog.tests||[];
-  const el=document.getElementById("icarPyqFolderContent");if(!el)return;
-  const folderStyle='text-align:left;min-height:148px;padding:17px;border:1px solid #e7c66d;background:linear-gradient(145deg,#3b3018 0%,#1b2b20 58%,#101b16 100%);box-shadow:inset 0 1px 0 #fff3c455,0 8px 22px #0005;border-radius:17px;color:#fff4d3;';
-  const folderCard=function(kind,title,subtitle){
-   const count=tests.length;
-   return '<button class="panel" style="'+folderStyle+'" onclick="openIcarPyqExamFolder(\''+kind+'\')">'+
-    '<div class="testrow"><span style="font-size:21px;color:#ffe49a;font-weight:950">♛</span><span class="prime-tag">PRIME</span></div>'+
-    '<h2 style="margin:10px 0 5px;color:#ffe49a;font-size:20px">'+E(title)+'</h2>'+
-    '<div style="color:#f5e8c4;font-size:12px;font-weight:700">'+E(subtitle)+'</div>'+
-    '<div style="margin-top:13px;padding-top:10px;border-top:1px solid #d6ad4866;color:#ffe49a;font-weight:900">'+E(count)+' Papers · 2020–2024 →</div></button>';
-  };
-  el.innerHTML='<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(225px,1fr));gap:12px">'+
-   folderCard("jrf","ICAR JRF","Previous Year Question Papers")+
-   folderCard("srf","ICAR SRF","Subject-wise Previous Year Papers")+
-   '</div><div class="panel" style="margin-top:12px;border:1px solid #d6ad4866;background:linear-gradient(145deg,#1a2a1e,#111b16);color:#d8e5d8;font-size:12px;line-height:1.55"><b style="color:#ffe49a">Paper source note</b><br>Available source catalog identifies these papers jointly as ICAR Ph.D. JRF/SRF. The two folders organise the same verified source-paper collection for easier access; they do not represent two separately documented question sets.</div>';
- }catch(e){const el=document.getElementById("icarPyqFolderContent");if(el)el.innerHTML='<div class="panel">Unable to load ICAR papers: '+E(e.message)+'</div>';}
-};
-window.openIcarPyqExamFolder=async function(kind){
- const exam=String(kind||"jrf").toLowerCase()==="srf"?"SRF":"JRF";
- let catalog=window.hmIcarPyqCatalog;
- try{
-  if(!catalog||!Array.isArray(catalog.tests)){
-   catalog=await api("/api/icar-pyq/catalog");
-   window.hmIcarPyqCatalog=catalog;
-  }
   const tests=(catalog.tests||[]).slice().sort(function(a,b){
-   if(exam==="SRF"){
-    const subjectOrder=String(a.subject||"").localeCompare(String(b.subject||""));
-    return subjectOrder||Number(a.year)-Number(b.year);
-   }
-   return Number(a.year)-Number(b.year)||String(a.subject||"").localeCompare(String(b.subject||""));
+   return String(a.subject||"").localeCompare(String(b.subject||""))||Number(a.year)-Number(b.year);
   });
-  window.hmIcarPyqCurrentFolder=exam.toLowerCase();
   tests.forEach(function(t){window.hmIcarPyqTests[t.test_id]=t;});
-  const cards=tests.map(function(t){
+  const box=document.getElementById("icarPyqFolderContent");if(!box)return;
+  const cardStyle='text-align:left;min-width:0;padding:15px;border:1px solid #d6ad48;background:linear-gradient(145deg,#403318 0%,#263323 56%,#111c16 100%);box-shadow:inset 0 1px 0 #fff3c433,0 7px 18px #0005;border-radius:15px;color:#f8f1df;';
+  box.innerHTML='<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(225px,1fr));gap:10px">'+tests.map(function(t){
    const subject=String(t.subject||"Horticulture").trim();
    const year=String(t.year||"Year not listed").trim();
-   const heading=exam==="SRF"?"ICAR SRF · "+subject+" · "+year:"ICAR JRF · "+year;
-   return '<button class="panel" style="text-align:left;min-width:0;padding:14px;border:1px solid #d6ad48;background:linear-gradient(145deg,#352b18 0%,#1b2d21 60%,#111c16 100%);box-shadow:inset 0 1px 0 #fff3c433,0 6px 16px #0004;border-radius:15px;color:#f8f1df" data-id="'+E(t.test_id)+'" onclick="configureIcarPyqTest(this.dataset.id)">'+
-    '<div class="testrow"><b style="color:#ffe49a;font-size:14px;line-height:1.35">'+E(heading)+'</b><span style="color:#ffe49a">♛</span></div>'+
-    '<div class="sub" style="margin-top:8px;color:#e6d6ad;font-weight:800">'+E(subject)+'</div>'+
+   const title='ICAR Ph.D. SRF · '+subject+' · '+year;
+   return '<button class="panel" style="'+cardStyle+'" data-id="'+E(t.test_id)+'" onclick="configureIcarPyqTest(this.dataset.id)">'+
+    '<div class="testrow"><b style="color:#ffe49a;font-size:14px;line-height:1.35">'+E(title)+'</b><span style="color:#ffe49a">♛</span></div>'+
+    '<div class="sub" style="margin-top:9px;color:#e6d6ad;font-weight:850">'+E(subject)+' · '+E(year)+'</div>'+
     '<div class="sub" style="color:#d6c9a8">'+E(t.question_count||120)+' Questions · '+E(t.duration_minutes||120)+' Minutes</div>'+
-    '<div class="sub" style="color:#d6c9a8">+4 / −1 · Previous Year Paper</div>'+
+    '<div class="sub" style="color:#d6c9a8">+4 / −1 · SRF paper</div>'+
     '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #d6ad4855;color:#ffe49a;font-weight:900">Open Paper →</div></button>';
-  }).join("");
-  setPage('<button class="back" onclick="showIcarPyqFolder()">← ICAR JRF / SRF Folders</button>'+
-   '<div class="sectionhead"><h2 style="color:#ffe49a">♛ ICAR '+exam+'</h2><span class="prime-tag">PRIME ONLY</span></div>'+
-   '<p class="muted">'+(exam==="SRF"?"Subject-wise papers with year clearly shown on every card.":"All available JRF/SRF source papers organised by year.")+'</p>'+
-   '<div class="hero" style="border:1px solid #d6ad48;background:linear-gradient(145deg,#3b3018,#18271c)"><div class="eyebrow">ICAR '+exam+' · PREVIOUS YEARS</div><h2>'+tests.length+' Papers</h2><p>2020–2024 · 120 Questions · 120 Minutes per full paper</p></div>'+
-   (cards?'<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px">'+cards+'</div>':'<div class="panel">No papers are listed in this folder yet.</div>')+
-   '<div class="panel" style="margin-top:12px;border:1px solid #d6ad4866;background:#16251b;font-size:12px;color:#d8e5d8">Source records are labelled ICAR Ph.D. JRF/SRF. These cards keep the original paper content and IDs unchanged.</div>');
- }catch(e){setPage('<button class="back" onclick="showIcarPyqFolder()">← ICAR JRF / SRF Folders</button><div class="panel">Unable to load papers: '+E(e.message)+'</div>');}
+  }).join("")+'</div>';
+ }catch(e){
+  const box=document.getElementById("icarPyqFolderContent");
+  if(box)box.innerHTML='<div class="panel">Unable to load SRF papers: '+E(e.message)+'</div>';
+ }
+};
+window.openIcarPyqExamFolder=async function(kind){
+ window.hmIcarPyqCurrentFolder="srf";
+ window.showIcarPyqFolder();
 };
 window.configureIcarPyqTest=function(testId){
  const t=(window.hmIcarPyqTests||{})[testId];if(!t){alert("Paper details are unavailable. Reopen the ICAR folder.");return;}
