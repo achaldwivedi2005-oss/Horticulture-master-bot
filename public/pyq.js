@@ -28,7 +28,7 @@
       '<div class="panel"><b>Choose test mode</b><div class="pyq-mode-choice"><button id="pyqPracticeBtn" class="active" onclick="setPYQMode(\'practice\')">📘 Practice Mode</button><button id="pyqExamBtn" onclick="setPYQMode(\'exam\')">📝 Exam Mode</button></div>'+
       '<input id="pyqModeValue" type="hidden" value="practice"><div class="pyq-settings-grid">'+
       '<div class="pyq-setting"><label>Question count</label><select id="pyqCount" class="field">'+countOptions+'</select></div>'+
-      '<div class="pyq-setting"><label>Timer</label><select id="pyqTimerSelect" class="field"><option value="0">OFF · No timer</option><option value="30">30 minutes</option><option value="60">60 minutes</option><option value="90">90 minutes</option><option value="120">120 minutes</option><option value="custom">Custom minutes</option></select></div>'+
+      '<div class="pyq-setting"><label>Timer</label><select id="pyqTimerSelect" class="field"><option value="0">OFF · No timer</option><option value="30">30 minutes</option><option value="60">60 minutes</option><option value="90">90 minutes</option><option value="120" '+(String(topic).indexOf("ICAR JRF PYQ · ")===0?'selected':"") +'>120 minutes</option><option value="custom">Custom minutes</option></select></div>'+
       '<div class="pyq-setting"><label>Custom question count</label><input id="pyqCustomCount" class="field" type="number" min="1" max="'+total+'" placeholder="1–'+total+'"></div>'+
       '<div class="pyq-setting"><label>Custom timer (minutes)</label><input id="pyqCustomTimer" class="field" type="number" min="1" max="600" placeholder="1–600"></div>'+
       '<div class="pyq-setting"><label>Correct answer marks</label><input id="pyqCorrectMarks" class="field" type="number" step="0.25" value="4"></div>'+
