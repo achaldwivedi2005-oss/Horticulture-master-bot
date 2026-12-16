@@ -55,9 +55,13 @@ function icarStripQuestionPrompt(value){
 }
 function icarQuestionMarkup(q){
  q=q||{};
- const raw=String(q.question||q.text||"").replace(/\r/g,"").trim();
  const family=String(q.format_family||"").toLowerCase();
- const promptHtml=function(value){return value?'<div class="hm-icar-question-prompt">'+E(value)+'</div>':"";};
+ const sourceRaw=String(q.question||q.text||"").replace(/\r/g,"").trim();
+ const raw=family==="matching"?sourceRaw:sourceRaw.replace(/\s+/g," ").trim();
+ const promptHtml=function(value){
+  const clean=String(value||"").replace(/\s+/g," ").trim();
+  return clean?'<div class="hm-icar-question-prompt">'+E(clean)+'</div>':"";
+ };
  if(family==="matching"||((q.list1||[]).length&&(q.list2||[]).length)){
   const clean=function(rows,allowed){
    const byLabel={};
@@ -97,7 +101,7 @@ function icarQuestionMarkup(q){
     '<div class="hm-icar-statement"><b>REASON (R)</b>'+E(reason)+'</div>';
   }
  }
- if(family==="statement_pair"||family==="statement_combination"){
+ if(family==="statement_pair"||family==="statement_combination"||family==="direct"){
   const statementRe=/Statement\s*\(?([IVX]+|[A-Z])\)?\s*[:.)]\s*/gi;
   const statements=[];let m;const matches=[];
   while((m=statementRe.exec(raw))!==null)matches.push({index:m.index,end:statementRe.lastIndex,label:m[1].toUpperCase()});
@@ -114,7 +118,7 @@ function icarQuestionMarkup(q){
     }).join("");
    }
   }
-  if(family==="statement_combination"){
+  if(family==="statement_combination"||family==="direct"){
    const lines=raw.split("\n"),items=[],intro=[];
    lines.forEach(function(line){
     const markerRe=/(?:^|\s)(?:\(([A-F])\)|([A-F])[.)])\s*/g,found=[];
