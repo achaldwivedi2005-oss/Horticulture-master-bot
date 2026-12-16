@@ -117,18 +117,30 @@ function icarQuestionMarkup(q){
   if(family==="statement_combination"){
    const lines=raw.split("\n"),items=[],intro=[];
    lines.forEach(function(line){
-    const match=line.match(/^\s*(?:\(([A-D])\)|([A-D])[.)])\s*(.+)$/);
-    if(match)items.push({label:(match[1]||match[2]).toUpperCase(),value:icarStripQuestionPrompt(match[3].trim())});
-    else if(!items.length)intro.push(line.trim());
-    else if(line.trim()&&items.length)items[items.length-1].value+=" "+line.trim();
+    const markerRe=/(?:^|\s)(?:\(([A-F])\)|([A-F])[.)])\s*/g,found=[];
+    let marker;
+    while((marker=markerRe.exec(line))!==null){
+     const label=(marker[1]||marker[2]).toUpperCase();
+     const markerText=marker[1]?"("+label+")":label+".";
+     found.push({label:label,start:marker.index+marker[0].lastIndexOf(markerText),end:markerRe.lastIndex});
+    }
+    if(found.length){
+     const prefix=line.slice(0,found[0].start).trim();
+     if(prefix){if(items.length)items[items.length-1].value+=" "+prefix;else intro.push(prefix);}
+     found.forEach(function(item,i){
+      const end=i+1<found.length?found[i+1].start:line.length;
+      const value=icarStripQuestionPrompt(line.slice(item.end,end).trim());
+      if(value)items.push({label:item.label,value:value});
+     });
+    }else if(!items.length)intro.push(line.trim());
+    else if(line.trim())items[items.length-1].value+=" "+line.trim();
    });
    if(items.length>=2){
     return promptHtml(icarStripQuestionPrompt(intro.join(" "))) + items.map(function(item){
      return '<div class="hm-icar-statement"><b>'+E(item.label)+'.</b>'+E(icarStripQuestionPrompt(item.value))+'</div>';
     }).join("");
    }
-  }
- }
+  } }
  return '<div class="qtext" style="white-space:pre-line">'+E(raw)+'</div>';
 }
 
@@ -232,7 +244,7 @@ window.showIcarPyqFolder=async function(){
    return '<button class="panel hm-icar-gold-card" style="'+cardStyle+'" data-id="'+E(t.test_id)+'" onclick="configureIcarPyqTest(this.dataset.id)">'+
     '<div class="testrow"><b style="color:#ffe49a;font-size:14px;line-height:1.35">'+E(title)+'</b><span style="color:#ffe49a">♛</span></div>'+
     '<div class="sub" style="margin-top:9px;color:#e6d6ad;font-weight:850">'+E(subject)+' · '+E(year)+'</div>'+
-    '<div class="sub" style="color:#d6c9a8">'+E(t.question_count||120)+' Questions · '+E(t.duration_minutes||120)+' Minutes</div>'+
+    '<div class="sub" style="color:#d6c9a8">'+E(t.question_count||120)+' Questions · Timer OFF by default</div>'+
     '<div class="sub" style="color:#d6c9a8">+4 / −1 · SRF paper</div>'+
     '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #d6ad4855;color:#ffe49a;font-weight:900">Open Paper →</div></button>';
   }).join("")+'</div>';
@@ -268,7 +280,7 @@ window.configureIcarPyqTest=function(testId){
    '<input id="icarMode" type="hidden" value="exam">'+
    '<p class="muted" style="font-size:11px">Exam Mode hides answers until submission. Practice Mode shows feedback after each answer.</p></div>'+
   '<div class="panel"><h3>Number of Questions</h3><select id="icarCount" class="field"><option value="120">Full Paper · 120 Questions</option><option value="60">60 Questions · Random Selection</option><option value="30">30 Questions · Random Selection</option></select>'+
-   '<h3 style="margin-top:14px">Time Limit (minutes)</h3><input id="icarDuration" class="field" type="number" min="1" max="600" value="120">'+
+   '<h3 style="margin-top:14px">Time Limit (minutes, optional)</h3><input id="icarDuration" class="field" type="number" min="0" max="600" value="0" placeholder="0 = OFF · 1–600 minutes">'+
    '<h3 style="margin-top:14px">Marking Scheme</h3><select id="icarMarking" class="field"><option value="4,1">+4 / −1 · ICAR Pattern</option><option value="1,0.25">+1 / −0.25</option><option value="1,0">+1 / 0</option></select></div>'+
   '<div class="panel"><b>♛ Prime Member Access</b><p class="muted">This complete SRF paper is available to Horticulture Master Prime Members.</p></div>'+
   '<button class="btn" style="width:100%" onclick="startIcarPyqTest()">Start Test →</button>');
@@ -276,19 +288,20 @@ window.configureIcarPyqTest=function(testId){
 window.startIcarPyqTest=async function(){
  const id=window.hmIcarPyqSelectedTestId,t=(window.hmIcarPyqTests||{})[id];if(!t){alert("Select an ICAR paper first.");return;}
  const mode=(document.getElementById("icarMode")||{}).value||"exam";
- const count=Number(document.getElementById("icarCount")?.value||120),duration=Number(document.getElementById("icarDuration")?.value||120);
+ const durationField=document.getElementById("icarDuration")?.value;
+  const count=Number(document.getElementById("icarCount")?.value||120),duration=Number(durationField==null||durationField===""?0:durationField);
  const marks=(document.getElementById("icarMarking")?.value||"4,1").split(",");
  const positive=Number(marks[0]),negative=Number(marks[1]);
- if(!Number.isInteger(duration)||duration<1||duration>600){alert("Enter a time limit from 1 to 600 minutes.");return;}
+ if(!Number.isInteger(duration)||duration<0||duration>600){alert("Timer can be OFF (0) or set from 1 to 600 minutes.");return;}
  try{
   const d=await api("/api/mock/start",{test_id:id,mode:mode,question_count:count,duration_minutes:duration,marking:{correct:positive,incorrect:negative},shuffle_questions:count<120});
   window.hmCurrentMode=mode;window.hmCurrentTestId=id;window.hmFeedbackById={};window.hmTimerDurationSeconds=duration*60;
   window.hmCurrentTestTitle="ICAR Ph.D. SRF · "+String(t.subject||"")+" · "+String(t.year||"");
   window.hmCurrentBrand="ICAR Ph.D. SRF · "+String(t.subject||"")+" · "+String(t.year||"")+" · HORTICULTURE MASTER";
   window.hmCurrentBackFn="showIcarPyqFolder()";window.hmCurrentBackLabel="ICAR Ph.D. SRF";
-  attemptId=d.attempt_id;questions=d.questions||[];answers={};current=0;deadline=d.deadline;
+  attemptId=d.attempt_id;questions=d.questions||[];answers={};current=0;deadline=Number(d.deadline||0);
   if(!questions.length){alert("No questions were returned for this paper.");return;}
-  renderQuestion();clearInterval(timer);timer=setInterval(updateTimer,1000);updateTimer();
+  renderQuestion();clearInterval(timer);if(deadline>0){timer=setInterval(updateTimer,1000);}updateTimer();
  }catch(e){if(e.message==="prime_membership_required"||e.message==="premium_required")showPrimePlans();else alert(e.message||"Could not start this ICAR paper.");}
 };
 const priorRender=window.renderQuestion;
