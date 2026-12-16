@@ -157,7 +157,7 @@ window.showIcarPyqFolder=async function(){
   const catalog=await api("/api/icar-pyq/catalog");
   window.hmIcarPyqCatalog=catalog;
   const tests=catalog.tests||[];
-  const subjects=["Vegetable Science","Fruit Science","Floriculture"];
+  const subjects=Array.from(new Set([].concat(catalog.subjects||[],tests.map(t=>t.subject).filter(Boolean)))).sort();
   const el=document.getElementById("icarPyqSubjects");if(!el)return;
   el.innerHTML=subjects.map(subject=>{
    const papers=tests.filter(t=>t.subject===subject).sort((a,b)=>Number(a.year)-Number(b.year));
@@ -167,7 +167,7 @@ window.showIcarPyqFolder=async function(){
      window.hmIcarPyqTests[t.test_id]=t;
      return '<button class="panel" style="text-align:left;border:1px solid #d6ad4866;background:linear-gradient(145deg,#17281d,#101b16)" data-id="'+E(t.test_id)+'" onclick="configureIcarPyqTest(this.dataset.id)">'+
       '<div class="testrow"><b>'+E(t.year)+'</b><span style="color:#ffe49a">♛</span></div>'+
-      '<div class="sub">120 Questions</div><div class="sub">120 Minutes</div><div class="sub">+4 / −1</div>'+
+      '<div class="sub" style="color:#ffe49a;font-weight:850">JRF / SRF PAPER FILE</div><div class="sub">'+E(t.file||String(t.year)+'_'+String(t.subject||'paper').toLowerCase().replace(/[^a-z0-9]+/g,'_')+'.json')+'</div><div class="sub">'+E(t.question_count||120)+' Questions · '+E(t.duration_minutes||120)+' Minutes</div><div class="sub">+4 / −1</div>'+
       '<div style="margin-top:8px;color:#ffe49a;font-weight:800">Open Paper →</div></button>';
     }).join("")+'</div></section>';
   }).join("");
