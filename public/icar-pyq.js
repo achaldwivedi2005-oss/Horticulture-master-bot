@@ -165,9 +165,10 @@ window.showIcarPyqFolder=async function(){
     '<div class="testrow"><h3>'+E(subject)+'</h3><span class="prime-tag">♛ PRIME</span></div>'+
     '<div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">'+papers.map(t=>{
      window.hmIcarPyqTests[t.test_id]=t;
+     const paperTitle=String(t.title||"").trim()||[String(t.exam_type||t.exam||"JRF / SRF").trim(),String(t.subject||subject).trim(),String(t.year||"").trim()].filter(Boolean).join(" ");
      return '<button class="panel" style="text-align:left;border:1px solid #d6ad4866;background:linear-gradient(145deg,#17281d,#101b16)" data-id="'+E(t.test_id)+'" onclick="configureIcarPyqTest(this.dataset.id)">'+
-      '<div class="testrow"><b>'+E(t.year)+'</b><span style="color:#ffe49a">♛</span></div>'+
-      '<div class="sub" style="color:#ffe49a;font-weight:850">JRF / SRF PAPER FILE</div><div class="sub">'+E(t.file||String(t.year)+'_'+String(t.subject||'paper').toLowerCase().replace(/[^a-z0-9]+/g,'_')+'.json')+'</div><div class="sub">'+E(t.question_count||120)+' Questions · '+E(t.duration_minutes||120)+' Minutes</div><div class="sub">+4 / −1</div>'+
+      '<div class="testrow"><b>'+E(paperTitle)+'</b><span style="color:#ffe49a">♛</span></div>'+
+      '<div class="sub" style="color:#ffe49a;font-weight:850">PREVIOUS YEAR PAPER FILE · '+E(t.year)+'</div><div class="sub">'+E(t.file||String(t.year)+'_'+String(t.subject||'paper').toLowerCase().replace(/[^a-z0-9]+/g,'_')+'.json')+'</div><div class="sub">'+E(t.question_count||120)+' Questions · '+E(t.duration_minutes||120)+' Minutes</div><div class="sub">+4 / −1</div>'+
       '<div style="margin-top:8px;color:#ffe49a;font-weight:800">Open Paper →</div></button>';
     }).join("")+'</div></section>';
   }).join("");
