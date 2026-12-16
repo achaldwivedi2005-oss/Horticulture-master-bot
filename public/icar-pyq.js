@@ -124,7 +124,7 @@ function icarQuestionMarkup(q){
    });
    if(items.length>=2){
     return promptHtml(icarStripQuestionPrompt(intro.join(" "))) + items.map(function(item){
-     return '<div class="hm-icar-statement"><b>STATEMENT '+E(item.label)+'</b>'+E(icarStripQuestionPrompt(item.value))+'</div>';
+     return '<div class="hm-icar-statement"><b>'+E(item.label)+'.</b>'+E(icarStripQuestionPrompt(item.value))+'</div>';
     }).join("");
    }
   }
