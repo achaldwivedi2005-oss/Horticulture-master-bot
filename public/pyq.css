@@ -124,3 +124,73 @@ main.wrap{
   #app .matching-cell{padding:9px 8px!important;font-size:13px!important;line-height:1.5!important}
   #app .matching-cell strong{display:inline-block;min-width:19px}
 }
+
+
+/* ICAR Ph.D. JRF/SRF: full-width question content and two complete matching lists. */
+#app .hm-icar-question-prompt,
+#app .hm-icar-match,
+#app .hm-icar-match-col,
+#app .hm-icar-match-title,
+#app .hm-icar-match-row,
+#app .hm-icar-statement,
+#app .hm-icar-feedback-panel,
+#app .hm-icar-review-option,
+#app .option{
+  box-sizing:border-box!important;
+  min-width:0!important;
+  max-width:100%!important;
+}
+#app .hm-icar-match{
+  display:grid!important;
+  width:100%!important;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;
+  gap:8px!important;
+  margin:14px 0!important;
+  overflow:visible!important;
+}
+#app .hm-icar-match-col{
+  width:100%!important;
+  overflow:hidden!important;
+}
+#app .hm-icar-match-title{
+  padding:10px 8px!important;
+  white-space:normal!important;
+  overflow-wrap:anywhere!important;
+}
+#app .hm-icar-match-row{
+  display:grid!important;
+  grid-template-columns:22px minmax(0,1fr)!important;
+  gap:5px!important;
+  width:100%!important;
+  padding:9px 7px!important;
+  font-size:13px!important;
+  line-height:1.5!important;
+  overflow-wrap:anywhere!important;
+  word-break:normal!important;
+}
+#app .hm-icar-match-row>span{min-width:0!important;overflow-wrap:anywhere!important}
+#app .hm-icar-question-prompt,
+#app .hm-icar-statement,
+#app .hm-icar-feedback-panel,
+#app .hm-icar-review-option,
+#app .option{
+  width:100%!important;
+  overflow-wrap:anywhere!important;
+  word-break:normal!important;
+  white-space:normal;
+}
+#app .hm-icar-statement{white-space:pre-wrap!important}
+#app .palette{display:flex;flex-wrap:wrap;gap:6px;max-width:100%;overflow:visible}
+#app .palette button{flex:0 0 auto;min-width:32px}
+@media(max-width:420px){
+  main.wrap{padding-left:12px!important;padding-right:12px!important}
+  #app .hm-icar-match{gap:6px!important}
+  #app .hm-icar-match-title{font-size:11px!important;padding:8px 6px!important}
+  #app .hm-icar-match-row{grid-template-columns:19px minmax(0,1fr)!important;padding:8px 5px!important;font-size:11.5px!important;line-height:1.45!important}
+  #app .hm-icar-question-prompt{font-size:13px!important;line-height:1.55!important}
+  #app .hm-icar-statement{padding:10px!important;font-size:13px!important}
+  #app .option{padding:12px 10px!important;font-size:13px!important}
+}
+@media(prefers-reduced-motion:reduce){
+  #app .hm-icar-match-col,#app .hm-icar-match-row{scroll-behavior:auto!important}
+}
