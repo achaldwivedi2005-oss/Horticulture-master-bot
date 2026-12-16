@@ -262,10 +262,16 @@ window.submitTest=async function(confirmIt){
    const unscored=q.scoring_status==="unscored"||q.is_correct===null;
    const opts=(q.options||[]).map((o,j)=>{
     const right=!unscored&&Number.isInteger(q.correct_index)&&q.correct_index===j;
-    const picked=Array.isArray(q.user_answer)?q.user_answer.includes(j):Number(q.user_answer)===j;
-    const style=right?'background:#173b27;border:1px solid #78d99c;color:#fff':(!unscored&&picked?'background:#111827;border:1px solid #30343b;color:#fff':'');
-    return '<div style="padding:7px 9px;border-radius:7px;margin:3px 0;'+style+'">'+String.fromCharCode(65+j)+'. '+E(o)+'</div>';
+    const picked=q.user_answer!==null&&q.user_answer!==undefined&&(Array.isArray(q.user_answer)?q.user_answer.includes(j):Number(q.user_answer)===j);
+    const wrong=!unscored&&q.is_correct===false&&picked&&!right;
+    const state=unscored?(picked?" is-unscored":""):(right?" is-correct":(wrong?" is-wrong":""));
+    return '<div class="hm-icar-review-option'+state+'">'+String.fromCharCode(65+j)+'. '+E(o)+'</div>';
    }).join("");
+   const unanswered=q.user_answer===null||q.user_answer===undefined;
+   const statusClass=unscored||unanswered?"":(q.is_correct?" is-correct":" is-wrong");
+   const statusText=unscored?"Not scored":(unanswered?"Unattempted":(q.is_correct?"Correct ✓":"Incorrect ✕"));
+   return '<div class="panel" style="margin:10px 0"><b>Q'+(i+1)+'</b> <span class="hm-icar-review-status'+statusClass+'">'+statusText+'</span><div style="margin:8px 0">'+icarQuestionMarkup({question:q.question,format_family:q.format_family,list1:q.list1,list2:q.list2,matching_rows:q.matching_rows})+'</div>'+opts+'<p><b>'+(unscored?'Scoring status:':'Correct answer:')+'</b> '+E(q.correct_answer||"Not available")+'</p>'+(q.explanation?'<p><b>Explanation:</b> '+E(q.explanation)+'</p>':'')+'<p class="sub"><b>Source:</b> '+E(q.source_reference||"Horticulture Master")+'</p>'+(q.source_answer_note?'<p class="sub">'+E(q.source_answer_note)+'</p>':'')+'</div>';
+
    return '<div class="panel" style="margin:10px 0"><b>Q'+(i+1)+(unscored?' · Not scored':(q.is_correct?' · Correct ✓':(q.user_answer==null?' · Unattempted':' · Incorrect')))+'</b><div style="margin:8px 0">'+icarQuestionMarkup({question:q.question,format_family:q.format_family,list1:q.list1,list2:q.list2,matching_rows:q.matching_rows})+'</div>'+opts+'<p><b>'+(unscored?'Scoring status:':'Correct answer:')+'</b> '+E(q.correct_answer||"Not available")+'</p>'+(q.explanation?'<p><b>Explanation:</b> '+E(q.explanation)+'</p>':'')+'<p class="sub"><b>Source:</b> '+E(q.source_reference||"Horticulture Master")+'</p>'+(q.source_answer_note?'<p class="sub">'+E(q.source_answer_note)+'</p>':'')+'</div>';
   }).join("");
   setPage('<button class="back" onclick="showIcarPyqFolder()">← ICAR Ph.D. JRF/SRF</button><div class="hm-series-head"><span class="hm-book-ribbon">✦ ICAR PH.D. JRF/SRF ✦</span><span class="prime-tag">♛ PRIME</span></div>'+
