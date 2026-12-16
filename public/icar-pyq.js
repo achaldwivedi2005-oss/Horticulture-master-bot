@@ -213,9 +213,13 @@ window.openIcarPyqExamFolder=async function(kind){
 window.configureIcarPyqTest=function(testId){
  const t=(window.hmIcarPyqTests||{})[testId];if(!t){alert("Paper details are unavailable. Reopen the ICAR folder.");return;}
  window.hmIcarPyqSelectedTestId=testId;
- setPage('<button class="back" onclick="showIcarPyqFolder()">← ICAR Ph.D. JRF/SRF</button>'+
+ const exam=String(window.hmIcarPyqCurrentFolder||"jrf").toUpperCase()==="SRF"?"SRF":"JRF";
+ const subject=String(t.subject||"Horticulture");
+ const year=String(t.year||"");
+ const displayTitle=exam==="SRF"?"ICAR SRF · "+subject+" · "+year:"ICAR JRF · "+year+" · "+subject;
+ setPage('<button class="back" onclick="openIcarPyqExamFolder(window.hmIcarPyqCurrentFolder)">← ICAR '+exam+'</button>'+
   '<div class="hm-series-head"><span class="hm-book-ribbon">✦ HORTICULTURE MASTER ✦</span><span class="prime-tag">♛ PRIME</span></div>'+
-  '<h2>'+E(t.title)+'</h2><p class="muted">120 original questions · Source Question IDs retained · +4 / −1 marking</p>'+
+  '<h2>'+E(displayTitle)+'</h2><p class="muted">120 original questions · Source Question IDs retained · +4 / −1 marking</p>'+
   '<div class="panel"><h3>Choose Test Mode</h3>'+
    '<label class="testrow"><span><b>Exam Mode</b><small class="muted">No answers are shown while attempting. Answer key and review appear after submission.</small></span><input type="radio" name="icarMode" value="exam" checked></label>'+
    '<label class="testrow"><span><b>Practice Mode</b><small class="muted">See the answer and source reference immediately after each response.</small></span><input type="radio" name="icarMode" value="practice"></label></div>'+
@@ -235,8 +239,9 @@ window.startIcarPyqTest=async function(){
  try{
   const d=await api("/api/mock/start",{test_id:id,mode:mode,question_count:count,duration_minutes:duration,marking:{correct:positive,incorrect:negative},shuffle_questions:count<120});
   window.hmCurrentMode=mode;window.hmCurrentTestId=id;window.hmFeedbackById={};window.hmTimerDurationSeconds=duration*60;
-  window.hmCurrentBrand="ICAR Ph.D. JRF/SRF · HORTICULTURE MASTER";
-  window.hmCurrentBackFn="showIcarPyqFolder()";window.hmCurrentBackLabel="ICAR Ph.D. JRF/SRF";
+  const activeExam=String(window.hmIcarPyqCurrentFolder||"jrf").toUpperCase()==="SRF"?"SRF":"JRF";
+  window.hmCurrentBrand="ICAR Ph.D. "+activeExam+" · "+String(t.subject||"")+" · "+String(t.year||"")+" · HORTICULTURE MASTER";
+  window.hmCurrentBackFn="openIcarPyqExamFolder(window.hmIcarPyqCurrentFolder)";window.hmCurrentBackLabel="ICAR "+activeExam;
   attemptId=d.attempt_id;questions=d.questions||[];answers={};current=0;deadline=d.deadline;
   if(!questions.length){alert("No questions were returned for this paper.");return;}
   renderQuestion();clearInterval(timer);timer=setInterval(updateTimer,1000);updateTimer();
