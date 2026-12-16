@@ -64,3 +64,63 @@
 .nav-streak-symbol{position:relative;display:inline-block;font-size:19px!important;line-height:21px}
 .nav-streak-symbol b{position:absolute;top:-6px;right:-12px;display:inline-flex;align-items:center;justify-content:center;min-width:15px;height:15px;padding:0 3px;border:1px solid #fff0bd;border-radius:10px;background:#d7a83e;color:#17130a;font-size:9px;line-height:13px;font-weight:950;font-variant-numeric:tabular-nums;box-shadow:0 0 8px #e7c56d55}
 @media(max-width:380px){#app .qtext{font-size:17px!important}#app .matching-cell{font-size:13px;padding:9px 7px}}
+
+
+/* Telegram WebView: keep the PYQ question canvas inside the visible viewport. */
+html,body{
+  width:100%;
+  max-width:100%;
+  overflow-x:clip!important;
+}
+main.wrap{
+  box-sizing:border-box;
+  width:100%;
+  max-width:620px;
+  margin-left:auto!important;
+  margin-right:auto!important;
+  padding-left:max(16px,env(safe-area-inset-left))!important;
+  padding-right:max(16px,env(safe-area-inset-right))!important;
+}
+#app{
+  position:relative;
+  left:auto!important;
+  right:auto!important;
+  width:100%!important;
+  min-width:0!important;
+  max-width:100%!important;
+  margin-left:0!important;
+  margin-right:0!important;
+  transform:none!important;
+  overflow-x:clip!important;
+}
+#app .qtext,
+#app .matching-table,
+#app .matching-head,
+#app .matching-row,
+#app .matching-cell{
+  box-sizing:border-box;
+  min-width:0!important;
+  max-width:100%!important;
+}
+#app .matching-table{
+  width:100%!important;
+  margin-left:0!important;
+  margin-right:0!important;
+  grid-template-columns:minmax(0,1fr)!important;
+}
+#app .matching-head,
+#app .matching-row{
+  width:100%;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;
+}
+#app .matching-cell{
+  overflow-wrap:anywhere;
+  word-break:normal;
+}
+@media(max-width:420px){
+  main.wrap{padding-left:14px!important;padding-right:14px!important}
+  #app .qtext{font-size:16px!important;line-height:1.6!important}
+  #app .matching-head span{padding:9px 8px!important}
+  #app .matching-cell{padding:9px 8px!important;font-size:13px!important;line-height:1.5!important}
+  #app .matching-cell strong{display:inline-block;min-width:19px}
+}
