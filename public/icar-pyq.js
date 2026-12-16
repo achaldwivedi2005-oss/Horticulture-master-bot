@@ -232,14 +232,17 @@ window.renderQuestion=function(){
    '<p class="sub"><b>Source:</b> '+E(fb.source_reference||source)+'</p>'+(fb.source_answer_note?'<p class="sub">'+E(fb.source_answer_note)+'</p>':'')+'</div>';
  }
  const stem=icarQuestionMarkup(q);
+ const secondsLeft=deadline>0?Math.max(0,Number(deadline)-Math.floor(Date.now()/1000)):0;
+ const clockText=deadline>0?formatHMClock(secondsLeft):"Timer OFF";
  setPage('<button class="back" onclick="showIcarPyqFolder()">← ICAR Ph.D. JRF/SRF</button>'+
-  '<div class="testrow"><span class="pill">'+(practice?'PRACTICE MODE':'EXAM MODE')+'</span><b id="clock" style="color:var(--gold);font-size:19px">--:--</b></div>'+
+  '<div class="hm-test-toolbar" id="hmTestToolbar"><div class="hm-test-identity"><span class="hm-test-eyebrow">'+(practice?'PRACTICE MODE':'EXAM MODE')+'</span><strong>ICAR Ph.D. JRF/SRF</strong><small>QUESTION '+(current+1)+' OF '+questions.length+'</small></div><div class="hm-test-clock-card" id="hmTimerCard"><div class="hm-timer-ring" id="hmTimerRing"></div><div class="hm-test-clock-copy"><span>TIME LEFT</span><b id="clock">'+E(clockText)+'</b></div></div></div>'+
   '<div class="hm-series-head"><span class="hm-book-ribbon">✦ ICAR PH.D. JRF/SRF ✦</span><span class="prime-tag">♛ PRIME</span></div>'+
   '<div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div>'+
   '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+' · QUESTION ID '+E(sourceId)+'</div>'+stem+opts+feedback+
   '<div class="testrow" style="margin-top:18px"><button class="btn secondary" onclick="moveQuestion(-1)" '+(current===0?'disabled':'')+'>← Previous</button><button class="btn" onclick="moveQuestion(1)">'+(current===questions.length-1?'Review':'Next →')+'</button></div>'+
   '<div class="section"><div class="sectionhead"><h2>Question Palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map((x,i)=>'<button class="pal '+(answers[String(x.id??i)]!==undefined?'done ':'')+(i===current?'current':'')+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>').join("")+'</div></div>'+
   '<button class="btn" style="width:100%" onclick="submitTest(true)">Submit Test</button>');
+ updateTimer();
 };
 const priorChoose=window.chooseAnswer;
 window.chooseAnswer=async function(i,a){
@@ -254,7 +257,9 @@ window.chooseAnswer=async function(i,a){
 const priorSubmit=window.submitTest;
 window.submitTest=async function(confirmIt){
  if(!String(window.hmCurrentTestId||"").startsWith("icar_phd_jrf_srf__"))return priorSubmit(confirmIt);
+ if(window.hmTestSubmitting)return;
  if(confirmIt&&!confirm("Submit this ICAR paper? The full answer key will be shown after submission."))return;
+ window.hmTestSubmitting=true;
  clearInterval(timer);
  try{
   const d=await api("/api/mock/submit",{attempt_id:attemptId}),r=d.result||{},review=r.answer_review||[];
@@ -278,6 +283,10 @@ window.submitTest=async function(confirmIt){
    '<div class="hero"><div class="eyebrow">Test Completed</div><h1>Your Result is Ready</h1><div style="font-size:38px;color:var(--gold);font-weight:900;margin:15px 0">'+Number(r.percentage||0).toFixed(1)+'%</div><p>Score '+E(r.score)+' / '+E(r.maximum)+'</p></div>'+
    '<div class="stats"><div class="stat"><b>'+E(r.correct)+'</b><span>Correct</span></div><div class="stat"><b>'+E(r.incorrect)+'</b><span>Incorrect</span></div><div class="stat"><b>'+E(r.unattempted)+'</b><span>Unattempted</span></div><div class="stat"><b>'+E(r.unscored||0)+'</b><span>Not scored</span></div></div>'+
    '<div class="section"><h2>Answer Key & Review</h2>'+cards+'</div><button class="btn" style="width:100%;margin-top:18px" onclick="showIcarPyqFolder()">Back to ICAR Papers</button>');
- }catch(e){alert(e.message||"Could not submit this ICAR paper.");}
+ }catch(e){
+  window.hmTestSubmitting=false;
+  if(deadline>Math.floor(Date.now()/1000)){clearInterval(timer);timer=setInterval(updateTimer,1000);updateTimer();}
+  alert(e.message||"Could not submit this ICAR paper.");
+ }
 };
 })();
