@@ -160,7 +160,7 @@ PRIME_REGISTRATION_URL = "https://horticulture-master-registration.onrender.com"
 PRIME_PAYMENT_AMOUNT = 299          # official admin handle
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GIMINI_API_KEY", "")  # accept legacy Render typo
-MINI_APP_URL = "https://horticulture-master-miniapp.onrender.com/?v=38.9.6"  # canonical root Mini App URL
+MINI_APP_URL = "https://horticulture-master-miniapp.onrender.com/?v=40.7"  # canonical root Mini App URL · V40.7
 
 CHANNEL_USERNAME = "@Horticulturemaster"
 GROUP_USERNAME = "@horticulturmasterquiz"
