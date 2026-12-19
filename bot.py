@@ -10503,24 +10503,91 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 items.append({"attempt_id":row["attempt_id"],"title":test.get("title","Mock Test"),"submitted_at":row["submitted_at"],"score":result.get("score",0),"maximum":result.get("maximum",0),"percentage":result.get("percentage",0),"correct":result.get("correct",0),"incorrect":result.get("incorrect",0),"unattempted":result.get("unattempted",0),"total":result.get("total",0)})
             self._json(200, {"attempts":items}); return
         if path == "/api/mock/resume":
-            aid=urlparse(self.path).query.replace("attempt_id=", "", 1)[:64]
+            query = urllib.parse.parse_qs(urlparse(self.path).query)
+            aid = str((query.get("attempt_id") or [""])[0])[:64]
+            if not aid:
+                self._json(400, {"error": "attempt_id_required"}); return
             with self._db() as db:
-                row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=? AND status='running'",(aid,uid)).fetchone()
-                if not row: self._json(404,{"error":"attempt_unavailable"}); return
-                config_row=db.execute("SELECT config_json FROM mock_attempt_configs WHERE attempt_id=?",(aid,)).fetchone()
+                row = db.execute(
+                    "SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=?",
+                    (aid, uid),
+                ).fetchone()
+                if not row:
+                    self._json(404, {"error": "attempt_unavailable"}); return
+                if row["status"] == "submitting":
+                    self._json(409, {"error": "attempt_submitting"}); return
+                if row["status"] not in ("running", "submitted"):
+                    self._json(404, {"error": "attempt_unavailable"}); return
+                config_row = db.execute(
+                    "SELECT config_json FROM mock_attempt_configs WHERE attempt_id=?",
+                    (aid,),
+                ).fetchone()
                 if config_row:
-                    attempt_config=json.loads(config_row["config_json"])
-                    snapshot=attempt_config.get("questions",[])
+                    attempt_config = json.loads(config_row["config_json"])
+                    snapshot = attempt_config.get("questions", [])
                 else:
-                    testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-                    if not testrow: self._json(404,{"error":"test_unavailable"}); return
-                    snapshot=json.loads(testrow["data"]).get("questions",[])
-            safe=[self._decorate_question(public_question(q) if config_row else {k:v for k,v in q.items() if k not in ("correct","answer","answer_key")}) for q in snapshot]
-            response={"attempt_id":aid,"deadline":int(row["deadline_at"] or 0),"answers":json.loads(row["answers_json"] or "{}"),"questions":safe}
-            if config_row:
-                response["mode"]=attempt_config.get("mode","exam")
-                response["duration_minutes"]=attempt_config.get("duration_minutes",0)
-            self._json(200,response); return
+                    testrow = db.execute(
+                        "SELECT data FROM mock_tests WHERE test_id=?",
+                        (row["test_id"],),
+                    ).fetchone()
+                    if not testrow:
+                        self._json(404, {"error": "test_unavailable"}); return
+                    attempt_config = None
+                    snapshot = json.loads(testrow["data"]).get("questions", [])
+                stored_answers = json.loads(row["answers_json"] or "{}")
+                saved_status = str(row["status"])
+
+            safe = [
+                self._decorate_question(public_question(question))
+                for question in snapshot
+            ]
+            response = {
+                "attempt_id": aid,
+                "test_id": str(row["test_id"]),
+                "status": saved_status,
+                "deadline": int(row["deadline_at"] or 0),
+                "answers": stored_answers,
+                "questions": safe,
+            }
+            if attempt_config is not None:
+                response.update({
+                    "mode": attempt_config.get("mode", "exam"),
+                    "duration_minutes": attempt_config.get("duration_minutes", 0),
+                    "question_count": attempt_config.get("question_count", len(snapshot)),
+                    "marking": attempt_config.get("marking", {"correct": 4, "incorrect": 1}),
+                    "shuffle_questions": bool(attempt_config.get("shuffle_questions")),
+                    "shuffle_options": bool(attempt_config.get("shuffle_options")),
+                })
+                if saved_status == "running" and response["mode"] == "practice":
+                    question_by_id = {
+                        str(question.get("id", question.get("question_id", ""))): question
+                        for question in snapshot
+                    }
+                    feedback = {}
+                    for question_id, answer in stored_answers.items():
+                        if answer is None or answer == []:
+                            continue
+                        question = question_by_id.get(str(question_id))
+                        if question is not None:
+                            feedback[str(question_id)] = evaluate_answer(question, answer)
+                    response["feedback"] = feedback
+
+            if saved_status == "submitted":
+                try:
+                    response["result"] = json.loads(row["result_json"] or "{}")
+                except (TypeError, ValueError):
+                    response["result"] = {}
+                response["answer_review"] = []
+                if attempt_config is not None:
+                    elapsed = max(
+                        0,
+                        int(row["submitted_at"] or row["started_at"])
+                        - int(row["started_at"]),
+                    )
+                    _, response["answer_review"] = grade_attempt(
+                        attempt_config, stored_answers, elapsed
+                    )
+            self._json(200, response); return
         self._json(404, {"error":"not_found"})
 
     def do_POST(self):

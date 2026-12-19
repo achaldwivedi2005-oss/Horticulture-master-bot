@@ -12,6 +12,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+import urllib
 import uuid
 from pathlib import Path
 from threading import Barrier, Lock, Thread
@@ -98,7 +99,32 @@ def extract_do_post():
     return namespace["do_POST"]
 
 
+def extract_do_get():
+    tree = ast.parse(BOT_SOURCE.read_text(encoding="utf-8"))
+    handler = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "MiniAppHandler"
+    )
+    method = next(
+        node for node in handler.body
+        if isinstance(node, ast.FunctionDef) and node.name == "do_GET"
+    )
+    module = ast.Module(body=[method], type_ignores=[])
+    ast.fix_missing_locations(module)
+    namespace = {
+        "evaluate_answer": evaluate_answer,
+        "grade_attempt": grade_attempt,
+        "json": json,
+        "public_question": public_question,
+        "time": time,
+        "urllib": urllib,
+        "urlparse": urlparse,
+    }
+    exec(compile(module, str(BOT_SOURCE), "exec"), namespace)
+    return namespace["do_GET"]
+
 DO_POST = extract_do_post()
+DO_GET = extract_do_get()
 
 
 class DatabaseHarness:
@@ -123,6 +149,7 @@ class DatabaseHarness:
 
 class MiniAppRequestHarness:
     do_POST = DO_POST
+    do_GET = DO_GET
 
     def __init__(self, database, path, payload, user_id="424242"):
         self.db = database
@@ -262,6 +289,14 @@ class StagingMockAttemptLifecycleTests(unittest.TestCase):
     def request(self, path, payload, user_id="424242"):
         handler = MiniAppRequestHarness(self.database, path, payload, user_id=user_id)
         handler.do_POST()
+        self.assertIsNotNone(handler.response, f"No response returned for {path}")
+        return handler.response
+
+    def get_request(self, path, user_id="424242"):
+        handler = MiniAppRequestHarness(
+            self.database, path, {}, user_id=user_id
+        )
+        handler.do_GET()
         self.assertIsNotNone(handler.response, f"No response returned for {path}")
         return handler.response
 
@@ -747,6 +782,78 @@ class StagingMockAttemptLifecycleTests(unittest.TestCase):
         self.assertEqual(row["status"], "submitted")
         self.assertEqual(answers, {str(first["id"]): first["correct"]})
 
+
+
+
+    def test_resume_restores_saved_answers_and_practice_feedback_safely(self):
+        test_id = "staging-resume-practice"
+        self.register_test(test_id)
+        started, config = self.start_attempt(
+            test_id, question_count=2, mode="practice",
+            shuffle_questions=True, shuffle_options=True,
+        )
+        attempt_id = started["attempt_id"]
+        first, second = config["questions"]
+        first_status, first_feedback = self.request(
+            "/api/mock/answer",
+            {"attempt_id": attempt_id, "question_id": str(first["id"]), "answer": first["correct"]},
+        )
+        second_wrong = 0 if second["correct"] != 0 else 1
+        second_status, second_feedback = self.request(
+            "/api/mock/answer",
+            {"attempt_id": attempt_id, "question_id": str(second["id"]), "answer": second_wrong},
+        )
+        self.assertEqual(first_status, 200, first_feedback)
+        self.assertEqual(second_status, 200, second_feedback)
+        status, resumed = self.get_request(f"/api/mock/resume?attempt_id={attempt_id}")
+        self.assertEqual(status, 200, resumed)
+        self.assertEqual(resumed["status"], "running")
+        self.assertEqual(resumed["attempt_id"], attempt_id)
+        self.assertEqual(resumed["test_id"], test_id)
+        self.assertEqual(resumed["mode"], "practice")
+        self.assertEqual(resumed["question_count"], 2)
+        self.assertTrue(resumed["shuffle_questions"])
+        self.assertTrue(resumed["shuffle_options"])
+        self.assertEqual(resumed["answers"], {str(first["id"]): first["correct"], str(second["id"]): second_wrong})
+        self.assertEqual(set(resumed["feedback"]), {str(first["id"]), str(second["id"])})
+        self.assertTrue(resumed["feedback"][str(first["id"])]["correct"])
+        self.assertFalse(resumed["feedback"][str(second["id"])]["correct"])
+        for question in resumed["questions"]:
+            for private_field in (
+                "correct", "answer", "answer_key", "correct_answer",
+                "correct_index", "correct_indices", "explanation",
+                "source_answer_note",
+            ):
+                self.assertNotIn(private_field, question)
+
+    def test_resume_is_private_and_submitted_result_can_be_recovered(self):
+        test_id = "staging-resume-submitted"
+        self.register_test(test_id)
+        started, config = self.start_attempt(test_id, question_count=1)
+        attempt_id = started["attempt_id"]
+        question = config["questions"][0]
+        answer_status, saved = self.request(
+            "/api/mock/answer",
+            {"attempt_id": attempt_id, "question_id": str(question["id"]), "answer": question["correct"]},
+        )
+        self.assertEqual(answer_status, 200, saved)
+        other_status, other = self.get_request(
+            f"/api/mock/resume?attempt_id={attempt_id}", user_id="987654"
+        )
+        self.assertEqual(other_status, 404, other)
+        submit_status, submitted = self.request("/api/mock/submit", {"attempt_id": attempt_id})
+        self.assertEqual(submit_status, 200, submitted)
+        resume_status, resumed = self.get_request(f"/api/mock/resume?attempt_id={attempt_id}")
+        self.assertEqual(resume_status, 200, resumed)
+        self.assertEqual(resumed["status"], "submitted")
+        self.assertEqual(resumed["result"], submitted["result"])
+        self.assertEqual(len(resumed["answer_review"]), 1)
+        self.assertTrue(resumed["answer_review"][0]["is_correct"])
+
+    def test_resume_requires_an_attempt_id(self):
+        status, response = self.get_request("/api/mock/resume")
+        self.assertEqual(status, 400, response)
+        self.assertEqual(response["error"], "attempt_id_required")
 
 
 if __name__ == "__main__":
