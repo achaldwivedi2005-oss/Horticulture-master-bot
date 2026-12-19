@@ -1,5 +1,9 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#07140f"><meta name="hm-build" content="V40.7"><meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"><meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"><meta http-equiv="Pragma" content="no-cache"><meta http-equiv="Expires" content="0"><title>Horticulture Master · V40.7</title><script>(function(){try{var u=new URL(window.location.href);if(u.searchParams.get("v")!=="40.7"){u.searchParams.set("v","40.7");window.location.replace(u.toString())}}catch(e){}})();</script><script src="https://telegram.org/js/telegram-web-app.js"></script>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#07140f"><meta name="hm-build" content="V40.7"><meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"><meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"><meta http-equiv="Pragma" content="no-cache"><meta http-equiv="Expires" content="0"><title>Horticulture Master · V40.7</title><script>(function(){try{var u=new URL(window.location.href);if(u.searchParams.get("v")!=="40.7"){u.searchParams.set("v","40.7");window.location.replace(u.toString())}}catch(e){}})();</script><script>
+window.hmBootMainStarted=false;window.hmTelegramSdkStatus="starting";
+window.hmBootGuard=setTimeout(function(){if(window.hmBootMainStarted)return;var box=document.getElementById("hm-boot-fallback");if(!box){box=document.createElement("div");box.id="hm-boot-fallback";box.style.cssText="position:fixed;z-index:99999;inset:0;background:#07090e;color:#f5f7fb;padding:28px 20px;font:14px system-ui;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.6";box.textContent="Mini App startup did not begin. Telegram SDK: "+window.hmTelegramSdkStatus+". Please send this screen to support.";document.documentElement.appendChild(box)}},12000);
+window.hmTelegramSdkPromise=new Promise(function(resolve){var settled=false;function finish(status){if(settled)return;settled=true;window.hmTelegramSdkStatus=status;resolve(status)}var sdk=document.createElement("script");sdk.src="https://telegram.org/js/telegram-web-app.js";sdk.async=true;sdk.onload=function(){finish(window.Telegram&&window.Telegram.WebApp?"loaded":"loaded_without_webapp")};sdk.onerror=function(){finish("load_error")};document.head.appendChild(sdk);setTimeout(function(){finish("timeout")},8000)});
+</script>
 <style>
 :root{--bg:#07140f;--panel:#10251b;--panel2:#142d21;--line:#254b36;--green:#a8f078;--mint:#5de0a0;--gold:#f5d47a;--muted:#9bb5a5;--white:#f3fff6}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% -10%,#1d5133 0,transparent 38%),radial-gradient(ellipse at -10% 40%,#153a2a 0,transparent 35%),var(--bg);color:var(--white);font:15px Inter,system-ui,-apple-system,sans-serif;min-height:100vh;padding:0 0 86px;overflow-x:hidden}
@@ -189,11 +193,13 @@ body.hm-ready .wrap,body.hm-ready .bottom{opacity:1;transform:none}
 <div id="app"><div class="hero"><div class="eyebrow">Premium learning space</div><h1>Grow your knowledge.<br>Master your goals.</h1><p>Competitive exam preparation for the next generation of horticulture professionals.</p><div class="hero-actions"><button class="btn" onclick="showTests()">Explore Mock Tests</button><button class="btn secondary" onclick="showGames()">Play & Learn</button></div></div></div>
 
 </main><nav class="bottom"><button class="nav active" onclick="home()"><span>⌂</span>Home</button><button class="nav" onclick="showTests(\'all\')"><span>▤</span>All</button><button class="nav" onclick="showGames()"><span>♟</span>Games</button><button class="nav" id="profileNavButton" aria-label="My Profile" title="My Profile" onclick="showProfile()"><span class="profile-nav-emblem"><img src="./horticulture-master-logo-v37.5.webp?v=37.6" alt=""></span>Profile</button></nav>
-<script src="./chess.js"></script>
+<script src="./chess.js" defer></script>
 <script>
-const tg=window.Telegram&&window.Telegram.WebApp?window.Telegram.WebApp:{initData:"",ready:function(){},expand:function(){},setHeaderColor:function(){},setBackgroundColor:function(){}};
-tg.ready();tg.expand();try{tg.setHeaderColor("#07140f");tg.setBackgroundColor("#07140f")}catch(e){}
-const isTelegramMiniApp=!!(window.Telegram&&window.Telegram.WebApp);
+window.hmBootMainStarted=true;if(window.hmBootGuard)clearTimeout(window.hmBootGuard);
+let tg=window.Telegram&&window.Telegram.WebApp?window.Telegram.WebApp:{initData:"",ready:function(){},expand:function(){},setHeaderColor:function(){},setBackgroundColor:function(){}};
+let isTelegramMiniApp=!!(window.Telegram&&window.Telegram.WebApp);
+function initTelegramWebApp(){const app=window.Telegram&&window.Telegram.WebApp;if(!app)return false;tg=app;isTelegramMiniApp=true;try{tg.ready();tg.expand();tg.setHeaderColor("#07140f");tg.setBackgroundColor("#07140f")}catch(e){}return true}
+initTelegramWebApp();
 let homeScreenStatus="unsupported";
 const hmHomeScreenPromptStorageKey="hm_home_screen_prompt_hidden_v1_"+String(tg.initDataUnsafe?.user?.id||"guest");
 let homeScreenPromptHidden=false;
@@ -262,7 +268,7 @@ function showHMRuntimeDiagnostic(error,source){
  if(app){
   let box=document.getElementById("hm-runtime-diagnostic");
   if(!box){box=document.createElement("div");box.id="hm-runtime-diagnostic";box.className="panel startup-warning";app.prepend(box);}
-  box.textContent="Mini App "+(source||"runtime")+" error: "+message+" | API: "+(typeof API_BASE!=="undefined"?API_BASE:"not initialised")+" | Telegram SDK: "+(typeof isTelegramMiniApp!=="undefined"&&isTelegramMiniApp?"detected":"not detected")+" | Telegram initData: "+(typeof tg!=="undefined"&&tg.initData?"present":"missing");
+  box.textContent="Mini App "+(source||"runtime")+" error: "+message+" | API: "+(typeof API_BASE!=="undefined"?API_BASE:"not initialised")+" | Telegram SDK: "+(typeof isTelegramMiniApp!=="undefined"&&isTelegramMiniApp?"detected":"not detected")+" | Telegram SDK load: "+(window.hmTelegramSdkStatus||"unknown")+" | Telegram initData: "+(typeof tg!=="undefined"&&tg.initData?"present":"missing");
  }
  try{console.error("Mini App "+source+" error",error)}catch(_){}
 }
@@ -844,5 +850,5 @@ function previewEffects(){
  window.hmEffects={snow,stars};createEffects();
 }
 async function loadAnnouncements(){try{let d=await api("/api/announcements",null,10000),a=d.announcements||[];let old=document.getElementById("announcementTicker");if(old)old.remove();if(!a.length)return;let el=document.createElement("div");el.id="announcementTicker";el.className="ticker";let msgs=a.map(x=>'<span>'+esc(x.message)+'</span>').join("");el.innerHTML='<span class="ticker-label">📢 NOTICE</span><div class="ticker-window"><div class="ticker-track">'+msgs+msgs+'</div></div>';document.querySelector(".top")?.after(el)}catch(e){}}
-window.hmStartupReady=false;window.hmStartupFallbackTimer=setTimeout(()=>{if(window.hmStartupReady)return;const app=document.getElementById("app");if(app&&!app.querySelector(".startup-warning")){const note=document.createElement("div");note.className="panel startup-warning";note.textContent="The server is taking longer than expected. Please reopen to retry.";app.prepend(note)}window.hmStartupReady=true;hideSplash()},36000);createEffects();loadHome();
+window.hmStartupReady=false;window.hmStartupFallbackTimer=setTimeout(()=>{if(window.hmStartupReady)return;const app=document.getElementById("app");if(app&&!app.querySelector(".startup-warning")){const note=document.createElement("div");note.className="panel startup-warning";note.textContent="Startup timeout after 36 seconds. API: "+API_BASE+" | Telegram SDK: "+(window.hmTelegramSdkStatus||"unknown")+" | Telegram initData: "+(tg.initData?"present":"missing");app.prepend(note)}window.hmStartupReady=true;hideSplash()},36000);createEffects();Promise.resolve(window.hmTelegramSdkPromise).then(function(){initTelegramWebApp();loadHome()},function(){loadHome()});
 </script><script src="handbook-series.js?v=39.0"></script><script src="pyq.js?v=40.5"></script><script src="icar-pyq.js?v=47.0"></script></body></html>
