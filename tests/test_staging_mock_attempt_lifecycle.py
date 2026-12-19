@@ -112,6 +112,7 @@ def extract_do_get():
     module = ast.Module(body=[method], type_ignores=[])
     ast.fix_missing_locations(module)
     namespace = {
+        "os": __import__("os"),
         "evaluate_answer": evaluate_answer,
         "grade_attempt": grade_attempt,
         "json": json,
