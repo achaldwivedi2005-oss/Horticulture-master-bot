@@ -115,11 +115,12 @@ def prepare_attempt(test: dict[str, Any], request: dict[str, Any], rng: Any = No
 
 
 def public_question(question: dict[str, Any]) -> dict[str, Any]:
-    """Remove answer-bearing keys while keeping source and layout metadata."""
-    return {
-        key: value for key, value in question.items()
-        if key not in {"correct", "answer", "answer_key", "correct_answer", "correct_index", "correct_indices"}
+    """Hide answer keys and explanations until feedback or submitted review."""
+    private_fields = {
+        "correct", "answer", "answer_key", "correct_answer", "correct_index", "correct_indices",
+        "explanation", "source_answer_note",
     }
+    return {key: value for key, value in question.items() if key not in private_fields}
 
 
 def evaluate_answer(question: dict[str, Any], answer: Any) -> dict[str, Any]:
