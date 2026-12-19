@@ -1,0 +1,52 @@
+const API_ORIGIN = "https://horticulture-master-question-studio.onrender.com";
+
+export async function onRequest({ request }) {
+  const incoming = new URL(request.url);
+  if (!incoming.pathname.startsWith("/api/")) {
+    return new Response("Not found", { status: 404 });
+  }
+  if (!["GET", "POST", "OPTIONS"].includes(request.method)) {
+    return new Response(JSON.stringify({ error: "method_not_allowed" }), {
+      status: 405,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
+  }
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: { "Allow": "GET, POST, OPTIONS", "Cache-Control": "no-store" },
+    });
+  }
+
+  const upstreamUrl = new URL(incoming.pathname + incoming.search, API_ORIGIN);
+  const headers = new Headers(request.headers);
+  headers.delete("host");
+  headers.delete("content-length");
+
+  try {
+    const upstreamRequest = new Request(upstreamUrl, {
+      method: request.method,
+      headers,
+      body: request.method === "GET" ? undefined : request.body,
+      redirect: "manual",
+    });
+    const upstream = await fetch(upstreamRequest);
+    const responseHeaders = new Headers(upstream.headers);
+    responseHeaders.set("Cache-Control", "no-store");
+    responseHeaders.delete("Access-Control-Allow-Origin");
+    responseHeaders.delete("Access-Control-Allow-Credentials");
+    return new Response(upstream.body, {
+      status: upstream.status,
+      statusText: upstream.statusText,
+      headers: responseHeaders,
+    });
+  } catch {
+    return new Response(JSON.stringify({
+      error: "api_unavailable",
+      message: "The discussion service could not be reached. Tap Retry to reconnect.",
+    }), {
+      status: 502,
+      headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+    });
+  }
+}
