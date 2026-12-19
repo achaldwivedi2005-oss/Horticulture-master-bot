@@ -316,7 +316,7 @@ function saveActiveAttemptState(){if(!attemptId)return;try{localStorage.setItem(
 function clearActiveAttemptState(){try{localStorage.removeItem(HM_ACTIVE_ATTEMPT_STORAGE_KEY)}catch(_){}}
 function goToQuestion(index){current=Math.max(0,Math.min(questions.length-1,Number(index)||0));saveActiveAttemptState();renderQuestion()}
 function hideSplash(){if(!window.hmStartupReady)return;document.body.classList.add("hm-ready");let el=document.getElementById("hm-splash");if(el)el.classList.add("done");if(window.hmStartupFallbackTimer)clearTimeout(window.hmStartupFallbackTimer)}
-function setPage(html){document.getElementById("app").innerHTML=html;window.scrollTo(0,0)}
+function setPage(html){document.body.classList.remove("hm-discussion-mode");document.getElementById("app").innerHTML=html;window.scrollTo(0,0)}
 function navActive(n){document.querySelectorAll(".nav").forEach((x,i)=>x.classList.toggle("active",i===n))}
 function renderStreakNav(){const count=document.getElementById("homeStreakCount");if(count)count.textContent=String(Math.max(0,Number(streak)||0));}
 function verifyPhone(){
