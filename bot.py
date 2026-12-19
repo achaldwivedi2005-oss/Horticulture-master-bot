@@ -9923,6 +9923,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             in ("1", "true", "yes")
         )
         if path == "/api/test-series" and staging_catalog_enabled:
+            if not (self._is_admin(user) or self._discussion_prime(uid)):
+                self._json(403, {"error":"prime_required","message":"Prime membership required."}); return
             with self._db() as db:
                 rows = db.execute(
                     "SELECT test_id,status,data FROM mock_tests "
@@ -9935,8 +9937,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             items = []
             allowed_fields = (
                 "title", "series_name", "series_code", "series_group",
-                "series_category", "series_order", "set_number", "difficulty_label",
-                "exam_level", "access_tier", "series_badge", "brand_tag",
+                "series_category", "series_order", "set_number",
+                "access_tier", "brand_tag",
                 "is_handbook_series", "book_title", "book_tag", "book_author",
                 "duration_minutes", "coverage", "chapter_tag",
                 "printed_page_coverage",
@@ -9957,6 +9959,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     continue
                 public_item = {key: item[key] for key in allowed_fields if key in item}
                 test_id = str(row["test_id"])
+                public_item["access_tier"] = "premium"
                 public_item["id"] = test_id
                 public_item["status"] = str(row["status"])
                 public_item["test_type"] = "test_series"
