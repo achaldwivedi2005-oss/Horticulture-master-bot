@@ -12933,24 +12933,25 @@ createEffects();loadHome();
             test_id=str(body.get("test_id",""))
             with self._db() as db:
                 row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
-            is_static_icar_pyq = False
-            if row:
-                if row["status"] not in ("published","active"):
-                    self._json(404,{"error":"test_unavailable"}); return
-                test=json.loads(row["data"])
-            else:
-                try:
-                    test=load_icar_pyq_static_test(test_id)
-                except Exception:
-                    logger.exception("ICAR_PYQ_STATIC_LOAD_FAILED: %s",test_id)
-                    self._json(500,{"error":"icar_pyq_unavailable"}); return
-                if not test:
-                    self._json(404,{"error":"test_unavailable"}); return
-                is_static_icar_pyq = True
-                now=int(time.time()); scheduled_at=int(test.get("scheduled_open_at") or 0)
-                if scheduled_at>now:
-                    open_date=datetime.datetime.fromtimestamp(scheduled_at,datetime.timezone.utc).strftime("%d %b %Y %H:%M UTC")
-                    self._json(403,{"error":"test_not_open","message":"This test opens on "+open_date+"."}); return
+                now=int(time.time())
+                is_static_icar_pyq = False
+                if row:
+                    if row["status"] not in ("published","active"):
+                        self._json(404,{"error":"test_unavailable"}); return
+                    test=json.loads(row["data"])
+                else:
+                    try:
+                        test=load_icar_pyq_static_test(test_id)
+                    except Exception:
+                        logger.exception("ICAR_PYQ_STATIC_LOAD_FAILED: %s",test_id)
+                        self._json(500,{"error":"icar_pyq_unavailable"}); return
+                    if not test:
+                        self._json(404,{"error":"test_unavailable"}); return
+                    is_static_icar_pyq = True
+                    now=int(time.time()); scheduled_at=int(test.get("scheduled_open_at") or 0)
+                    if scheduled_at>now:
+                        open_date=datetime.datetime.fromtimestamp(scheduled_at,datetime.timezone.utc).strftime("%d %b %Y %H:%M UTC")
+                        self._json(403,{"error":"test_not_open","message":"This test opens on "+open_date+"."}); return
                 kind=str(test.get("test_type","full_mock"))
                 if kind=="test_series" and not test.get("is_handbook_series") and not test.get("access_tier_admin_set"): tier="premium"
                 else: tier=test.get("access_tier") or ("premium" if kind=="test_series" or (test.get("source_quiz_id") and test.get("prime_only",True)) else "public")
