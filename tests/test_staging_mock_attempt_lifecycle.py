@@ -492,5 +492,39 @@ class StagingMockAttemptLifecycleTests(unittest.TestCase):
 
 
 
+    def test_practice_mode_blank_answers_do_not_reveal_feedback_or_count_as_attempted(self):
+        test_id = "staging-practice-blank-answer"
+        self.register_test(test_id)
+        started, config = self.start_attempt(test_id, question_count=1, mode="practice")
+        question_id = str(config["questions"][0]["id"])
+
+        for blank_answer in (None, []):
+            status, response = self.request(
+                "/api/mock/answer",
+                {
+                    "attempt_id": started["attempt_id"],
+                    "question_id": question_id,
+                    "answer": blank_answer,
+                },
+            )
+            self.assertEqual(status, 200, response)
+            self.assertTrue(response["saved"])
+            for private_field in (
+                "correct", "correct_index", "correct_indices", "correct_answer",
+                "explanation", "source_answer_note",
+            ):
+                self.assertNotIn(private_field, response, private_field)
+
+        submit_status, submitted = self.request(
+            "/api/mock/submit", {"attempt_id": started["attempt_id"]}
+        )
+        self.assertEqual(submit_status, 200, submitted)
+        self.assertEqual(submitted["result"]["attempted"], 0)
+        self.assertEqual(submitted["result"]["correct"], 0)
+        self.assertEqual(submitted["result"]["incorrect"], 0)
+        self.assertEqual(submitted["result"]["unattempted"], 1)
+
+
+
 if __name__ == "__main__":
     unittest.main()
