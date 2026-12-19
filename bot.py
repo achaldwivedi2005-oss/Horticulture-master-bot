@@ -10233,7 +10233,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if x["access_tier"]=="premium": item["access_tier"]="premium"
             topics=[]
             for item in grouped.values():
-                item["is_locked"]=item["access_tier"]=="premium" and not (is_prime or self._is_admin(user))
+                item["access_tier"]="premium"; item["is_locked"]=not (is_prime or self._is_admin(user))
                 topics.append(item)
             existing={x["topic"] for x in topics}
             for name in ("Pomology","Olericulture","Floriculture","Post-Harvest Technology"):
@@ -10251,6 +10251,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             with self._db() as db:
                 prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
                 is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
+                if not (is_prime or self._is_admin(user)):
+                    self._json(403,{"error":"prime_required","message":"Prime membership required."}); return
                 sql="SELECT question_id,topic,exam,year,question_json,access_tier,is_golden FROM practice_questions WHERE question_type=?"
                 args=[qtype]
                 if topic: sql+=" AND topic=?"; args.append(topic)
@@ -10273,6 +10275,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 items.append(self._decorate_question(q))
             self._json(200,{"questions":items,"total":len(items)}); return
         if path == "/api/mock/review":
+            if not (self._is_admin(user) or self._discussion_prime(uid)): self._json(403,{"error":"prime_required","message":"Prime membership required."}); return
             with self._db() as db:
                 errors=db.execute("SELECT error_id,test_id,question_id,question_json,user_answer,correct_answer,created_at FROM mock_error_bank WHERE uid=? ORDER BY created_at DESC LIMIT 100",(uid,)).fetchall()
                 marks=db.execute("SELECT bookmark_id,question_key,question_json,created_at FROM mock_bookmarks WHERE uid=? ORDER BY created_at DESC LIMIT 100",(uid,)).fetchall()
@@ -10333,7 +10336,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 item=json.loads(row["data"]); kind=item.get("test_type","full_mock"); category=item.get("series_category","")
                 if not admin_path and (kind!=wanted or (kind=="test_series" and locks.get(category,False))): continue
                 if not admin_path and item.get("source_quiz_id") and item.get("is_locked",False): continue
-                item["id"]=row["test_id"]; item["status"]=row["status"]; item["test_type"]=kind; item["access_tier"]=item.get("access_tier","premium" if item.get("source_quiz_id") and item.get("prime_only",True) else "public"); item["questions_count"]=len(item.get("questions",[]));
+                item["id"]=row["test_id"]; item["status"]=row["status"]; item["test_type"]=kind; item["access_tier"]="premium"; item["questions_count"]=len(item.get("questions",[]));
                 if not admin_path: item.pop("questions",None)
                 items.append(item)
             self._json(200,{"tests":items}); return
@@ -10355,7 +10358,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 # Handbook category-lock switch. Keep its premium Test Series visible.
                 if item.get("test_type")!="test_series" or (locks.get(item.get("series_category",""),False) and not is_jitendra_book): continue
                 if item.get("source_quiz_id") and item.get("is_locked",False): continue
-                item["id"]=row["test_id"]; item["status"]=row["status"]; item["access_tier"]=item.get("access_tier","premium" if item.get("source_quiz_id") and item.get("prime_only",True) else "public"); item["questions_count"]=len(item.get("questions",[])); item.pop("questions",None); items.append(item)
+                item["id"]=row["test_id"]; item["status"]=row["status"]; item["access_tier"]="premium"; item["questions_count"]=len(item.get("questions",[])); item.pop("questions",None); items.append(item)
             category_order={"Fruit Science":0,"General Horticulture":1,"Vegetable Science":2}
             items.sort(key=lambda x:(category_order.get(str(x.get("series_category","")),9),
                                      int(x.get("series_order",999999) or 999999),
@@ -10540,6 +10543,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 items.append({"attempt_id":row["attempt_id"],"title":test.get("title","Mock Test"),"submitted_at":row["submitted_at"],"score":result.get("score",0),"maximum":result.get("maximum",0),"percentage":result.get("percentage",0),"correct":result.get("correct",0),"incorrect":result.get("incorrect",0),"unattempted":result.get("unattempted",0),"total":result.get("total",0)})
             self._json(200, {"attempts":items}); return
         if path == "/api/mock/resume":
+            if not (self._is_admin(user) or self._discussion_prime(uid)): self._json(403,{"error":"prime_required","message":"Prime membership required."}); return
             query = urllib.parse.parse_qs(urlparse(self.path).query)
             aid = str((query.get("attempt_id") or [""])[0])[:64]
             if not aid:
@@ -11560,6 +11564,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
                 if not row or row["status"] not in ("published","active","upcoming"): self._json(404,{"error":"test_unavailable"}); return
                 test=json.loads(row["data"])
+                if not (self._is_admin(user) or self._discussion_prime(uid)):
+                    self._json(403,{"error":"prime_required","message":"Prime membership required."}); return
                 if test.get("access_tier","premium" if test.get("source_quiz_id") and test.get("prime_only",True) else "public")=="premium" or (test.get("source_quiz_id") and test.get("prime_only",True)):
                     prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
                     if not (self._is_admin(user) or (prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))): self._json(403,{"error":"prime_membership_required"}); return
@@ -11618,6 +11624,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 })
             self._json(201,response); return
         if path in ("/api/mock/answer","/api/mock/submit"):
+            if not (self._is_admin(user) or self._discussion_prime(uid)): self._json(403,{"error":"prime_required","message":"Prime membership required."}); return
             aid=str(body.get("attempt_id",""))
             with self._db() as db:
                 row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=?",(aid,uid)).fetchone()
