@@ -11499,16 +11499,18 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=?",(aid,uid)).fetchone()
                 if not row:
                     self._json(404,{"error":"attempt_unavailable"}); return
+                def _submitted_payload(existing_row):
+                    stored_result=json.loads(existing_row["result_json"] or "{}")
+                    stored_answers=json.loads(existing_row["answers_json"] or "{}")
+                    submitted_config_row=db.execute("SELECT config_json FROM mock_attempt_configs WHERE attempt_id=?",(aid,)).fetchone()
+                    submitted_config=json.loads(submitted_config_row["config_json"]) if submitted_config_row else None
+                    submitted_review=[]
+                    if submitted_config is not None:
+                        elapsed=max(0,int(existing_row["submitted_at"] or existing_row["started_at"])-int(existing_row["started_at"]))
+                        _,submitted_review=grade_attempt(submitted_config,stored_answers,elapsed)
+                    return {"result":stored_result,"answer_review":submitted_review,"already_submitted":True}
                 if row["status"]=="submitted" and path.endswith("submit"):
-                    stored_result=json.loads(row["result_json"] or "{}")
-                    stored_answers=json.loads(row["answers_json"] or "{}")
-                    config_row=db.execute("SELECT config_json FROM mock_attempt_configs WHERE attempt_id=?",(aid,)).fetchone()
-                    stored_config=json.loads(config_row["config_json"]) if config_row else None
-                    stored_review=[]
-                    if stored_config is not None:
-                        elapsed=max(0,int(row["submitted_at"] or row["started_at"])-int(row["started_at"]))
-                        _,stored_review=grade_attempt(stored_config,stored_answers,elapsed)
-                    self._json(200,{"result":stored_result,"answer_review":stored_review,"already_submitted":True}); return
+                    self._json(200,_submitted_payload(row)); return
                 if row["status"]!="running":
                     self._json(404,{"error":"attempt_unavailable"}); return
                 config_row=db.execute("SELECT config_json FROM mock_attempt_configs WHERE attempt_id=?",(aid,)).fetchone()
@@ -11554,15 +11556,23 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                                 feedback.update(evaluate_answer(chosen_question,answer))
                         self._json(200,feedback); return
 
+                testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
+                if not testrow:
+                    self._json(404,{"error":"test_unavailable"}); return
                 claim=db.execute(
                     "UPDATE mock_attempts SET status='submitting' WHERE attempt_id=? AND uid=? AND status='running'",
                     (aid,uid),
                 )
                 if claim.rowcount!=1:
+                    latest_row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=?",(aid,uid)).fetchone()
+                    if latest_row and latest_row["status"]=="submitted" and path.endswith("submit"):
+                        self._json(200,_submitted_payload(latest_row)); return
                     self._json(404,{"error":"attempt_unavailable"}); return
-                testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-                if not testrow:
-                    self._json(404,{"error":"test_unavailable"}); return
+                # Reload after acquiring the submission claim so an answer saved
+                # immediately before the claim is included in final grading.
+                row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=?",(aid,uid)).fetchone()
+                answers=json.loads(row["answers_json"] or "{}")
+                attempt_deadline=int(row["deadline_at"] or 0)
                 test=json.loads(testrow["data"])
                 if attempt_config is not None:
                     elapsed=max(0,int(time.time())-int(row["started_at"]))
