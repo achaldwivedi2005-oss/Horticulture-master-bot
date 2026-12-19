@@ -123,13 +123,13 @@ class DatabaseHarness:
 class MiniAppRequestHarness:
     do_POST = DO_POST
 
-    def __init__(self, database, path, payload):
+    def __init__(self, database, path, payload, user_id="424242"):
         self.db = database
         self.path = path
         raw = json.dumps(payload).encode("utf-8")
         self.headers = {"Content-Length": str(len(raw))}
         self.rfile = io.BytesIO(raw)
-        self.user = {"id": "424242", "first_name": "Staging Regression Test"}
+        self.user = {"id": str(user_id), "first_name": "Staging Regression Test"}
         self.response = None
 
     def _user(self):
@@ -255,8 +255,8 @@ class StagingMockAttemptLifecycleTests(unittest.TestCase):
                 (test_id, "published", None, json.dumps(payload), now, now),
             )
 
-    def request(self, path, payload):
-        handler = MiniAppRequestHarness(self.database, path, payload)
+    def request(self, path, payload, user_id="424242"):
+        handler = MiniAppRequestHarness(self.database, path, payload, user_id=user_id)
         handler.do_POST()
         self.assertIsNotNone(handler.response, f"No response returned for {path}")
         return handler.response
@@ -395,6 +395,99 @@ class StagingMockAttemptLifecycleTests(unittest.TestCase):
         with self.database.connect() as db:
             count = db.execute("SELECT COUNT(*) FROM mock_attempts").fetchone()[0]
         self.assertEqual(count, 0)
+
+
+    def test_attempt_is_private_to_the_starting_telegram_user(self):
+        test_id = "staging-owner-isolation"
+        self.register_test(test_id)
+        started, config = self.start_attempt(test_id)
+        attempt_id = started["attempt_id"]
+        question_id = str(config["questions"][0]["id"])
+
+        other_status, other_answer = self.request(
+            "/api/mock/answer",
+            {"attempt_id": attempt_id, "question_id": question_id, "answer": 1},
+            user_id="987654",
+        )
+        self.assertEqual(other_status, 404, other_answer)
+        other_submit_status, other_submit = self.request(
+            "/api/mock/submit",
+            {"attempt_id": attempt_id},
+            user_id="987654",
+        )
+        self.assertEqual(other_submit_status, 404, other_submit)
+
+        with self.database.connect() as db:
+            row = db.execute(
+                "SELECT uid, status, answers_json FROM mock_attempts WHERE attempt_id=?",
+                (attempt_id,),
+            ).fetchone()
+        self.assertEqual(row["uid"], "424242")
+        self.assertEqual(row["status"], "running")
+        self.assertEqual(json.loads(row["answers_json"]), {})
+
+        owner_status, owner_result = self.request(
+            "/api/mock/submit", {"attempt_id": attempt_id}
+        )
+        self.assertEqual(owner_status, 200, owner_result)
+        self.assertEqual(owner_result["result"]["unattempted"], len(config["questions"]))
+
+    def test_invalid_question_and_answer_options_are_rejected_without_saving(self):
+        test_id = "staging-invalid-answer"
+        self.register_test(test_id)
+        started, config = self.start_attempt(test_id)
+        attempt_id = started["attempt_id"]
+        valid_question_id = str(config["questions"][0]["id"])
+
+        cases = (
+            ({"question_id": "not-in-this-attempt", "answer": 0}, "invalid_answer"),
+            ({"question_id": valid_question_id, "answer": 99}, "invalid_answer_option"),
+            ({"question_id": valid_question_id, "answer": True}, "invalid_answer_option"),
+        )
+        for values, error in cases:
+            status, response = self.request(
+                "/api/mock/answer", {"attempt_id": attempt_id, **values}
+            )
+            self.assertEqual(status, 400, response)
+            self.assertEqual(response["error"], error)
+
+        with self.database.connect() as db:
+            row = db.execute(
+                "SELECT answers_json, status FROM mock_attempts WHERE attempt_id=?",
+                (attempt_id,),
+            ).fetchone()
+        self.assertEqual(json.loads(row["answers_json"]), {})
+        self.assertEqual(row["status"], "running")
+
+    def test_answer_validation_recovers_from_saved_snapshot_after_cache_loss(self):
+        test_id = "staging-cache-recovery"
+        self.register_test(test_id)
+        started, config = self.start_attempt(test_id)
+        question_id = str(config["questions"][0]["id"])
+        correct_option = config["questions"][0]["correct"]
+
+        # Simulate a process restart: in-memory validation cache is gone,
+        # but the durable attempt configuration remains in SQLite.
+        _VALIDATION_CACHE.clear()
+        answer_status, answer_response = self.request(
+            "/api/mock/answer",
+            {
+                "attempt_id": started["attempt_id"],
+                "question_id": question_id,
+                "answer": correct_option,
+            },
+        )
+        self.assertEqual(answer_status, 200, answer_response)
+        self.assertTrue(answer_response["saved"])
+        self.assertIn(started["attempt_id"], _VALIDATION_CACHE)
+
+        submit_status, submitted = self.request(
+            "/api/mock/submit", {"attempt_id": started["attempt_id"]}
+        )
+        self.assertEqual(submit_status, 200, submitted)
+        self.assertEqual(submitted["result"]["correct"], 1)
+        self.assertEqual(submitted["result"]["attempted"], 1)
+
 
 
 if __name__ == "__main__":
