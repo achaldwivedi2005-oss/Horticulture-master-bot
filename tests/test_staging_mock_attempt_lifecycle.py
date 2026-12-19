@@ -317,6 +317,7 @@ class StagingMockAttemptLifecycleTests(unittest.TestCase):
         if mode == "practice":
             self.assertTrue(answer_response["correct"])
             self.assertIn("Explanation for question", answer_response["explanation"])
+            self.assertIn("Private source note", answer_response["source_answer_note"])
             self.assertIn("Correct", answer_response["correct_answer"])
 
         submit_status, submitted = self.request(
@@ -338,6 +339,7 @@ class StagingMockAttemptLifecycleTests(unittest.TestCase):
         reviewed = next(item for item in review if item["id"] == question_id)
         self.assertTrue(reviewed["is_correct"])
         self.assertIn("Explanation for question", reviewed["explanation"])
+        self.assertIn("Private source note", reviewed["source_answer_note"])
 
         with self.database.connect() as db:
             row = db.execute(
