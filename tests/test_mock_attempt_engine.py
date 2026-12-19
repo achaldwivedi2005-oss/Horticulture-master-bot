@@ -39,9 +39,18 @@ class MockAttemptEngineTests(unittest.TestCase):
             self.assertEqual(question["options"][question["correct"]], sample_test()["questions"][int(question["id"][-1])-1]["options"][sample_test()["questions"][int(question["id"][-1])-1]["correct"]])
 
     def test_answer_feedback_and_public_question_never_reveals_the_key(self):
-        question = {"id": "Q", "question": "Which?", "options": ["a", "b"], "correct": 1, "explanation": "Reason"}
+        question = {
+            "id": "Q",
+            "question": "Which?",
+            "options": ["a", "b"],
+            "correct": 1,
+            "explanation": "Reason",
+            "source_answer_note": "Official answer-key note",
+        }
         public = public_question(question)
         self.assertNotIn("correct", public)
+        self.assertNotIn("explanation", public)
+        self.assertNotIn("source_answer_note", public)
         feedback = evaluate_answer(question, 0)
         self.assertFalse(feedback["correct"])
         self.assertEqual(feedback["correct_index"], 1)
