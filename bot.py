@@ -9843,6 +9843,35 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if user.get("username"): legacy_target["username"]=str(user.get("username"))[:40]
             needs_save=True
 
+    def _ensure_discussion_schema(self, db):
+        db.execute("CREATE TABLE IF NOT EXISTS discussion_messages (message_id TEXT PRIMARY KEY, uid TEXT NOT NULL, display_name TEXT NOT NULL, message_text TEXT NOT NULL DEFAULT '', image_data TEXT NOT NULL DEFAULT '', image_mime TEXT NOT NULL DEFAULT '', question_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS discussion_reports (report_id TEXT PRIMARY KEY, message_id TEXT NOT NULL, reporter_uid TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL)")
+    def _discussion_cutoff(self):
+        return str(int(time.time()) - 7 * 24 * 60 * 60)
+    def _discussion_public(self, db):
+        row = db.execute("SELECT data FROM system WHERE key=?", ("discussion_public",)).fetchone()
+        try:
+            return json.loads(row["data"] or "false") is True if row else False
+        except Exception:
+            return False
+    def _discussion_prime(self, uid):
+        with self._db() as db:
+            row = db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'", (str(uid),)).fetchone()
+        try:
+            return bool(row and int(row["expires_at"] or 0) > int(time.time()))
+        except (TypeError, ValueError):
+            return False
+    def _notify_community_admin(self, text):
+        def send():
+            try:
+                data = urllib.parse.urlencode({"chat_id": str(self.admin_id), "text": str(text)[:3800], "disable_web_page_preview": "true"}).encode()
+                req = urllib.request.Request("https://api.telegram.org/bot" + self.bot_token + "/sendMessage", data=data, method="POST")
+                with urllib.request.urlopen(req, timeout=8):
+                    pass
+            except Exception as exc:
+                logger.warning("Mini App notification failed (%s)", exc.__class__.__name__)
+        Thread(target=send, daemon=True).start()
+
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/api/question-image":
@@ -10079,7 +10108,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 uid0=str(row["uid"]); known_ids.add(uid0)
                 bot_profile=users_data.get(uid0,{})
                 presence=presence_by_uid.get(uid0)
-                display=str(profile.get("name") or profile.get("first_name") or (presence["display_name"] if presence else None) or profile.get("username") or "Horticulture Learner")[:60]
+                display="Horticulture Master" if uid0==str(self.admin_id) else str(profile.get("name") or profile.get("first_name") or (presence["display_name"] if presence else None) or profile.get("username") or "Horticulture Learner")[:60]
                 best=best_by_user.get(uid0,(0.0,0.0))
                 people.append({"name":display,"username":str(profile.get("username") or "")[:40],"best_percentage":round(best[0],2),"best_score":round(best[1],2),"mock_tests":count_by_user.get(uid0,0),"quiz_points":int(profile.get("quiz_points",0) or 0)+int(bot_profile.get("xp",0) or 0),"quiz_attempts":int(profile.get("quiz_attempts",0) or 0)+int(bot_profile.get("played",0) or 0),"streak":int(profile.get("streak",0) or 0),"played":int(profile.get("played",0) or 0),"online":uid0 in online_ids,"is_prime":uid0 in prime_ids})
             for uid0,bot_profile in users_data.items():
@@ -10092,6 +10121,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             for uid0,presence in presence_by_uid.items():
                 if uid0 in known_ids: continue
                 people.append({"name":str(presence["display_name"] or "Horticulture Learner")[:60],"username":str(presence["username"] or "")[:40],"best_percentage":0.0,"best_score":0.0,"mock_tests":0,"quiz_points":0,"quiz_attempts":0,"streak":0,"played":0,"online":True,"is_prime":uid0 in prime_ids})
+            admin_uid=str(self.admin_id)
+            if admin_uid and admin_uid not in known_ids:
+                admin_profile=users_data.get(admin_uid,{}) if isinstance(users_data,dict) else {}
+                admin_presence=presence_by_uid.get(admin_uid)
+                admin_best=best_by_user.get(admin_uid,(0.0,0.0))
+                people.append({"name":"Horticulture Master","username":"","best_percentage":round(admin_best[0],2),"best_score":round(admin_best[1],2),"mock_tests":count_by_user.get(admin_uid,0),"quiz_points":int(admin_profile.get("xp",0) or 0),"quiz_attempts":int(admin_profile.get("played",0) or 0),"streak":int(admin_profile.get("streak",0) or 0),"played":int(admin_profile.get("played",0) or 0),"online":admin_uid in online_ids,"is_prime":admin_uid in prime_ids})
             people.sort(key=lambda x:((x["streak"],x["played"],x["best_percentage"]) if sort_mode=="streak" else (x["quiz_points"],x["quiz_attempts"],x["played"]) if sort_mode=="quiz" else (x["best_percentage"],x["best_score"],x["mock_tests"],x["streak"])),reverse=True)
             self._json(200,{"participants":people,"total":len(people),"online_count":len(online_ids),"ranking":"best_mock_percentage"}); return
         if path == "/api/leaderboard/weekly":
@@ -10590,6 +10625,19 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         attempt_config, stored_answers, elapsed
                     )
             self._json(200, response); return
+        if path == "/api/discussion":
+            admin = self._is_admin(user)
+            prime = admin or self._discussion_prime(uid)
+            with self._db() as db:
+                self._ensure_discussion_schema(db)
+                cutoff = self._discussion_cutoff()
+                db.execute("DELETE FROM discussion_messages WHERE created_at < ?", (cutoff,))
+                db.execute("DELETE FROM discussion_reports WHERE created_at < ?", (cutoff,))
+                opened = self._discussion_public(db)
+                rows = db.execute("SELECT message_id,uid,display_name,message_text,image_data,image_mime,question_id,created_at FROM discussion_messages ORDER BY created_at ASC LIMIT 150").fetchall() if admin or (prime and opened) else []
+            allowed = bool(admin or (prime and opened))
+            messages = [{"id":str(r["message_id"]),"uid":str(r["uid"]),"name":str(r["display_name"] or "Horticulture Learner"),"text":str(r["message_text"] or ""),"image":("data:"+str(r["image_mime"] or "image/jpeg")+";base64,"+str(r["image_data"])) if r["image_data"] else "","question_id":str(r["question_id"] or ""),"created_at":str(r["created_at"] or ""),"is_admin":str(r["uid"])==str(self.admin_id)} for r in rows]
+            self._json(200, {"allowed":allowed,"public":opened,"admin":admin,"prime":prime,"messages":messages}); return
         self._json(404, {"error":"not_found"})
 
     def do_POST(self):
@@ -11676,6 +11724,72 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     raise RuntimeError("attempt_submission_claim_lost")
             self._record_study(uid,user,points=max(0,int(result.get("correct",0))*10-int(result.get("incorrect",0))*2),played=1)
             self._json(200,{"result":result,"answer_review":answer_review}); return
+
+
+        if path == "/api/discussion/state":
+            if not self._is_admin(user): self._json(403, {"error":"admin_only"}); return
+            opened = bool(body.get("public"))
+            with self._db() as db:
+                self._ensure_discussion_schema(db)
+                db.execute("INSERT INTO system(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data", ("discussion_public", json.dumps(opened)))
+            self._json(200, {"saved":True,"public":opened}); return
+        if path == "/api/discussion/message":
+            admin = self._is_admin(user)
+            if not (admin or self._discussion_prime(uid)): self._json(403, {"error":"prime_required","message":"Prime membership is required to enter this discussion."}); return
+            message_text = str(body.get("text") or "").strip()[:2000]
+            image_data = str(body.get("image_base64") or "")
+            image_mime = str(body.get("image_mime") or "")
+            if not message_text and not image_data: self._json(400, {"error":"message_required"}); return
+            if image_data:
+                if image_mime not in ("image/jpeg","image/png","image/webp"): self._json(400, {"error":"invalid_image"}); return
+                try: raw_image = base64.b64decode(image_data, validate=True)
+                except Exception: self._json(400, {"error":"invalid_image"}); return
+                if len(raw_image) > 1500000: self._json(413, {"error":"image_too_large","message":"Choose a photo smaller than 1.5 MB."}); return
+                image_data = base64.b64encode(raw_image).decode("ascii")
+            with self._db() as db:
+                self._ensure_discussion_schema(db)
+                opened = self._discussion_public(db)
+                if not admin and not opened: self._json(403, {"error":"discussion_closed","message":"The admin has not opened the discussion yet."}); return
+                message_id = uuid.uuid4().hex
+                name = "Horticulture Master" if admin else str(user.get("first_name") or "Horticulture Learner")[:80]
+                db.execute("INSERT INTO discussion_messages(message_id,uid,display_name,message_text,image_data,image_mime,question_id,created_at) VALUES(?,?,?,?,?,?,?,?)", (message_id,uid,name,message_text,image_data,image_mime,"",str(int(time.time()))))
+            self._json(201, {"saved":True,"id":message_id}); return
+        if path == "/api/discussion/report":
+            if not (self._is_admin(user) or self._discussion_prime(uid)): self._json(403, {"error":"prime_required"}); return
+            message_id = str(body.get("message_id") or "")[:80]
+            reason = str(body.get("reason") or "Needs admin review").strip()[:500]
+            if not message_id: self._json(400, {"error":"message_required"}); return
+            with self._db() as db:
+                self._ensure_discussion_schema(db)
+                row = db.execute("SELECT display_name,message_text FROM discussion_messages WHERE message_id=?", (message_id,)).fetchone()
+                if not row: self._json(404, {"error":"message_not_found"}); return
+                db.execute("INSERT INTO discussion_reports(report_id,message_id,reporter_uid,reason,created_at) VALUES(?,?,?,?,?)", (uuid.uuid4().hex,message_id,uid,reason,str(int(time.time()))))
+            self._notify_community_admin("Discussion message report\nFrom: "+("Horticulture Master" if self._is_admin(user) else str(user.get("first_name") or uid))+"\nMessage by: "+str(row["display_name"])+"\nReason: "+reason+"\nMessage: "+str(row["message_text"] or "[photo]")[:1200])
+            self._json(200, {"reported":True}); return
+        if path == "/api/discussion/delete":
+            if not self._is_admin(user): self._json(403, {"error":"admin_only"}); return
+            message_id = str(body.get("message_id") or "")[:80]
+            with self._db() as db:
+                self._ensure_discussion_schema(db)
+                db.execute("DELETE FROM discussion_reports WHERE message_id=?", (message_id,))
+                db.execute("DELETE FROM discussion_messages WHERE message_id=?", (message_id,))
+            self._json(200, {"deleted":True}); return
+        if path == "/api/question/report":
+            if not (self._is_admin(user) or self._discussion_prime(uid)): self._json(403, {"error":"prime_required","message":"Prime membership is required to report a question."}); return
+            question_id = str(body.get("question_id") or "").strip()[:120]
+            question_text = str(body.get("question") or "").strip()[:1600]
+            reason = str(body.get("reason") or "").strip()[:800]
+            if not question_id: self._json(400, {"error":"question_id_required"}); return
+            message_id = uuid.uuid4().hex
+            reporter = "Horticulture Master" if self._is_admin(user) else str(user.get("first_name") or "Horticulture Learner")[:80]
+            message_text = "Question improvement report\nQuestion ID: "+question_id+"\nQuestion: "+question_text+"\nSuggestion: "+(reason or "Please review this question.")
+            now = str(int(time.time()))
+            with self._db() as db:
+                self._ensure_discussion_schema(db)
+                db.execute("INSERT INTO discussion_messages(message_id,uid,display_name,message_text,image_data,image_mime,question_id,created_at) VALUES(?,?,?,?,?,?,?,?)", (message_id,uid,reporter,message_text,"","",question_id,now))
+                db.execute("INSERT INTO discussion_reports(report_id,message_id,reporter_uid,reason,created_at) VALUES(?,?,?,?,?)", (uuid.uuid4().hex,message_id,uid,"Question "+question_id+": "+(reason or "Please review"),now))
+            self._notify_community_admin(message_text+"\nReported by: "+reporter+" ("+uid+")")
+            self._json(201, {"reported":True,"message_id":message_id}); return
 
 
 
