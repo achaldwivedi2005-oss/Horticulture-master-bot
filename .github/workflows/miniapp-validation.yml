@@ -37,6 +37,33 @@ jobs:
           Path("/tmp/miniapp-public.js").write_text(match.group(1), encoding="utf-8")
           PY
           node --check /tmp/miniapp-public.js
+      - name: Check Cloudflare staging API routing and cache policy
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          source = Path("public/index.html").read_text(encoding="utf-8")
+          expected_stage = 'get("api")==="staging"?"https://horticulture-master-question-studio.onrender.com"'
+          expected_prod = '"https://horticulture-master-bot-7.onrender.com"'
+          if expected_stage not in source or expected_prod not in source:
+              raise SystemExit("Mini App staging/production API routing is missing or changed unexpectedly")
+          headers_path = Path("public/_headers")
+          if not headers_path.is_file():
+              raise SystemExit("Cloudflare Pages _headers file is missing")
+          headers = headers_path.read_text(encoding="utf-8")
+          required = [
+              "/",
+              "Cache-Control: no-store",
+              "/*.js",
+              "max-age=300",
+              "/*.css",
+              "/*.webp",
+              "max-age=86400",
+              "/*.png",
+          ]
+          missing = [item for item in required if item not in headers]
+          if missing:
+              raise SystemExit("Cloudflare cache policy is incomplete: " + ", ".join(missing))
+          PY
       - name: Check API redirects to the maintained Mini App
         run: |
           python - <<'PY'
