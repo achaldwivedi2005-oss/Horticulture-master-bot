@@ -11497,7 +11497,20 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             aid=str(body.get("attempt_id",""))
             with self._db() as db:
                 row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=?",(aid,uid)).fetchone()
-                if not row or row["status"]!="running": self._json(404,{"error":"attempt_unavailable"}); return
+                if not row:
+                    self._json(404,{"error":"attempt_unavailable"}); return
+                if row["status"]=="submitted" and path.endswith("submit"):
+                    stored_result=json.loads(row["result_json"] or "{}")
+                    stored_answers=json.loads(row["answers_json"] or "{}")
+                    config_row=db.execute("SELECT config_json FROM mock_attempt_configs WHERE attempt_id=?",(aid,)).fetchone()
+                    stored_config=json.loads(config_row["config_json"]) if config_row else None
+                    stored_review=[]
+                    if stored_config is not None:
+                        elapsed=max(0,int(row["submitted_at"] or row["started_at"])-int(row["started_at"]))
+                        _,stored_review=grade_attempt(stored_config,stored_answers,elapsed)
+                    self._json(200,{"result":stored_result,"answer_review":stored_review,"already_submitted":True}); return
+                if row["status"]!="running":
+                    self._json(404,{"error":"attempt_unavailable"}); return
                 config_row=db.execute("SELECT config_json FROM mock_attempt_configs WHERE attempt_id=?",(aid,)).fetchone()
                 attempt_config=json.loads(config_row["config_json"]) if config_row else None
                 answers=json.loads(row["answers_json"] or "{}")
@@ -11523,7 +11536,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         choices=answer if isinstance(answer,list) else ([] if answer is None else [answer])
                         if any(isinstance(choice,bool) or not isinstance(choice,int) or choice<0 or choice>=option_counts[qid] for choice in choices): self._json(400,{"error":"invalid_answer_option"}); return
                         answers[qid]=answer
-                        db.execute("UPDATE mock_attempts SET answers_json=? WHERE attempt_id=?",(json.dumps(answers),aid))
+                        saved=db.execute(
+                            "UPDATE mock_attempts SET answers_json=? WHERE attempt_id=? AND uid=? AND status='running'",
+                            (json.dumps(answers),aid,uid),
+                        )
+                        if saved.rowcount!=1:
+                            self._json(404,{"error":"attempt_unavailable"}); return
                         feedback={"saved":True,"deadline":attempt_deadline}
                         if (
                             attempt_config is not None
@@ -11536,6 +11554,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                                 feedback.update(evaluate_answer(chosen_question,answer))
                         self._json(200,feedback); return
 
+                claim=db.execute(
+                    "UPDATE mock_attempts SET status='submitting' WHERE attempt_id=? AND uid=? AND status='running'",
+                    (aid,uid),
+                )
+                if claim.rowcount!=1:
+                    self._json(404,{"error":"attempt_unavailable"}); return
                 testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
                 if not testrow:
                     self._json(404,{"error":"test_unavailable"}); return
@@ -11565,7 +11589,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     result={"total":len(qs),"attempted":attempted,"correct":correct,"incorrect":attempted-correct,"unattempted":len(qs)-attempted,"score":score,"maximum":len(qs)*positive,"percentage":(100*score/(len(qs)*positive)) if qs and positive else 0,"time_taken":max(0,now-int(row["started_at"]))}
                     answer_review=[]
                 now=int(time.time())
-                db.execute("UPDATE mock_attempts SET status='submitted',submitted_at=?,result_json=? WHERE attempt_id=? AND status='running'",(str(now),json.dumps(result),aid))
+                finalized=db.execute(
+                    "UPDATE mock_attempts SET status='submitted',submitted_at=?,result_json=? WHERE attempt_id=? AND uid=? AND status='submitting'",
+                    (str(now),json.dumps(result),aid,uid),
+                )
+                if finalized.rowcount!=1:
+                    raise RuntimeError("attempt_submission_claim_lost")
             self._record_study(uid,user,points=max(0,int(result.get("correct",0))*10-int(result.get("incorrect",0))*2),played=1)
             self._json(200,{"result":result,"answer_review":answer_review}); return
 
