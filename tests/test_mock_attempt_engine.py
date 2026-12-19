@@ -56,6 +56,7 @@ class MockAttemptEngineTests(unittest.TestCase):
         self.assertEqual(feedback["correct_index"], 1)
         self.assertEqual(feedback["correct_answer"], "b")
         self.assertEqual(feedback["explanation"], "Reason")
+        self.assertEqual(feedback["source_answer_note"], "Official answer-key note")
 
     def test_grade_attempt_returns_full_review_and_uses_configured_marks(self):
         config = prepare_attempt(sample_test(), {"marking": {"correct": 4, "incorrect": 1}})
@@ -66,6 +67,17 @@ class MockAttemptEngineTests(unittest.TestCase):
         self.assertEqual(result["time_taken"], 30)
         self.assertEqual(len(review), 3)
         self.assertIsNone(review[2]["is_correct"])
+
+
+    def test_grade_attempt_includes_source_answer_note_only_in_review(self):
+        test = sample_test()
+        test["questions"][0]["source_answer_note"] = "Official source answer-key note."
+        config = prepare_attempt(test, {})
+        public = public_question(config["questions"][0])
+        self.assertNotIn("source_answer_note", public)
+
+        _, review = grade_attempt(config, {"Q1": 2})
+        self.assertEqual(review[0]["source_answer_note"], "Official source answer-key note.")
 
 
 if __name__ == "__main__":
