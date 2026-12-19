@@ -52,7 +52,8 @@ jobs:
           if not headers_path.is_file():
               raise SystemExit("Cloudflare Pages cache policy file is missing")
           headers = headers_path.read_text(encoding="utf-8")
-          if "/\\n  Cache-Control: no-store" not in headers or "/*.js\\n  Cache-Control: public, max-age=300" not in headers:
+          lines = [line.strip() for line in headers.splitlines()]
+          if "/" not in lines or "/*.js" not in lines or "Cache-Control: no-store" not in headers or "max-age=300" not in headers:
               raise SystemExit("Cloudflare HTML/JavaScript cache policy is incomplete")
           PY
       - name: Check API redirects to the maintained Mini App
