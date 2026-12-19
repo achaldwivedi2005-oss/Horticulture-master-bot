@@ -24,10 +24,11 @@ export async function onRequest({ request }) {
   headers.delete("content-length");
 
   try {
+    const body = request.method === "GET" ? undefined : await request.arrayBuffer();
     const upstreamRequest = new Request(upstreamUrl, {
       method: request.method,
       headers,
-      body: request.method === "GET" ? undefined : request.body,
+      body,
       redirect: "manual",
     });
     const upstream = await fetch(upstreamRequest);
