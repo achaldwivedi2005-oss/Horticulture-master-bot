@@ -2,9 +2,9 @@ name: Python validation
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, "fix/**"]
   push:
-    branches: [main, "performance/**"]
+    branches: [main, "performance/**", "fix/**"]
 
 jobs:
   syntax:
