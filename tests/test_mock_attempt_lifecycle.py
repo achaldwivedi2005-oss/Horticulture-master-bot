@@ -190,6 +190,13 @@ class MockAttemptLifecycleTests(unittest.TestCase):
                     "options": ["Incorrect", "Correct"],
                     "correct": 1,
                     "explanation": "The second option is correct.",
+                },
+                {
+                    "id": "q-002",
+                    "question": "Which statement is correct?",
+                    "options": ["Incorrect", "Correct"],
+                    "correct": 1,
+                    "explanation": "The second option is also correct.",
                 }
             ],
         }
@@ -200,28 +207,30 @@ class MockAttemptLifecycleTests(unittest.TestCase):
         self.assertIsNotNone(handler.response, f"No response returned for {path}")
         return handler.response
 
-    def run_attempt(self, test_id):
+    def run_attempt(self, test_id, question_count=1, shuffle_questions=False):
         status, started = self.request(
             "/api/mock/start",
             {
                 "test_id": test_id,
                 "mode": "exam",
-                "question_count": 1,
+                "question_count": question_count,
                 "duration_minutes": 5,
-                "shuffle_questions": False,
+                "shuffle_questions": shuffle_questions,
             },
         )
         self.assertEqual(status, 201, started)
-        self.assertEqual(started["question_count"], 1)
-        self.assertEqual(len(started["questions"]), 1)
+        self.assertEqual(started["question_count"], question_count)
+        self.assertEqual(len(started["questions"]), question_count)
         # Correct answers and explanations must not leak in the exam payload.
-        self.assertNotIn("correct", started["questions"][0])
-        self.assertNotIn("explanation", started["questions"][0])
+        for question in started["questions"]:
+            self.assertNotIn("correct", question)
+            self.assertNotIn("explanation", question)
 
         attempt_id = started["attempt_id"]
+        selected_question_id = started["questions"][0]["id"]
         answer_status, answer_result = self.request(
             "/api/mock/answer",
-            {"attempt_id": attempt_id, "question_id": "q-001", "answer": 1},
+            {"attempt_id": attempt_id, "question_id": selected_question_id, "answer": 1},
         )
         self.assertEqual(answer_status, 200, answer_result)
         self.assertTrue(answer_result["saved"])
@@ -232,16 +241,18 @@ class MockAttemptLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(submit_status, 200, submitted)
         result = submitted["result"]
-        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["total"], question_count)
         self.assertEqual(result["attempted"], 1)
         self.assertEqual(result["correct"], 1)
         self.assertEqual(result["incorrect"], 0)
+        self.assertEqual(result["unattempted"], question_count - 1)
         self.assertEqual(result["score"], 4)
-        self.assertEqual(result["percentage"], 100)
+        self.assertEqual(result["maximum"], question_count * 4)
+        self.assertEqual(result["percentage"], 100 / question_count)
         self.assertTrue(result["answer_review"][0]["is_correct"])
         self.assertEqual(
             result["answer_review"][0]["explanation"],
-            "The second option is correct.",
+            "The second option is correct." if selected_question_id == "q-001" else "The second option is also correct.",
         )
 
         with self.database.connect() as db:
@@ -250,7 +261,7 @@ class MockAttemptLifecycleTests(unittest.TestCase):
                 (attempt_id,),
             ).fetchone()
         self.assertEqual(row["status"], "submitted")
-        self.assertEqual(json.loads(row["answers_json"])["q-001"], 1)
+        self.assertEqual(json.loads(row["answers_json"])[selected_question_id], 1)
         self.assertEqual(json.loads(row["result_json"])["correct"], 1)
 
     def test_database_backed_test_series_start_answer_submit(self):
@@ -269,7 +280,43 @@ class MockAttemptLifecycleTests(unittest.TestCase):
                     str(int(time.time())),
                 ),
             )
-        self.run_attempt(test_id)
+        self.run_attempt(test_id, question_count=2)
+
+    def test_database_backed_subset_start_answer_submit(self):
+        test_id = "db-test-series-subset-001"
+        payload = self.sample_test("Database Test Series Subset")
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                "INSERT INTO mock_tests(test_id,status,starts_at,data,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (
+                    test_id,
+                    "published",
+                    None,
+                    json.dumps(payload),
+                    str(int(time.time())),
+                    str(int(time.time())),
+                ),
+            )
+        self.run_attempt(test_id, question_count=1, shuffle_questions=False)
+
+    def test_database_backed_shuffled_subset_start_answer_submit(self):
+        test_id = "db-test-series-shuffled-subset-001"
+        payload = self.sample_test("Database Test Series Shuffled Subset")
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                "INSERT INTO mock_tests(test_id,status,starts_at,data,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (
+                    test_id,
+                    "published",
+                    None,
+                    json.dumps(payload),
+                    str(int(time.time())),
+                    str(int(time.time())),
+                ),
+            )
+        self.run_attempt(test_id, question_count=1, shuffle_questions=True)
 
     def test_static_icar_test_start_answer_submit(self):
         test_id = "icar-static-regression-001"
