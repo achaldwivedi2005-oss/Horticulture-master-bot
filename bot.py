@@ -11481,7 +11481,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
 
             cache_expiry=deadline if deadline>0 else now+(30*24*60*60)
             _cache_mock_attempt_questions(attempt,questions,cache_expiry)
-            safe=[self._decorate_question(public_question(q) if attempt_config is not None else {k:v for k,v in q.items() if k not in ("correct","answer","answer_key")}) for q in questions]
+            safe=[self._decorate_question(public_question(q)) for q in questions]
             response={"attempt_id":attempt,"deadline":deadline,"questions":safe}
             if attempt_config is not None:
                 response.update({
@@ -11553,7 +11553,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     qs=test.get("questions",[]); marking=test.get("marking",{}); positive=float(marking.get("correct",1)); negative=float(marking.get("incorrect",0)); correct=attempted=0
                     for i,q in enumerate(qs):
                         qid=str(q.get("id",i)); ans=answers.get(qid)
-                        if ans is None: continue
+                        if ans is None or ans == []: continue
                         attempted+=1
                         expected=q.get("correct",0)
                         if isinstance(expected,list): ok=set(ans if isinstance(ans,list) else [ans])==set(expected)
