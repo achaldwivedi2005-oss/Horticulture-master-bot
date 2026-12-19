@@ -225,6 +225,11 @@ class StagingMockAttemptLifecycleTests(unittest.TestCase):
                 "question": f"Which option is correct for question {number}?",
                 "options": [f"Incorrect {number}", f"Correct {number}"],
                 "correct": 1,
+                "answer": 1,
+                "answer_key": 1,
+                "correct_answer": f"Correct {number}",
+                "correct_index": 1,
+                "correct_indices": [1],
                 "explanation": f"Explanation for question {number}.",
                 "source_answer_note": f"Private source note {number}.",
                 "book_reference": "Staging test reference",
@@ -284,11 +289,12 @@ class StagingMockAttemptLifecycleTests(unittest.TestCase):
     def answer_and_submit(self, started, config, mode="exam"):
         # Verify the public start payload never includes answer-bearing fields.
         for question in started["questions"]:
-            self.assertNotIn("correct", question)
-            self.assertNotIn("answer", question)
-            self.assertNotIn("answer_key", question)
-            self.assertNotIn("explanation", question)
-            self.assertNotIn("source_answer_note", question)
+            for private_field in (
+                "correct", "answer", "answer_key", "correct_answer",
+                "correct_index", "correct_indices", "explanation",
+                "source_answer_note",
+            ):
+                self.assertNotIn(private_field, question, private_field)
 
         first_public_question = started["questions"][0]
         question_id = str(first_public_question["id"])
