@@ -1,0 +1,395 @@
+"""Isolated integration tests for the staging Mini App Test Series lifecycle.
+
+These tests execute the real MiniAppHandler.do_POST method extracted from
+bot.py, while using temporary SQLite tables and a fake authenticated identity.
+No Telegram credentials, network calls, or live databases are used.
+"""
+import ast
+import io
+import json
+import random
+import sqlite3
+import tempfile
+import time
+import unittest
+import uuid
+from pathlib import Path
+from threading import Lock
+from urllib.parse import urlparse
+
+from mock_attempt_engine import (
+    evaluate_answer,
+    grade_attempt,
+    prepare_attempt,
+    public_question,
+)
+
+
+BOT_SOURCE = Path(__file__).resolve().parents[1] / "bot.py"
+_VALIDATION_CACHE = {}
+_VALIDATION_LOCK = Lock()
+
+
+class NullLogger:
+    def exception(self, *args, **kwargs):
+        pass
+
+    def warning(self, *args, **kwargs):
+        pass
+
+    def info(self, *args, **kwargs):
+        pass
+
+
+def cache_attempt_questions(attempt_id, questions, deadline):
+    valid_ids = {}
+    for index, question in enumerate(questions or []):
+        if not isinstance(question, dict):
+            continue
+        question_id = str(question.get("id", question.get("question_id", index)))
+        options = question.get("options", [])
+        valid_ids[question_id] = len(options) if isinstance(options, list) else 0
+    with _VALIDATION_LOCK:
+        _VALIDATION_CACHE[attempt_id] = (int(deadline), valid_ids)
+
+
+def get_attempt_question_options(attempt_id):
+    now = int(time.time())
+    with _VALIDATION_LOCK:
+        cached = _VALIDATION_CACHE.get(attempt_id)
+        if not cached:
+            return None
+        if cached[0] <= now:
+            _VALIDATION_CACHE.pop(attempt_id, None)
+            return None
+        return cached[1]
+
+
+def extract_do_post():
+    tree = ast.parse(BOT_SOURCE.read_text(encoding="utf-8"))
+    handler = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "MiniAppHandler"
+    )
+    method = next(
+        node for node in handler.body
+        if isinstance(node, ast.FunctionDef) and node.name == "do_POST"
+    )
+    module = ast.Module(body=[method], type_ignores=[])
+    ast.fix_missing_locations(module)
+    namespace = {
+        "_cache_mock_attempt_questions": cache_attempt_questions,
+        "_get_mock_attempt_question_options": get_attempt_question_options,
+        "datetime": __import__("datetime"),
+        "evaluate_answer": evaluate_answer,
+        "grade_attempt": grade_attempt,
+        "json": json,
+        "logger": NullLogger(),
+        "needs_save": False,
+        "prepare_attempt": prepare_attempt,
+        "public_question": public_question,
+        "random": random,
+        "time": time,
+        "urlparse": urlparse,
+        "users_data": {},
+        "uuid": uuid,
+    }
+    exec(compile(module, str(BOT_SOURCE), "exec"), namespace)
+    return namespace["do_POST"]
+
+
+DO_POST = extract_do_post()
+
+
+class DatabaseHarness:
+    def __init__(self, path):
+        self.path = path
+        self.connections = []
+
+    def connect(self):
+        connection = sqlite3.connect(self.path, timeout=5)
+        connection.row_factory = sqlite3.Row
+        self.connections.append(connection)
+        return connection
+
+    def close(self):
+        for connection in self.connections:
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
+
+
+class MiniAppRequestHarness:
+    do_POST = DO_POST
+
+    def __init__(self, database, path, payload):
+        self.db = database
+        self.path = path
+        raw = json.dumps(payload).encode("utf-8")
+        self.headers = {"Content-Length": str(len(raw))}
+        self.rfile = io.BytesIO(raw)
+        self.user = {"id": "424242", "first_name": "Staging Regression Test"}
+        self.response = None
+
+    def _user(self):
+        # Represents successfully validated Telegram WebApp initData.
+        return self.user
+
+    def _body(self):
+        size = int(self.headers.get("Content-Length", "0"))
+        if size < 0 or size > 7 * 1024 * 1024:
+            raise ValueError("request_too_large")
+        return json.loads(self.rfile.read(size) or b"{}")
+
+    def _db(self):
+        return self.db.connect()
+
+    def _json(self, status, value):
+        self.response = (status, value)
+
+    def _is_admin(self, user):
+        return False
+
+    def _decorate_question(self, question):
+        return question
+
+    def _record_study(self, uid, user, points=0, played=0):
+        # Profile/study tracking is outside the attempt-lifecycle test.
+        return None
+
+
+class StagingMockAttemptLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        _VALIDATION_CACHE.clear()
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.db_path = str(Path(self.temp_dir.name) / "staging-attempts.sqlite3")
+        self.database = DatabaseHarness(self.db_path)
+        with sqlite3.connect(self.db_path) as db:
+            db.executescript(
+                """
+                CREATE TABLE mock_tests (
+                    test_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL DEFAULT 'draft',
+                    starts_at TEXT,
+                    data TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE miniapp_prime_members (
+                    uid TEXT PRIMARY KEY,
+                    starts_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'active'
+                );
+                CREATE TABLE mock_attempts (
+                    attempt_id TEXT PRIMARY KEY,
+                    test_id TEXT NOT NULL,
+                    uid TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    deadline_at TEXT NOT NULL,
+                    submitted_at TEXT,
+                    status TEXT NOT NULL,
+                    answers_json TEXT NOT NULL,
+                    result_json TEXT
+                );
+                CREATE TABLE mock_attempt_configs (
+                    attempt_id TEXT PRIMARY KEY,
+                    config_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE mock_error_bank (
+                    error_id TEXT PRIMARY KEY,
+                    uid TEXT NOT NULL,
+                    test_id TEXT NOT NULL,
+                    attempt_id TEXT NOT NULL,
+                    question_id TEXT NOT NULL,
+                    question_json TEXT NOT NULL,
+                    user_answer TEXT,
+                    correct_answer TEXT,
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
+
+    def tearDown(self):
+        self.database.close()
+        self.temp_dir.cleanup()
+        _VALIDATION_CACHE.clear()
+
+    def sample_test(self, title="Staging Test Series"):
+        questions = []
+        for number in range(1, 5):
+            questions.append({
+                "id": f"q-{number:03d}",
+                "question": f"Which option is correct for question {number}?",
+                "options": [f"Incorrect {number}", f"Correct {number}"],
+                "correct": 1,
+                "explanation": f"Explanation for question {number}.",
+                "source_answer_note": f"Private source note {number}.",
+                "book_reference": "Staging test reference",
+                "page_reference": "Page 12",
+            })
+        return {
+            "title": title,
+            "test_type": "test_series",
+            "access_tier": "public",
+            "is_locked": False,
+            "duration_minutes": 5,
+            "marking": {"correct": 4, "incorrect": 1},
+            "questions": questions,
+        }
+
+    def register_test(self, test_id, payload=None):
+        payload = payload or self.sample_test()
+        now = str(int(time.time()))
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                "INSERT INTO mock_tests(test_id,status,starts_at,data,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (test_id, "published", None, json.dumps(payload), now, now),
+            )
+
+    def request(self, path, payload):
+        handler = MiniAppRequestHarness(self.database, path, payload)
+        handler.do_POST()
+        self.assertIsNotNone(handler.response, f"No response returned for {path}")
+        return handler.response
+
+    def start_attempt(self, test_id, question_count="all", mode="exam",
+                      shuffle_questions=False, shuffle_options=False):
+        status, response = self.request(
+            "/api/mock/start",
+            {
+                "test_id": test_id,
+                "mode": mode,
+                "question_count": question_count,
+                "duration_minutes": 5,
+                "shuffle_questions": shuffle_questions,
+                "shuffle_options": shuffle_options,
+            },
+        )
+        self.assertEqual(status, 201, response)
+        self.assertEqual(len(response["questions"]), response["question_count"])
+        config_row = None
+        with self.database.connect() as db:
+            config_row = db.execute(
+                "SELECT config_json FROM mock_attempt_configs WHERE attempt_id=?",
+                (response["attempt_id"],),
+            ).fetchone()
+        self.assertIsNotNone(config_row)
+        config = json.loads(config_row["config_json"])
+        return response, config
+
+    def answer_and_submit(self, started, config, mode="exam"):
+        # Verify the public start payload never includes answer-bearing fields.
+        for question in started["questions"]:
+            self.assertNotIn("correct", question)
+            self.assertNotIn("answer", question)
+            self.assertNotIn("answer_key", question)
+            self.assertNotIn("explanation", question)
+            self.assertNotIn("source_answer_note", question)
+
+        first_public_question = started["questions"][0]
+        question_id = str(first_public_question["id"])
+        private_question = next(
+            q for q in config["questions"] if str(q["id"]) == question_id
+        )
+        correct_option = private_question["correct"]
+
+        answer_status, answer_response = self.request(
+            "/api/mock/answer",
+            {
+                "attempt_id": started["attempt_id"],
+                "question_id": question_id,
+                "answer": correct_option,
+            },
+        )
+        self.assertEqual(answer_status, 200, answer_response)
+        self.assertTrue(answer_response["saved"])
+
+        if mode == "practice":
+            self.assertTrue(answer_response["correct"])
+            self.assertIn("Explanation for question", answer_response["explanation"])
+            self.assertIn("Correct", answer_response["correct_answer"])
+
+        submit_status, submitted = self.request(
+            "/api/mock/submit",
+            {"attempt_id": started["attempt_id"]},
+        )
+        self.assertEqual(submit_status, 200, submitted)
+        result = submitted["result"]
+        self.assertEqual(result["total"], len(config["questions"]))
+        self.assertEqual(result["attempted"], 1)
+        self.assertEqual(result["correct"], 1)
+        self.assertEqual(result["incorrect"], 0)
+        self.assertEqual(result["unattempted"], len(config["questions"]) - 1)
+        self.assertEqual(result["score"], 4)
+        self.assertEqual(result["maximum"], len(config["questions"]) * 4)
+        self.assertAlmostEqual(result["percentage"], 100 / len(config["questions"]))
+
+        review = submitted["answer_review"]
+        reviewed = next(item for item in review if item["id"] == question_id)
+        self.assertTrue(reviewed["is_correct"])
+        self.assertIn("Explanation for question", reviewed["explanation"])
+
+        with self.database.connect() as db:
+            row = db.execute(
+                "SELECT status, answers_json, result_json FROM mock_attempts "
+                "WHERE attempt_id=?",
+                (started["attempt_id"],),
+            ).fetchone()
+        self.assertEqual(row["status"], "submitted")
+        self.assertEqual(json.loads(row["answers_json"])[question_id], correct_option)
+        self.assertEqual(json.loads(row["result_json"])["correct"], 1)
+
+    def test_full_database_test_series_start_answer_submit(self):
+        test_id = "staging-full-series"
+        self.register_test(test_id)
+        started, config = self.start_attempt(test_id)
+        self.assertEqual(started["question_count"], 4)
+        self.answer_and_submit(started, config)
+
+    def test_database_test_series_subset_start_answer_submit(self):
+        test_id = "staging-subset-series"
+        self.register_test(test_id)
+        started, config = self.start_attempt(test_id, question_count=2)
+        self.assertEqual(started["question_count"], 2)
+        self.assertEqual(len({q["id"] for q in config["questions"]}), 2)
+        self.answer_and_submit(started, config)
+
+    def test_shuffled_question_and_option_subset_start_answer_submit(self):
+        test_id = "staging-shuffled-series"
+        self.register_test(test_id)
+        started, config = self.start_attempt(
+            test_id,
+            question_count=3,
+            shuffle_questions=True,
+            shuffle_options=True,
+        )
+        self.assertEqual(started["question_count"], 3)
+        self.assertEqual(len({q["id"] for q in config["questions"]}), 3)
+        self.answer_and_submit(started, config)
+
+    def test_practice_mode_reveals_feedback_only_after_answer(self):
+        test_id = "staging-practice-series"
+        self.register_test(test_id)
+        started, config = self.start_attempt(test_id, question_count=1, mode="practice")
+        self.answer_and_submit(started, config, mode="practice")
+
+    def test_invalid_question_count_creates_no_attempt(self):
+        test_id = "staging-invalid-count"
+        self.register_test(test_id)
+        status, response = self.request(
+            "/api/mock/start",
+            {"test_id": test_id, "question_count": 999, "mode": "exam"},
+        )
+        self.assertEqual(status, 400, response)
+        self.assertEqual(response["error"], "invalid_test_settings")
+        with self.database.connect() as db:
+            count = db.execute("SELECT COUNT(*) FROM mock_attempts").fetchone()[0]
+        self.assertEqual(count, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
