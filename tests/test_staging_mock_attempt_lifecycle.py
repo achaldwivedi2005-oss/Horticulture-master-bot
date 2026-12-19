@@ -14,7 +14,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
-from threading import Lock
+from threading import Barrier, Lock, Thread
 from urllib.parse import urlparse
 
 from mock_attempt_engine import (
@@ -105,6 +105,7 @@ class DatabaseHarness:
     def __init__(self, path):
         self.path = path
         self.connections = []
+        self.study_events = []
 
     def connect(self):
         connection = sqlite3.connect(self.path, timeout=5)
@@ -155,7 +156,10 @@ class MiniAppRequestHarness:
         return question
 
     def _record_study(self, uid, user, points=0, played=0):
-        # Profile/study tracking is outside the attempt-lifecycle test.
+        # Track calls so retry/concurrency tests can prove study credit is once-only.
+        self.db.study_events.append({
+            "uid": str(uid), "points": int(points), "played": int(played)
+        })
         return None
 
 
@@ -568,6 +572,126 @@ class StagingMockAttemptLifecycleTests(unittest.TestCase):
         self.assertEqual(submitted["result"]["correct"], 0)
         self.assertEqual(submitted["result"]["incorrect"], 0)
         self.assertEqual(submitted["result"]["unattempted"], 4)
+
+
+
+    def test_submit_is_idempotent_and_awards_study_credit_once(self):
+        test_id = "staging-idempotent-submit"
+        self.register_test(test_id)
+        started, config = self.start_attempt(test_id, question_count=1)
+        question = config["questions"][0]
+        answer_status, saved = self.request(
+            "/api/mock/answer",
+            {
+                "attempt_id": started["attempt_id"],
+                "question_id": str(question["id"]),
+                "answer": question["correct"],
+            },
+        )
+        self.assertEqual(answer_status, 200, saved)
+
+        first_status, first = self.request(
+            "/api/mock/submit", {"attempt_id": started["attempt_id"]}
+        )
+        second_status, second = self.request(
+            "/api/mock/submit", {"attempt_id": started["attempt_id"]}
+        )
+        self.assertEqual(first_status, 200, first)
+        self.assertEqual(second_status, 200, second)
+        self.assertTrue(second["already_submitted"])
+        self.assertEqual(second["result"], first["result"])
+        self.assertEqual(len(second["answer_review"]), 1)
+        self.assertEqual(len(self.database.study_events), 1)
+        self.assertEqual(self.database.study_events[0]["played"], 1)
+
+        with self.database.connect() as db:
+            row = db.execute(
+                "SELECT status, result_json FROM mock_attempts WHERE attempt_id=?",
+                (started["attempt_id"],),
+            ).fetchone()
+        self.assertEqual(row["status"], "submitted")
+        self.assertEqual(json.loads(row["result_json"]), first["result"])
+
+    def test_concurrent_submit_requests_are_retry_safe(self):
+        test_id = "staging-concurrent-submit"
+        self.register_test(test_id)
+        started, config = self.start_attempt(test_id, question_count=1)
+        attempt_id = started["attempt_id"]
+        barrier = Barrier(2)
+        handlers = [
+            MiniAppRequestHarness(
+                self.database, "/api/mock/submit", {"attempt_id": attempt_id}
+            )
+            for _ in range(2)
+        ]
+        failures = []
+
+        def submit(handler):
+            try:
+                barrier.wait(timeout=5)
+                handler.do_POST()
+            except Exception as exc:
+                failures.append(exc)
+
+        threads = [Thread(target=submit, args=(handler,)) for handler in handlers]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(failures, [])
+        responses = [handler.response for handler in handlers]
+        self.assertTrue(all(response and response[0] == 200 for response in responses), responses)
+        bodies = [response[1] for response in responses]
+        self.assertEqual(sum(bool(body.get("already_submitted")) for body in bodies), 1)
+        self.assertEqual(len(self.database.study_events), 1)
+
+        with self.database.connect() as db:
+            row = db.execute(
+                "SELECT status FROM mock_attempts WHERE attempt_id=?",
+                (attempt_id,),
+            ).fetchone()
+        self.assertEqual(row["status"], "submitted")
+
+    def test_answer_cannot_change_after_attempt_is_submitted(self):
+        test_id = "staging-answer-after-submit"
+        self.register_test(test_id)
+        started, config = self.start_attempt(test_id, question_count=1)
+        attempt_id = started["attempt_id"]
+        question = config["questions"][0]
+        answer_status, answer = self.request(
+            "/api/mock/answer",
+            {
+                "attempt_id": attempt_id,
+                "question_id": str(question["id"]),
+                "answer": question["correct"],
+            },
+        )
+        self.assertEqual(answer_status, 200, answer)
+        submit_status, submitted = self.request(
+            "/api/mock/submit", {"attempt_id": attempt_id}
+        )
+        self.assertEqual(submit_status, 200, submitted)
+
+        late_status, late = self.request(
+            "/api/mock/answer",
+            {
+                "attempt_id": attempt_id,
+                "question_id": str(question["id"]),
+                "answer": 0,
+            },
+        )
+        self.assertEqual(late_status, 404, late)
+        self.assertEqual(len(self.database.study_events), 1)
+
+        with self.database.connect() as db:
+            row = db.execute(
+                "SELECT status, answers_json FROM mock_attempts WHERE attempt_id=?",
+                (attempt_id,),
+            ).fetchone()
+        self.assertEqual(row["status"], "submitted")
+        self.assertEqual(json.loads(row["answers_json"])[str(question["id"])], question["correct"])
 
 
 
