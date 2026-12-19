@@ -11525,7 +11525,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         answers[qid]=answer
                         db.execute("UPDATE mock_attempts SET answers_json=? WHERE attempt_id=?",(json.dumps(answers),aid))
                         feedback={"saved":True,"deadline":attempt_deadline}
-                        if attempt_config is not None and attempt_config.get("mode")=="practice":
+                        if (
+                            attempt_config is not None
+                            and attempt_config.get("mode")=="practice"
+                            and answer is not None
+                            and answer != []
+                        ):
                             chosen_question=next((q for q in attempt_config.get("questions",[]) if str(q.get("id",q.get("question_id","")))==qid),None)
                             if chosen_question is not None:
                                 feedback.update(evaluate_answer(chosen_question,answer))
