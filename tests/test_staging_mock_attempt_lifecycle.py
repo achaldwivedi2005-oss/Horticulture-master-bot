@@ -695,5 +695,59 @@ class StagingMockAttemptLifecycleTests(unittest.TestCase):
 
 
 
+    def test_expired_answer_request_submits_only_previously_saved_answers(self):
+        test_id = "staging-expired-answer-autosubmit"
+        self.register_test(test_id)
+        started, config = self.start_attempt(test_id, question_count=2)
+        attempt_id = started["attempt_id"]
+        first, second = config["questions"]
+
+        save_status, saved = self.request(
+            "/api/mock/answer",
+            {
+                "attempt_id": attempt_id,
+                "question_id": str(first["id"]),
+                "answer": first["correct"],
+            },
+        )
+        self.assertEqual(save_status, 200, saved)
+
+        with self.database.connect() as db:
+            db.execute(
+                "UPDATE mock_attempts SET deadline_at=? WHERE attempt_id=?",
+                (str(int(time.time()) - 1), attempt_id),
+            )
+
+        late_status, auto_submitted = self.request(
+            "/api/mock/answer",
+            {
+                "attempt_id": attempt_id,
+                "question_id": str(second["id"]),
+                "answer": 0 if second["correct"] != 0 else 1,
+            },
+        )
+        self.assertEqual(late_status, 200, auto_submitted)
+        self.assertEqual(auto_submitted["result"]["attempted"], 1)
+        self.assertEqual(auto_submitted["result"]["correct"], 1)
+        self.assertEqual(auto_submitted["result"]["unattempted"], 1)
+        self.assertEqual(len(self.database.study_events), 1)
+
+        retry_status, retry = self.request(
+            "/api/mock/submit", {"attempt_id": attempt_id}
+        )
+        self.assertEqual(retry_status, 200, retry)
+        self.assertTrue(retry["already_submitted"])
+        self.assertEqual(retry["result"], auto_submitted["result"])
+        with self.database.connect() as db:
+            row = db.execute(
+                "SELECT status, answers_json FROM mock_attempts WHERE attempt_id=?",
+                (attempt_id,),
+            ).fetchone()
+        answers = json.loads(row["answers_json"])
+        self.assertEqual(row["status"], "submitted")
+        self.assertEqual(answers, {str(first["id"]): first["correct"]})
+
+
+
 if __name__ == "__main__":
     unittest.main()
