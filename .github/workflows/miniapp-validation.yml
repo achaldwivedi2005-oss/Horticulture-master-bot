@@ -4,6 +4,7 @@ on:
     branches:
       - feature/miniapp-telegram-contact-v1
       - feature/question-studio-dec2026
+      - cloudflare-staging
   pull_request:
     branches:
       - main
