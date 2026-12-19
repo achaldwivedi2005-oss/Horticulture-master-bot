@@ -197,7 +197,7 @@ ADMIN_ID = 5183668353
 ADMIN_USERNAME = "Akash_dwivedii"          # official admin handle
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GIMINI_API_KEY", "")  # accept legacy Render typo
-MINI_APP_URL = "https://horticulture-master-miniapp.onrender.com/?v=37.5"  # canonical V37.5 Mini App URL
+MINI_APP_URL = (os.getenv("MINI_APP_URL") or "https://horticulture-master-miniapp.onrender.com/?v=37.5").strip()  # deployment-specific Telegram WebApp URL
 
 CHANNEL_USERNAME = "@Horticulturemaster"
 GROUP_USERNAME = "@horticulturmasterquiz"
@@ -9851,8 +9851,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         if path in ("/", "/app"):
             # The API service's former embedded page is legacy. Send staging users
             # to the maintained static Mini App, whose API_BASE points back here.
-            query = urllib.parse.urlparse(self.path).query
-            target = "https://horticulture-master-miniapp.onrender.com/" + (("?" + query) if query else "")
+            configured = urllib.parse.urlsplit(MINI_APP_URL)
+            query_values = dict(urllib.parse.parse_qsl(configured.query, keep_blank_values=True))
+            query_values.update(dict(urllib.parse.parse_qsl(urlparse(self.path).query, keep_blank_values=True)))
+            target = urllib.parse.urlunsplit((configured.scheme, configured.netloc, configured.path or "/", urllib.parse.urlencode(query_values), configured.fragment))
             self.send_response(302)
             self.send_header("Location", target)
             self.send_header("Cache-Control", "no-store, max-age=0")
