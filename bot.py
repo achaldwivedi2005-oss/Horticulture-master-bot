@@ -10120,7 +10120,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             sort_mode=(urllib.parse.parse_qs(urlparse(self.path).query).get("sort") or ["mock"])[0]
             for uid0,presence in presence_by_uid.items():
                 if uid0 in known_ids: continue
-                people.append({"name":str(presence["display_name"] or "Horticulture Learner")[:60],"username":str(presence["username"] or "")[:40],"best_percentage":0.0,"best_score":0.0,"mock_tests":0,"quiz_points":0,"quiz_attempts":0,"streak":0,"played":0,"online":True,"is_prime":uid0 in prime_ids})
+                people.append({"name":("Horticulture Master" if uid0==str(self.admin_id) else str(presence["display_name"] or "Horticulture Learner")[:60]),"username":str(presence["username"] or "")[:40],"best_percentage":0.0,"best_score":0.0,"mock_tests":0,"quiz_points":0,"quiz_attempts":0,"streak":0,"played":0,"online":True,"is_prime":uid0 in prime_ids})
             admin_uid=str(self.admin_id)
             if admin_uid and admin_uid not in known_ids:
                 admin_profile=users_data.get(admin_uid,{}) if isinstance(users_data,dict) else {}
@@ -10369,7 +10369,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 rows = db.execute(
                     "SELECT a.attempt_id,a.test_id,a.submitted_at,a.result_json,t.data AS test_data "
                     "FROM mock_attempts a LEFT JOIN mock_tests t ON t.test_id=a.test_id "
-                    "WHERE a.uid=? AND a.status='submitted' ORDER BY a.submitted_at DESC LIMIT 100",
+                    "WHERE a.uid=? AND a.status='submitted' ORDER BY a.submitted_at DESC LIMIT 500",
                     (uid,),
                 ).fetchall()
                 profile_row = db.execute("SELECT data FROM users WHERE uid=?", (uid,)).fetchone()
@@ -10428,7 +10428,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
 
             quiz_history = profile.get("quiz_history", [])
             if isinstance(quiz_history, list):
-                for record in quiz_history[-100:]:
+                for record in quiz_history[-500:]:
                     if not isinstance(record, dict):
                         continue
                     try:
@@ -10527,7 +10527,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 "xp": max(0, int(profile.get("xp", 0) or 0)),
                 "streak": max(0, int(profile.get("streak", 0) or 0)),
             }
-            self._json(200, {"summary": summary, "attempts": attempts[:100]}); return
+            self._json(200, {"summary": summary, "attempts": attempts[:500]}); return
         if path == "/api/mock/history":
             with self._db() as db:
                 rows=db.execute("SELECT a.attempt_id,a.test_id,a.submitted_at,a.result_json,t.data AS test_data FROM mock_attempts a LEFT JOIN mock_tests t ON t.test_id=a.test_id WHERE a.uid=? AND a.status='submitted' ORDER BY a.submitted_at DESC LIMIT 50",(uid,)).fetchall()
@@ -11598,7 +11598,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
 
             cache_expiry=deadline if deadline>0 else now+(30*24*60*60)
             _cache_mock_attempt_questions(attempt,questions,cache_expiry)
-            safe=[self._decorate_question(public_question(q)) for q in questions]
+            safe=[]
+            for source_question in questions:
+                public_item=public_question(source_question)
+                if attempt_config is not None and str(attempt_config.get("mode") or "").lower()=="practice":
+                    for answer_field in ("correct","answer","answer_key","correct_answer","explanation"):
+                        if answer_field in source_question:
+                            public_item[answer_field]=source_question[answer_field]
+                safe.append(self._decorate_question(public_item))
             response={"attempt_id":attempt,"deadline":deadline,"questions":safe}
             if attempt_config is not None:
                 response.update({
