@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main, "feature/question-studio-dec2026"]
   push:
-    branches: [main, "performance/**", "feature/question-studio-dec2026"]
+    branches: [main, "performance/**", "feature/question-studio-dec2026", "cloudflare-staging"]
 
 jobs:
   syntax:
