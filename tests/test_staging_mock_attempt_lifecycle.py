@@ -526,5 +526,50 @@ class StagingMockAttemptLifecycleTests(unittest.TestCase):
 
 
 
+    def test_legacy_full_mock_hides_answer_notes_and_treats_empty_arrays_as_unanswered(self):
+        test_id = "staging-legacy-full-mock-privacy"
+        payload = self.sample_test()
+        payload["test_type"] = "full_mock"
+        self.register_test(test_id, payload)
+
+        status, started = self.request(
+            "/api/mock/start",
+            {"test_id": test_id, "mode": "exam"},
+        )
+        self.assertEqual(status, 201, started)
+        self.assertEqual(started["question_count"] if "question_count" in started else 4, 4)
+        private_fields = (
+            "correct", "answer", "answer_key", "correct_answer",
+            "correct_index", "correct_indices", "explanation",
+            "source_answer_note",
+        )
+        for question in started["questions"]:
+            for field in private_fields:
+                self.assertNotIn(field, question, field)
+
+        question_id = str(started["questions"][0]["id"])
+        for blank_answer in (None, []):
+            answer_status, answer_response = self.request(
+                "/api/mock/answer",
+                {
+                    "attempt_id": started["attempt_id"],
+                    "question_id": question_id,
+                    "answer": blank_answer,
+                },
+            )
+            self.assertEqual(answer_status, 200, answer_response)
+
+        submit_status, submitted = self.request(
+            "/api/mock/submit",
+            {"attempt_id": started["attempt_id"]},
+        )
+        self.assertEqual(submit_status, 200, submitted)
+        self.assertEqual(submitted["result"]["attempted"], 0)
+        self.assertEqual(submitted["result"]["correct"], 0)
+        self.assertEqual(submitted["result"]["incorrect"], 0)
+        self.assertEqual(submitted["result"]["unattempted"], 4)
+
+
+
 if __name__ == "__main__":
     unittest.main()
