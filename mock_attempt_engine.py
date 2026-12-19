@@ -167,7 +167,7 @@ def grade_attempt(config: dict[str, Any], answers: dict[str, Any], time_taken: i
         qid = str(question.get("id", question.get("question_id", index)))
         answer = answers.get(qid)
         details = evaluate_answer(question, answer)
-        is_attempted = answer is not None
+        is_attempted = answer is not None and answer != []
         if is_attempted:
             attempted += 1
             correct_count += int(details["correct"])
