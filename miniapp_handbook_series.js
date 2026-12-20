@@ -299,6 +299,7 @@ window.chooseAnswer=async function(i,a){
   window.hmFeedbackById[key]={correct:r.correct,is_scored:r.is_scored,revealed:false};
   renderQuestion();
   setTimeout(async function(){
+   if(window.hmAttemptSubmitted)return;
    try{
     const detail=await api("/api/mock/feedback",{attempt_id:attemptId,question_id:key});
     window.hmFeedbackById[key]=Object.assign({},window.hmFeedbackById[key]||{},detail,{revealed:true});
