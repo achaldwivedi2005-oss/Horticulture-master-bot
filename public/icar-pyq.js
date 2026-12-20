@@ -193,14 +193,14 @@ window.renderQuestion=function(){
  const sourceId=q.source_question_id||q.id||"",source=q.source_reference||("Horticulture Master, Question ID: "+sourceId);
  const opts=(q.options||[]).map((o,i)=>{
   let style="";
-  if(fb&&fb.is_scored!==false&&Number.isInteger(fb.correct_index)&&fb.correct_index===i)style=' style="border-color:#91e5a3;background:#173b27;color:#fff"';
+  if(fb&&fb.revealed&&fb.is_scored!==false&&Number.isInteger(fb.correct_index)&&fb.correct_index===i)style=' style="border-color:#91e5a3;background:#173b27;color:#fff"';
   else if(fb&&Number(chosen)===i)style=' style="border-color:#30343b;background:#111827;color:#fff"';
-  return '<button class="option '+(String(chosen)===String(i)?"selected":"")+'"'+style+(practice&&chosen!==undefined?' disabled':'')+' onclick="chooseAnswer('+current+','+i+')">'+String.fromCharCode(65+i)+'. '+E(o)+'</button>';
+  return '<button class="option '+(String(chosen)===String(i)?"selected":"")+'"'+style+(chosen!==undefined?' disabled':'')+' onclick="chooseAnswer('+current+','+i+')">'+String.fromCharCode(65+i)+'. '+E(o)+'</button>';
  }).join("");
  let feedback="";
- if(practice&&fb){
+ if(fb){
   const unscored=fb.is_scored===false||fb.correct===null;
-  feedback='<div class="panel" style="margin-top:12px;border-color:'+(unscored?'#62706b':(fb.correct?'#75d69b':'#30343b'))+'"><b>'+(unscored?'Not scored':(fb.correct?'Correct answer ✓':'Incorrect answer'))+'</b>'+(unscored?'':('<p>Correct option: '+E(fb.correct_answer||"")+'</p>'))+'<p class="sub"><b>Source:</b> '+E(fb.source_reference||source)+'</p>'+((fb.explanation||fb.source_answer_note)?'<p><b>Explanation:</b> '+E(fb.explanation||fb.source_answer_note)+'</p>':'')+'</div>';
+  feedback='<div class="panel" style="margin-top:12px;border-color:'+(unscored?'#62706b':(fb.correct?'#75d69b':'#e58f80'))+'"><b>'+(unscored?'Not scored':(fb.correct?'Right ✓':'Wrong ✕'))+'</b>'+(fb.revealed?((unscored?'':'<p><b>Correct answer:</b> '+E(fb.correct_answer||"Not available")+'</p>')+((fb.explanation||fb.source_answer_note)?'<p><b>Explanation:</b> '+E(fb.explanation||fb.source_answer_note)+'</p>':'')):'<p class="sub">Correct answer and explanation will appear in 5 seconds.</p>')+'<p class="sub"><b>Source:</b> '+E(fb.source_reference||source)+'</p></div>';
  }
  const stem=icarQuestionMarkup(q);
  setPage('<button class="back" onclick="showIcarPyqFolder()">← ICAR Ph.D. JRF/SRF</button>'+
@@ -216,12 +216,23 @@ window.renderQuestion=function(){
 const priorChoose=window.chooseAnswer;
 window.chooseAnswer=async function(i,a){
  if(!String(window.hmCurrentTestId||"").startsWith("icar_phd_jrf_srf__"))return priorChoose(i,a);
- const q=questions[i],key=String(q.id==null?i:q.id),practice=window.hmCurrentMode==="practice";
- if(practice&&answers[key]!==undefined)return;
- answers[key]=a;
- try{const r=await api("/api/mock/answer",{attempt_id:attemptId,question_id:key,answer:a});if(practice){window.hmFeedbackById=window.hmFeedbackById||{};window.hmFeedbackById[key]=r;}}
- catch(e){alert(e.message||"Could not save your answer.");}
- renderQuestion();
+ const q=questions[i],key=String(q.id==null?i:q.id);
+ window.hmSubmittedAnswers=window.hmSubmittedAnswers||{};
+ if(window.hmSubmittedAnswers[key]||answers[key]!==undefined)return;
+ window.hmSubmittedAnswers[key]=true;answers[key]=a;renderQuestion();
+ try{
+  const r=await api("/api/mock/answer",{attempt_id:attemptId,question_id:key,answer:a});
+  window.hmFeedbackById=window.hmFeedbackById||{};
+  window.hmFeedbackById[key]={correct:r.correct,is_scored:r.is_scored,revealed:false,source_reference:q.source_reference||""};
+  renderQuestion();
+  setTimeout(async function(){
+   try{
+    const detail=await api("/api/mock/feedback",{attempt_id:attemptId,question_id:key});
+    window.hmFeedbackById[key]=Object.assign({},window.hmFeedbackById[key]||{},detail,{revealed:true});
+    if(String(window.hmCurrentTestId||"").startsWith("icar_phd_jrf_srf__")&&questions[current]&&String(questions[current].id==null?current:questions[current].id)===key)renderQuestion();
+   }catch(e){if(e.message!=="feedback_not_ready")console.warn("Delayed PYQ feedback unavailable",e);}
+  },5000);
+ }catch(e){delete window.hmSubmittedAnswers[key];delete answers[key];renderQuestion();alert(e.message||"Could not save your answer.");}
 };
 const priorSubmit=window.submitTest;
 window.submitTest=async function(confirmIt){
