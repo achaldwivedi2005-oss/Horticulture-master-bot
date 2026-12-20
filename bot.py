@@ -10728,6 +10728,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         db.execute("CREATE TABLE IF NOT EXISTS discussion_reports (report_id TEXT PRIMARY KEY, message_id TEXT NOT NULL, reporter_uid TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL)")
     def _discussion_cutoff(self):
         return str(int(time.time()) - 7 * 24 * 60 * 60)
+    def _ensure_question_report_schema(self, db):
+        db.execute("CREATE TABLE IF NOT EXISTS miniapp_question_reports (report_id TEXT PRIMARY KEY, question_id TEXT NOT NULL, source_question_id TEXT NOT NULL DEFAULT '', question_text TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', topic TEXT NOT NULL DEFAULT '', reporter_uid TEXT NOT NULL, reporter_name TEXT NOT NULL DEFAULT 'Horticulture Learner', created_at TEXT NOT NULL)")
+        if USE_POSTGRES:
+            db.execute("ALTER TABLE miniapp_question_reports ENABLE ROW LEVEL SECURITY")
     def _discussion_public(self, db):
         row = db.execute("SELECT data FROM system WHERE key=?", ("discussion_public",)).fetchone()
         try:
@@ -12000,6 +12004,26 @@ createEffects();loadHome();
             resume_questions=[q for i,q in enumerate(test.get("questions",[])) if not selected_ids or str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i) in selected_ids]
             safe=self._with_question_photo_urls([{k:v for k,v in q.items() if k not in ("correct","answer","answer_key","explanation","book_reference","page_reference","reference_pages","source_title","source_date","source_reference","source_url")} for q in resume_questions], uid)
             self._json(200,{"attempt_id":aid,"deadline":int(row["deadline_at"]),"answers":stored,"questions":safe,"mode":settings.get("mode","exam"),"settings":settings}); return
+        if path == "/api/admin/question-reports":
+            if not self._is_admin(user):
+                self._json(403, {"error":"admin_only"}); return
+            with self._db() as db:
+                self._ensure_question_report_schema(db)
+                rows = db.execute("SELECT report_id,question_id,source_question_id,question_text,reason,source,topic,reporter_uid,reporter_name,created_at FROM miniapp_question_reports ORDER BY created_at DESC LIMIT 100").fetchall()
+            reports = [{
+                "report_id":str(row["report_id"]),
+                "question_id":str(row["question_id"]),
+                "source_question_id":str(row["source_question_id"] or ""),
+                "question_text":str(row["question_text"] or ""),
+                "reason":str(row["reason"] or ""),
+                "source":str(row["source"] or ""),
+                "topic":str(row["topic"] or ""),
+                "reporter_uid":str(row["reporter_uid"]),
+                "reporter_name":str(row["reporter_name"] or "Horticulture Learner"),
+                "created_at":str(row["created_at"])
+            } for row in rows]
+            self._json(200, {"reports":reports}); return
+
         if path == "/api/discussion":
             admin = self._is_admin(user)
             prime = admin or self._discussion_prime(uid)
@@ -12021,6 +12045,44 @@ createEffects();loadHome();
         user=self._user()
         if not user: self._json(401,{"error":"invalid_or_expired_init_data"}); return
         uid=str(user["id"]); path=urlparse(self.path).path
+        if path == "/api/question/report":
+            question_id = str(body.get("question_id") or "").strip()[:180]
+            if not question_id:
+                self._json(400, {"error":"question_id_required"}); return
+            source_question_id = str(body.get("source_question_id") or "").strip()[:180]
+            question_text = str(body.get("question") or "").strip()[:4000]
+            reason = str(body.get("reason") or "").strip()[:1200] or "No additional details provided."
+            source = str(body.get("source") or "question").strip()[:80]
+            topic = str(body.get("topic") or "").strip()[:180]
+            report_id = uuid.uuid4().hex
+            created_at = str(int(time.time()))
+            reporter_name = str(user.get("first_name") or "Horticulture Learner")
+            last_name = str(user.get("last_name") or "").strip()
+            if last_name:
+                reporter_name += " " + last_name
+            reporter_name = reporter_name[:100]
+            with self._db() as db:
+                self._ensure_question_report_schema(db)
+                db.execute(
+                    "INSERT INTO miniapp_question_reports(report_id,question_id,source_question_id,question_text,reason,source,topic,reporter_uid,reporter_name,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (report_id,question_id,source_question_id,question_text,reason,source,topic,uid,reporter_name,created_at)
+                )
+            def report_line(value, limit=900):
+                return str(value or "").replace("\\r", " ").replace("\\n", " ").strip()[:limit]
+            notification = (
+                "🚩 HORTICULTURE MASTER · QUESTION REPORT\\n"
+                "Question ID: " + report_line(question_id,180) + "\\n"
+                + ("Source Question ID: " + report_line(source_question_id,180) + "\\n" if source_question_id else "")
+                + "Section: " + report_line(source,80) + "\\n"
+                + "Topic/Test: " + report_line(topic,180) + "\\n"
+                + "Question: " + report_line(question_text,1100) + "\\n"
+                + "Problem: " + report_line(reason,900) + "\\n"
+                + "Reported by: " + report_line(reporter_name,100) + " (Telegram ID: " + uid + ")\\n"
+                + "Report ID: " + report_id
+            )
+            self._notify_community_admin(notification[:3800])
+            self._json(200, {"submitted":True}); return
+
         try: body=self._body()
         except Exception: self._json(400,{"error":"invalid_json"}); return
         if path == "/api/practice/attempt":
