@@ -405,6 +405,7 @@ async function loadHome(){
   tests=Array.isArray(t.tests)?t.tests:[];
   hmMockTestsLoaded=true;
   window.hmMockTestsLoadError="";
+  if(document.getElementById("countAll"))home();
  }).catch(error=>{
   tests=[];hmMockTestsLoaded=true;
   window.hmMockTestsLoadError=String(error&&error.message||error||"catalogue_unavailable");
