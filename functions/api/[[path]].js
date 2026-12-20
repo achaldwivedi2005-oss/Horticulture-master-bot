@@ -1,3 +1,4 @@
+// Production Cloudflare Pages proxy. The staging project keeps its own staging API origin.
 const API_ORIGIN = "https://horticulture-master-bot-7.onrender.com";
 
 export async function onRequest({ request }) {
