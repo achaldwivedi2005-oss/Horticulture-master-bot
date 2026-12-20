@@ -273,15 +273,12 @@ window.renderQuestion=function(){
  const key=String(q.id==null?current:q.id),chosen=answers[key],practice=window.hmCurrentMode==="practice",fb=(window.hmFeedbackById||{})[key];
  const stem=typeof questionContentMarkup==="function"?questionContentMarkup(q):'<div class="qtext">'+E(q.question||q.text||"")+'</div>';
  const opts=(q.options||[]).map(function(o,i){
-  let st="";if(fb&&Number(fb.correct_index)===i)st=' style="border-color:#91e5a3;background:#173b27"';else if(fb&&Number(chosen)===i)st=' style="border-color:#e58f80;background:#3a201e"';
-  return '<button class="option '+(String(chosen)===String(i)?"selected":"")+'"'+st+(practice&&chosen!==undefined?' disabled':'')+' onclick="chooseAnswer('+current+','+i+')">'+String.fromCharCode(65+i)+'. '+E(o)+'</button>';
+  let st="";if(fb&&fb.revealed&&Number(fb.correct_index)===i)st=' style="border-color:#91e5a3;background:#173b27"';else if(fb&&Number(chosen)===i)st=' style="border-color:#e58f80;background:#3a201e"';
+  return '<button class="option '+(String(chosen)===String(i)?"selected":"")+'"'+st+(chosen!==undefined?' disabled':'')+' onclick="chooseAnswer('+current+','+i+')">'+String.fromCharCode(65+i)+'. '+E(o)+'</button>';
  }).join("");
  let feedback="";
- if(practice&&fb)feedback='<div class="panel" style="margin-top:12px;border-color:'+(fb.correct?'#75d69b':'#e58f80')+'"><b>'+(fb.correct?'Correct answer ✓':'Incorrect answer')+'</b><p>Correct option: '+E(fb.correct_answer||"")+'</p>'+
-  (fb.explanation?'<p><b>Explanation:</b> '+E(fb.explanation)+'</p>':'')+(fb.book_reference?'<p><b>Book reference:</b> '+E(fb.book_reference)+'</p>':'')+
-  (fb.page_reference?'<p><b>Printed page:</b> '+E(fb.page_reference)+'</p>':'')+(fb.reference_pages&&fb.reference_pages.length?'<p><b>Pages:</b> '+E(fb.reference_pages.join(", "))+'</p>':'')+
-  (fb.source_title?'<p><b>Official source:</b> '+E(fb.source_title)+'</p>':'')+(fb.source_date?'<p><b>Source date:</b> '+E(fb.source_date)+'</p>':'')+
-  (fb.source_reference?'<p><a target="_blank" rel="noopener" href="'+E(fb.source_reference)+'">Open source reference</a></p>':'')+'</div>';
+ if(fb)feedback='<div class="panel" style="margin-top:12px;border-color:'+(fb.is_scored===false?'#62706b':(fb.correct?'#75d69b':'#e58f80'))+'"><b>'+(fb.is_scored===false?'Not scored':(fb.correct?'Right ✓':'Wrong ✕'))+'</b>'+
+  (fb.revealed?('<p><b>Correct answer:</b> '+E(fb.correct_answer||"Not available")+'</p>'+(fb.explanation?'<p><b>Explanation:</b> '+E(fb.explanation)+'</p>':'')+(fb.book_reference?'<p><b>Book reference:</b> '+E(fb.book_reference)+'</p>':'')+(fb.page_reference?'<p><b>Printed page:</b> '+E(fb.page_reference)+'</p>':'')+(fb.reference_pages&&fb.reference_pages.length?'<p><b>Pages:</b> '+E(fb.reference_pages.join(", "))+'</p>':'')+(fb.source_title?'<p><b>Official source:</b> '+E(fb.source_title)+'</p>':'')+(fb.source_date?'<p><b>Source date:</b> '+E(fb.source_date)+'</p>':'')+(fb.source_reference?'<p><a target="_blank" rel="noopener" href="'+E(fb.source_reference)+'">Open source reference</a></p>':'')):'<p class="sub">Correct answer and explanation will appear in 5 seconds.</p>')+'</div>';
  setPage('<button class="back" onclick="showTests(&quot;test_series&quot;)">← Test Series</button><div class="testrow"><span class="pill">'+(practice?'PRACTICE MODE':'EXAM MODE')+'</span><b id="clock" style="color:var(--gold);font-size:19px">--:--</b></div>'+
   '<div class="hm-series-head"><span class="hm-book-ribbon">✦ HANDBOOK OF HORTICULTURE ✦</span></div><div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div>'+
   '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+'</div>'+stem+opts+feedback+
@@ -292,10 +289,23 @@ window.renderQuestion=function(){
 const priorChoose=window.chooseAnswer;
 window.chooseAnswer=async function(i,a){
  if(!window.hmCurrentMode)return priorChoose(i,a);
- const q=questions[i],key=String(q.id==null?i:q.id),practice=window.hmCurrentMode==="practice";if(practice&&answers[key]!==undefined)return;
- answers[key]=a;
- try{const r=await api("/api/mock/answer",{attempt_id:attemptId,question_id:key,answer:a});if(practice){window.hmFeedbackById=window.hmFeedbackById||{};window.hmFeedbackById[key]=r;}}
- catch(e){alert(e.message||"Could not save the answer.");}renderQuestion();
+ const q=questions[i],key=String(q.id==null?i:q.id);
+ window.hmSubmittedAnswers=window.hmSubmittedAnswers||{};
+ if(window.hmSubmittedAnswers[key]||answers[key]!==undefined)return;
+ window.hmSubmittedAnswers[key]=true;answers[key]=a;renderQuestion();
+ try{
+  const r=await api("/api/mock/answer",{attempt_id:attemptId,question_id:key,answer:a});
+  window.hmFeedbackById=window.hmFeedbackById||{};
+  window.hmFeedbackById[key]={correct:r.correct,is_scored:r.is_scored,revealed:false};
+  renderQuestion();
+  setTimeout(async function(){
+   try{
+    const detail=await api("/api/mock/feedback",{attempt_id:attemptId,question_id:key});
+    window.hmFeedbackById[key]=Object.assign({},window.hmFeedbackById[key]||{},detail,{revealed:true});
+    if(window.hmCurrentMode&&questions[current]&&String(questions[current].id==null?current:questions[current].id)===key)renderQuestion();
+   }catch(e){if(e.message!=="feedback_not_ready")console.warn("Delayed answer feedback unavailable",e);}
+  },5000);
+ }catch(e){delete window.hmSubmittedAnswers[key];delete answers[key];renderQuestion();alert(e.message||"Could not save the answer.");}
 };
 const priorSubmit=window.submitTest;
 window.submitTest=async function(confirmIt){
