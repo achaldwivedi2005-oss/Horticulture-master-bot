@@ -180,7 +180,7 @@ window.startIcarPyqTest=async function(){
   window.hmCurrentMode=mode;window.hmCurrentTestId=id;window.hmFeedbackById={};window.hmTimerDurationSeconds=duration*60;
   window.hmCurrentBrand="ICAR Ph.D. JRF/SRF · HORTICULTURE MASTER";
   window.hmCurrentBackFn="showIcarPyqFolder()";window.hmCurrentBackLabel="ICAR Ph.D. JRF/SRF";
-  attemptId=d.attempt_id;questions=d.questions||[];answers={};window.hmSubmittedAnswers={};window.hmFeedbackById={};window.hmAttemptSubmitted=false;current=0;deadline=d.deadline;
+  attemptId=d.attempt_id;questions=d.questions||[];answers={};window.hmSubmittedAnswers={};window.hmFeedbackById={};window.hmPendingAnswerSaves=[];window.hmAttemptSubmitted=false;current=0;deadline=d.deadline;
   if(!questions.length){alert("No questions were returned for this paper.");return;}
   renderQuestion();clearInterval(timer);timer=setInterval(updateTimer,1000);updateTimer();
  }catch(e){if(e.message==="prime_membership_required"||e.message==="premium_required")showPrimePlans();else alert(e.message||"Could not start this ICAR paper.");}
