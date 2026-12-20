@@ -4444,6 +4444,31 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     message = update.effective_message
     track_msg(uid, message.message_id)
+    pending_question_action = context.user_data.get("hm_question_report_action") if uid == ADMIN_ID else None
+    if pending_question_action:
+        incoming = str(message.text or "").strip()
+        if not incoming:
+            await message.reply_text("Please send text for the question update.")
+            return
+        try:
+            result = _question_report_apply(
+                pending_question_action.get("report_id"),
+                pending_question_action.get("action"),
+                incoming
+            )
+        except Exception as exc:
+            await message.reply_text(
+                "I could not apply that change: " + str(exc)[:500] +
+                "\nPlease correct the text and send it again, or use the Cancel button."
+            )
+            return
+        context.user_data.pop("hm_question_report_action", None)
+        await message.reply_text(
+            "✅ Question " + ("text updated" if result["action"] == "edit" else "replaced") +
+            " successfully.\nQuestion ID: " + result["question_id"] +
+            "\nSource: " + result["kind"]
+        )
+        return
     st = creation.get(uid)
     if not st:
         return
@@ -7467,6 +7492,203 @@ async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = "📂 *BROWSE BY CATEGORY*\n\n👇 Select a Subject/Category:"
     await target.edit_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
 
+def _question_report_fetch(report_id):
+    with connect_database(DB_PATH, timeout=5) as db:
+        if not USE_POSTGRES:
+            db.row_factory = sqlite3.Row
+        row = db.execute(
+            "SELECT report_id,question_id,source_question_id,question_text,reason,source,topic,target_id,reporter_uid,reporter_name,created_at FROM miniapp_question_reports WHERE report_id=?",
+            (str(report_id)[:80],)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def _question_report_target(db, report):
+    source = str(report.get("source") or "")
+    question_id = str(report.get("question_id") or "")
+    if source in ("test", "answer-review"):
+        test_id = str(report.get("target_id") or "")
+        if not test_id:
+            raise ValueError("This report has no Test ID. Open the question from the Mini App and report it again to enable chat actions.")
+        row = db.execute("SELECT data FROM mock_tests WHERE test_id=?", (test_id,)).fetchone()
+        if not row:
+            raise ValueError("The original Test Series / Mock Test could not be found.")
+        try:
+            test = json.loads(row["data"] or "{}")
+        except Exception:
+            raise ValueError("The saved test data is not valid JSON.")
+        questions = test.get("questions") if isinstance(test, dict) else None
+        if not isinstance(questions, list):
+            raise ValueError("The original test has no editable question list.")
+        matches = [i for i, q in enumerate(questions) if isinstance(q, dict) and str(q.get("id") or q.get("question_id") or q.get("source_question_id") or "") == question_id]
+        if len(matches) != 1:
+            raise ValueError("Could not uniquely identify this question inside the original test. No changes were made.")
+        return {"kind": "test", "test_id": test_id, "test": test, "index": matches[0], "question": dict(questions[matches[0]])}
+
+    if source == "guest-preview":
+        raise ValueError("This is a static Guest Preview sample, not a saved Question Bank item. It must be changed in the Guest Preview source.")
+    topic = str(report.get("topic") or "")
+    rows = []
+    if topic:
+        rows = db.execute(
+            "SELECT question_id,topic,question_json FROM practice_questions WHERE question_id=? AND topic=?",
+            (question_id, topic)
+        ).fetchall()
+    if not rows:
+        rows = db.execute(
+            "SELECT question_id,topic,question_json FROM practice_questions WHERE question_id=?",
+            (question_id,)
+        ).fetchall()
+    if len(rows) != 1:
+        raise ValueError("Could not uniquely find this question in the Practice Question Bank. No changes were made.")
+    row = rows[0]
+    try:
+        question = json.loads(row["question_json"] or "{}")
+    except Exception:
+        question = {}
+    if not isinstance(question, dict):
+        raise ValueError("The saved question has an unsupported data format.")
+    return {"kind": "practice", "question_id": str(row["question_id"]), "topic": str(row["topic"]), "question": question}
+
+
+def _question_report_parse_replacement(raw_text):
+    raw = str(raw_text or "").strip()
+    if not raw:
+        raise ValueError("The replacement is empty.")
+    if raw.startswith("{"):
+        try:
+            payload = json.loads(raw)
+        except Exception:
+            raise ValueError("The JSON could not be read. Check the braces and commas.")
+        if not isinstance(payload, dict):
+            raise ValueError("The replacement JSON must be a question object.")
+        question = str(payload.get("question") or payload.get("text") or "").strip()
+        options = payload.get("options")
+        correct = payload.get("correct", payload.get("answer", payload.get("answer_key")))
+        explanation = str(payload.get("explanation") or payload.get("explanation_text") or "").strip()
+        if not question or not isinstance(options, list) or not 2 <= len(options) <= 10:
+            raise ValueError("JSON needs question and an options array containing 2–10 options.")
+        if isinstance(correct, list):
+            correct_value = [int(x) for x in correct]
+        elif isinstance(correct, str) and not correct.strip().isdigit():
+            correct_value = correct
+        else:
+            correct_value = correct
+        return question, [str(x).strip() for x in options], correct_value, explanation
+
+    lines = raw.splitlines()
+    question_parts = []
+    options = []
+    answer_text = ""
+    explanation_parts = []
+    section = "question"
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            if section == "explanation":
+                explanation_parts.append("")
+            continue
+        answer_match = re.match(r"^(?:answer|correct(?: answer)?)\s*:\s*(.+)$", stripped, re.I)
+        explanation_match = re.match(r"^explanation\s*:\s*(.*)$", stripped, re.I)
+        option_match = re.match(r"^([A-J])\s*[\).:\-]\s*(.+)$", stripped, re.I)
+        question_match = re.match(r"^question\s*:\s*(.*)$", stripped, re.I)
+        if question_match:
+            section = "question"
+            if question_match.group(1):
+                question_parts.append(question_match.group(1).strip())
+        elif option_match:
+            section = "options"
+            options.append(option_match.group(2).strip())
+        elif answer_match:
+            section = "answer"
+            answer_text = answer_match.group(1).strip()
+        elif explanation_match:
+            section = "explanation"
+            if explanation_match.group(1):
+                explanation_parts.append(explanation_match.group(1).strip())
+        elif section == "question":
+            question_parts.append(stripped)
+        elif section == "explanation":
+            explanation_parts.append(stripped)
+    question = "\n".join(question_parts).strip()
+    if not question or not 2 <= len(options) <= 10:
+        raise ValueError("Use the shown format with Question: and at least two option lines such as A. Option text.")
+    if not answer_text:
+        raise ValueError("Add the correct option using Answer: B (or Correct: B).")
+    letters = [x.strip().upper() for x in re.split(r"[,/| ]+", answer_text) if x.strip()]
+    if any(not re.fullmatch(r"[A-J]", x) for x in letters):
+        raise ValueError("The Answer field must contain option letters such as B or A,C.")
+    indexes = [ord(x) - ord("A") for x in letters]
+    if len(set(indexes)) != len(indexes) or any(x >= len(options) for x in indexes):
+        raise ValueError("The Answer field refers to an option that does not exist.")
+    correct = indexes[0] if len(indexes) == 1 else indexes
+    return question, options, correct, "\n".join(explanation_parts).strip()
+
+
+def _question_report_apply(report_id, action, payload=None):
+    report = _question_report_fetch(report_id)
+    if not report:
+        raise ValueError("Question report was not found.")
+    action = str(action or "").lower()
+    if action not in ("edit", "replace", "remove"):
+        raise ValueError("Unknown question action.")
+    replacement = _question_report_parse_replacement(payload) if action == "replace" else None
+    with connect_database(DB_PATH, timeout=5) as db:
+        if not USE_POSTGRES:
+            db.row_factory = sqlite3.Row
+        current = _question_report_target(db, report)
+        if action == "remove":
+            if current["kind"] == "practice":
+                cursor = db.execute(
+                    "DELETE FROM practice_questions WHERE question_id=? AND topic=?",
+                    (current["question_id"], current["topic"])
+                )
+                if int(cursor.rowcount or 0) != 1:
+                    raise ValueError("The original question was not deleted because its record changed or could not be found.")
+            else:
+                questions = current["test"].get("questions") or []
+                if len(questions) <= 1:
+                    raise ValueError("This is the only question in the test. Replace it instead of removing the last question.")
+                del questions[current["index"]]
+                current["test"]["questions"] = questions
+                db.execute(
+                    "UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",
+                    (json.dumps(current["test"], ensure_ascii=False), str(int(time.time())), current["test_id"])
+                )
+            return {"action": "remove", "question_id": report["question_id"], "kind": current["kind"]}
+
+        question = dict(current["question"])
+        if action == "edit":
+            new_text = str(payload or "").strip()
+            if not new_text:
+                raise ValueError("Question text cannot be empty.")
+            key = "question" if "question" in question or "text" not in question else "text"
+            question[key] = new_text[:5000]
+        else:
+            new_text, options, correct, explanation = replacement
+            question["question"] = new_text[:5000]
+            question["options"] = options
+            question["correct"] = correct
+            question["explanation"] = explanation[:8000]
+            question.pop("answer", None)
+            question.pop("answer_key", None)
+            question.pop("correct_answer", None)
+            question.pop("answer_missing", None)
+
+        if current["kind"] == "practice":
+            db.execute(
+                "UPDATE practice_questions SET question_json=? WHERE question_id=? AND topic=?",
+                (json.dumps(question, ensure_ascii=False), current["question_id"], current["topic"])
+            )
+        else:
+            current["test"]["questions"][current["index"]] = question
+            db.execute(
+                "UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",
+                (json.dumps(current["test"], ensure_ascii=False), str(int(time.time())), current["test_id"])
+            )
+    return {"action": action, "question_id": report["question_id"], "kind": current["kind"]}
+
+
 async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global needs_save, system_data
     query = update.callback_query
@@ -7484,6 +7706,68 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await is_banned(uid):
         return
     data = query.data or ""
+    if data.startswith("qrep|"):
+        if uid != ADMIN_ID:
+            await query.answer("Admin access required.", show_alert=True)
+            return
+        parts = data.split("|", 2)
+        if len(parts) != 3:
+            return
+        action, report_id = parts[1], parts[2]
+        if action == "cancelinput":
+            context.user_data.pop("hm_question_report_action", None)
+            await query.edit_message_reply_markup(reply_markup=None)
+            await query.message.reply_text("Question action cancelled.")
+            return
+        if action in ("edit", "replace"):
+            report = _question_report_fetch(report_id)
+            if not report:
+                await query.message.reply_text("This question report could not be found.")
+                return
+            try:
+                with connect_database(DB_PATH, timeout=5) as db:
+                    if not USE_POSTGRES:
+                        db.row_factory = sqlite3.Row
+                    current = _question_report_target(db, report)
+            except Exception as exc:
+                await query.message.reply_text("Cannot edit this report: " + str(exc)[:500])
+                return
+            context.user_data["hm_question_report_action"] = {"report_id": report_id, "action": action}
+            await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("Cancel question edit", callback_data="qrep|cancelinput|"+report_id)
+            ]]))
+            if action == "edit":
+                await query.message.reply_text(
+                    "✏️ Send only the corrected question text below. Existing options, answer and explanation will remain unchanged.\n\n"
+                    + str(current["question"].get("question") or current["question"].get("text") or report.get("question_text") or "")[:1800]
+                )
+            else:
+                await query.message.reply_text(
+                    "♻️ Send the complete replacement question in this format:\n\n"
+                    "Question: Full question text\n"
+                    "A. First option\nB. Second option\nC. Third option\nD. Fourth option\n"
+                    "Answer: B\nExplanation: Correct answer explanation\n\n"
+                    "You may use 2–10 options. Keep the Answer line as option letters (for example B or A,C). "
+                    "You can also send a full JSON question object with question, options, correct and explanation fields."
+                )
+            return
+        if action == "remove":
+            await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("✅ Confirm remove", callback_data="qrep|delete|"+report_id)],
+                [InlineKeyboardButton("Cancel", callback_data="qrep|cancelinput|"+report_id)]
+            ]))
+            await query.message.reply_text("Confirm removing this question from its original question set. This cannot be undone.")
+            return
+        if action == "delete":
+            try:
+                result = _question_report_apply(report_id, "remove")
+            except Exception as exc:
+                await query.message.reply_text("Question was not removed: " + str(exc)[:500])
+                return
+            await query.edit_message_reply_markup(reply_markup=None)
+            await query.message.reply_text("✅ Question removed from " + result["kind"] + " (Question ID: " + result["question_id"] + ").")
+            return
+        return
     guest_prime_keys = {item[0] for _, items in PRIME_FEATURE_GROUPS.values() for item in items}
     guest_free_keys = {"show_profile", "student_report_card", "my_quiz_export", "question_of_day", "qod_profile", "show_invite", "referral_lb"}
     if data in guest_prime_keys and data not in guest_free_keys and uid != ADMIN_ID and uid not in approved_users and not await is_premium(uid):
@@ -10729,9 +11013,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
     def _discussion_cutoff(self):
         return str(int(time.time()) - 7 * 24 * 60 * 60)
     def _ensure_question_report_schema(self, db):
-        db.execute("CREATE TABLE IF NOT EXISTS miniapp_question_reports (report_id TEXT PRIMARY KEY, question_id TEXT NOT NULL, source_question_id TEXT NOT NULL DEFAULT '', question_text TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', topic TEXT NOT NULL DEFAULT '', reporter_uid TEXT NOT NULL, reporter_name TEXT NOT NULL DEFAULT 'Horticulture Learner', created_at TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS miniapp_question_reports (report_id TEXT PRIMARY KEY, question_id TEXT NOT NULL, source_question_id TEXT NOT NULL DEFAULT '', question_text TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', topic TEXT NOT NULL DEFAULT '', target_id TEXT NOT NULL DEFAULT '', reporter_uid TEXT NOT NULL, reporter_name TEXT NOT NULL DEFAULT 'Horticulture Learner', created_at TEXT NOT NULL)")
         if USE_POSTGRES:
+            db.execute("ALTER TABLE miniapp_question_reports ADD COLUMN IF NOT EXISTS target_id TEXT NOT NULL DEFAULT ''")
             db.execute("ALTER TABLE miniapp_question_reports ENABLE ROW LEVEL SECURITY")
+        else:
+            columns = {str(row[1]) for row in db.execute("PRAGMA table_info(miniapp_question_reports)").fetchall()}
+            if "target_id" not in columns:
+                db.execute("ALTER TABLE miniapp_question_reports ADD COLUMN target_id TEXT NOT NULL DEFAULT ''")
     def _discussion_public(self, db):
         row = db.execute("SELECT data FROM system WHERE key=?", ("discussion_public",)).fetchone()
         try:
@@ -10745,10 +11034,13 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             return bool(row and int(row["expires_at"] or 0) > int(time.time()))
         except (TypeError, ValueError):
             return False
-    def _notify_community_admin(self, text):
+    def _notify_community_admin(self, text, reply_markup=None):
         def send():
             try:
-                data = urllib.parse.urlencode({"chat_id": str(self.admin_id), "text": str(text)[:3800], "disable_web_page_preview": "true"}).encode()
+                payload = {"chat_id": str(self.admin_id), "text": str(text)[:3800], "disable_web_page_preview": "true"}
+                if reply_markup:
+                    payload["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
+                data = urllib.parse.urlencode(payload).encode()
                 req = urllib.request.Request("https://api.telegram.org/bot" + self.bot_token + "/sendMessage", data=data, method="POST")
                 with urllib.request.urlopen(req, timeout=8):
                     pass
@@ -12009,7 +12301,7 @@ createEffects();loadHome();
                 self._json(403, {"error":"admin_only"}); return
             with self._db() as db:
                 self._ensure_question_report_schema(db)
-                rows = db.execute("SELECT report_id,question_id,source_question_id,question_text,reason,source,topic,reporter_uid,reporter_name,created_at FROM miniapp_question_reports ORDER BY created_at DESC LIMIT 100").fetchall()
+                rows = db.execute("SELECT report_id,question_id,source_question_id,question_text,reason,source,topic,target_id,reporter_uid,reporter_name,created_at FROM miniapp_question_reports ORDER BY created_at DESC LIMIT 100").fetchall()
             reports = [{
                 "report_id":str(row["report_id"]),
                 "question_id":str(row["question_id"]),
@@ -12018,6 +12310,7 @@ createEffects();loadHome();
                 "reason":str(row["reason"] or ""),
                 "source":str(row["source"] or ""),
                 "topic":str(row["topic"] or ""),
+                "target_id":str(row["target_id"] or ""),
                 "reporter_uid":str(row["reporter_uid"]),
                 "reporter_name":str(row["reporter_name"] or "Horticulture Learner"),
                 "created_at":str(row["created_at"])
@@ -12052,6 +12345,7 @@ createEffects();loadHome();
             if not question_id:
                 self._json(400, {"error":"question_id_required"}); return
             source_question_id = str(body.get("source_question_id") or "").strip()[:180]
+            target_id = str(body.get("target_id") or "").strip()[:180]
             question_text = str(body.get("question") or "").strip()[:4000]
             reason = str(body.get("reason") or "").strip()[:1200] or "No additional details provided."
             source = str(body.get("source") or "question").strip()[:80]
@@ -12066,23 +12360,33 @@ createEffects();loadHome();
             with self._db() as db:
                 self._ensure_question_report_schema(db)
                 db.execute(
-                    "INSERT INTO miniapp_question_reports(report_id,question_id,source_question_id,question_text,reason,source,topic,reporter_uid,reporter_name,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                    (report_id,question_id,source_question_id,question_text,reason,source,topic,uid,reporter_name,created_at)
+                    "INSERT INTO miniapp_question_reports(report_id,question_id,source_question_id,question_text,reason,source,topic,target_id,reporter_uid,reporter_name,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (report_id,question_id,source_question_id,question_text,reason,source,topic,target_id,uid,reporter_name,created_at)
                 )
             def report_line(value, limit=900):
                 return str(value or "").replace("\r", " ").replace("\n", " ").strip()[:limit]
             notification = (
-                "🚩 HORTICULTURE MASTER · QUESTION REPORT\n"
+                "⚠️ HORTICULTURE MASTER · QUESTION REPORT\n"
                 "Question ID: " + report_line(question_id,180) + "\n"
                 + ("Source Question ID: " + report_line(source_question_id,180) + "\n" if source_question_id else "")
                 + "Section: " + report_line(source,80) + "\n"
                 + "Topic/Test: " + report_line(topic,180) + "\n"
+                + ("Test ID: " + report_line(target_id,180) + "\n" if target_id else "")
                 + "Question: " + report_line(question_text,1100) + "\n"
                 + "Problem: " + report_line(reason,900) + "\n"
                 + "Reported by: " + report_line(reporter_name,100) + " (Telegram ID: " + uid + ")\n"
                 + "Report ID: " + report_id
             )
-            self._notify_community_admin(notification[:3800])
+            reply_markup = None
+            if source != "guest-preview":
+                reply_markup = {"inline_keyboard": [
+                    [
+                        {"text":"✏️ Edit question","callback_data":"qrep|edit|"+report_id},
+                        {"text":"♻️ Replace","callback_data":"qrep|replace|"+report_id}
+                    ],
+                    [{"text":"🗑 Remove question","callback_data":"qrep|remove|"+report_id}]
+                ]}
+            self._notify_community_admin(notification[:3800], reply_markup=reply_markup)
             self._json(200, {"submitted":True}); return
 
         if path == "/api/practice/attempt":
