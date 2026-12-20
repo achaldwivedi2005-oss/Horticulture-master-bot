@@ -10660,10 +10660,17 @@ class MiniAppHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
 
+    def _miniapp_allowed_origins(self):
+        raw = os.getenv("MINIAPP_ALLOWED_ORIGIN", "")
+        return {
+            item.strip().rstrip("/")
+            for item in raw.replace(";", ",").split(",")
+            if item.strip()
+        }
+
     def _cors_headers(self):
         origin = self.headers.get("Origin", "").rstrip("/")
-        allowed = os.getenv("MINIAPP_ALLOWED_ORIGIN", "").strip().rstrip("/")
-        if origin and allowed and origin == allowed:
+        if origin and origin in self._miniapp_allowed_origins():
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
@@ -10672,8 +10679,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         origin = self.headers.get("Origin", "").rstrip("/")
-        allowed = os.getenv("MINIAPP_ALLOWED_ORIGIN", "").strip().rstrip("/")
-        if not origin or not allowed or origin != allowed:
+        if not origin or origin not in self._miniapp_allowed_origins():
             self.send_response(403)
             self.send_header("Content-Length", "0")
             self.end_headers()
