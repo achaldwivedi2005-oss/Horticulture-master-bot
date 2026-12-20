@@ -5,6 +5,7 @@ on:
       - feature/miniapp-telegram-contact-v1
       - feature/question-studio-dec2026
       - cloudflare-staging
+      - cloudflare-production
   pull_request:
     branches:
       - main
