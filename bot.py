@@ -13451,14 +13451,14 @@ createEffects();loadHome();
             safe_questions=[{k:v for k,v in q.items() if k not in private_fields} for q in selected]
             safe=self._with_question_photo_urls(safe_questions, uid)
             self._json(201,{"attempt_id":attempt,"deadline":deadline,"questions":safe,"mode":mode,"question_count":len(selected)}); return
-        if path in ("/api/mock/answer","/api/mock/submit"):
+        if path in ("/api/mock/answer","/api/mock/feedback","/api/mock/submit"):
             aid=str(body.get("attempt_id",""))
             with self._db() as db:
                 row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=?",(aid,uid)).fetchone()
                 if not row or row["status"]!="running": self._json(404,{"error":"attempt_unavailable"}); return
                 saved=json.loads(row["answers_json"] or "{}")
                 settings=saved.get("__settings__",{}) if isinstance(saved.get("__settings__"),dict) else {}
-                answers={k:v for k,v in saved.items() if k!="__settings__"}
+                answers={k:v for k,v in saved.items() if not str(k).startswith("__")}
                 if path.endswith("answer"):
                     if int(row["deadline_at"] or 0)>0 and int(time.time())>=int(row["deadline_at"]): path="/api/mock/submit"
                     else:
@@ -13474,19 +13474,48 @@ createEffects();loadHome();
                         if qid not in valid_ids or (selected_ids and qid not in selected_ids) or (answer is not None and not isinstance(answer,(int,list))): self._json(400,{"error":"invalid_answer"}); return
                         q=valid_ids[qid]; options=q.get("options",[]); choices=answer if isinstance(answer,list) else ([] if answer is None else [answer])
                         if any(not isinstance(choice,int) or choice<0 or choice>=len(options) for choice in choices): self._json(400,{"error":"invalid_answer_option"}); return
+                        if qid in answers:
+                            self._json(409,{"error":"answer_already_submitted"}); return
                         answers[qid]=answer
+                        answered_at=saved.get("__answered_at__",{}) if isinstance(saved.get("__answered_at__"),dict) else {}
+                        answered_at[qid]=int(time.time())
+                        saved["__answered_at__"]=answered_at
                         saved["__settings__"]=settings; saved.update(answers)
                         db.execute("UPDATE mock_attempts SET answers_json=? WHERE attempt_id=?",(json.dumps(saved,ensure_ascii=False),aid))
-                        response={"saved":True,"deadline":int(row["deadline_at"])}
+                        expected=q.get("correct")
+                        is_scored=expected is not None and q.get("is_scored",True) is not False
+                        expected_list=expected if isinstance(expected,list) else ([] if expected is None else [expected])
+                        chosen=answer if isinstance(answer,list) else [answer]
+                        correct=(set(chosen)==set(expected_list)) if is_scored else None
+                        response={"saved":True,"deadline":int(row["deadline_at"]),"correct":correct,"is_scored":is_scored}
                         if settings.get("mode")=="practice":
-                            expected=q.get("correct")
-                            is_scored=expected is not None and q.get("is_scored",True) is not False
-                            expected_list=expected if isinstance(expected,list) else ([] if expected is None else [expected])
-                            chosen=answer if isinstance(answer,list) else [answer]
-                            correct=(set(chosen)==set(expected_list)) if is_scored else None
                             answer_label=", ".join(chr(65+x) for x in expected if isinstance(x,int) and 0<=x<len(options)) if isinstance(expected,list) else (chr(65+expected) if isinstance(expected,int) and 0<=expected<len(options) else ("Not scored — answer key unavailable or question dropped in source" if expected is None else str(expected)))
                             response.update({"correct":correct,"is_scored":is_scored,"correct_index":expected if isinstance(expected,int) else None,"correct_answer":answer_label,"explanation":q.get("explanation",""),"book_reference":q.get("book_reference",""),"page_reference":q.get("page_reference",""),"reference_pages":q.get("reference_pages",[]),"source_title":q.get("source_title",""),"source_date":q.get("source_date",""),"source_reference":q.get("source_reference") or q.get("source_url",""),"source_question_id":q.get("source_question_id") or q.get("id",""),"source_answer_note":q.get("source_answer_note",""),"book_title":q.get("book_title") or q.get("book_tag",""),"book_tag":q.get("book_tag") or q.get("book_title",""),"book_author":q.get("book_author",""),"book_edition":q.get("book_edition",""),"chapter_tag":q.get("chapter_tag",""),"format_family":q.get("format_family",""),"sequence_items":q.get("sequence_items",[]),"sequence_direction":q.get("sequence_direction",""),"list1_title":q.get("list1_title","List I"),"list2_title":q.get("list2_title","List II"),"list1":q.get("list1",[]),"list2":q.get("list2",[]),"matching_rows":q.get("matching_rows",[])})
                         self._json(200,response); return
+                if path.endswith("feedback"):
+                    qid=str(body.get("question_id",""))
+                    answered_at=saved.get("__answered_at__",{}) if isinstance(saved.get("__answered_at__"),dict) else {}
+                    if qid not in answers or qid not in answered_at:
+                        self._json(404,{"error":"answer_not_found"}); return
+                    if int(time.time()) < int(answered_at[qid])+5:
+                        self._json(425,{"error":"feedback_not_ready","retry_after":max(1,int(answered_at[qid])+5-int(time.time()))}); return
+                    testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
+                    if testrow:
+                        live_questions=json.loads(testrow["data"]).get("questions",[])
+                    else:
+                        static_test=load_icar_pyq_static_test(row["test_id"])
+                        live_questions=(static_test or {}).get("questions",[])
+                    selected_ids=set(str(x) for x in settings.get("question_ids",[]))
+                    valid_ids={str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i):q for i,q in enumerate(live_questions)}
+                    if qid not in valid_ids or (selected_ids and qid not in selected_ids):
+                        self._json(400,{"error":"invalid_question"}); return
+                    q=valid_ids[qid]; options=q.get("options",[]); expected=q.get("correct")
+                    is_scored=expected is not None and q.get("is_scored",True) is not False
+                    expected_list=expected if isinstance(expected,list) else ([] if expected is None else [expected])
+                    chosen=answers[qid] if isinstance(answers[qid],list) else [answers[qid]]
+                    correct=(set(chosen)==set(expected_list)) if is_scored else None
+                    answer_label=", ".join(chr(65+x) for x in expected if isinstance(x,int) and 0<=x<len(options)) if isinstance(expected,list) else (chr(65+expected) if isinstance(expected,int) and 0<=expected<len(options) else ("Not scored — answer key unavailable or question dropped in source" if expected is None else str(expected)))
+                    self._json(200,{"ready":True,"correct":correct,"is_scored":is_scored,"correct_index":expected if isinstance(expected,int) else None,"correct_answer":answer_label,"explanation":q.get("explanation",""),"book_reference":q.get("book_reference",""),"page_reference":q.get("page_reference",""),"reference_pages":q.get("reference_pages",[]),"source_title":q.get("source_title",""),"source_date":q.get("source_date",""),"source_reference":q.get("source_reference") or q.get("source_url",""),"source_question_id":q.get("source_question_id") or q.get("id",""),"source_answer_note":q.get("source_answer_note","")}); return
                 testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
                 if testrow:
                     test=json.loads(testrow["data"])
