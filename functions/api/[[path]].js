@@ -1,4 +1,4 @@
-const API_ORIGIN = "https://horticulture-master-question-studio.onrender.com";
+const API_ORIGIN = "https://horticulture-master-bot-7.onrender.com";
 
 export async function onRequest({ request }) {
   const incoming = new URL(request.url);
