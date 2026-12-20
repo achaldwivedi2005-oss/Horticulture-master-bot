@@ -4463,6 +4463,17 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
         context.user_data.pop("hm_question_report_action", None)
+        notification_chat_id = pending_question_action.get("chat_id")
+        notification_message_id = pending_question_action.get("message_id")
+        if notification_chat_id and notification_message_id:
+            try:
+                await context.bot.edit_message_reply_markup(
+                    chat_id=notification_chat_id,
+                    message_id=notification_message_id,
+                    reply_markup=None
+                )
+            except Exception:
+                pass
         await message.reply_text(
             "✅ Question " + ("text updated" if result["action"] == "edit" else "replaced") +
             " successfully.\nQuestion ID: " + result["question_id"] +
@@ -7520,7 +7531,7 @@ def _question_report_target(db, report):
         questions = test.get("questions") if isinstance(test, dict) else None
         if not isinstance(questions, list):
             raise ValueError("The original test has no editable question list.")
-        matches = [i for i, q in enumerate(questions) if isinstance(q, dict) and str(q.get("id") or q.get("question_id") or q.get("source_question_id") or "") == question_id]
+        matches = [i for i, q in enumerate(questions) if isinstance(q, dict) and str(q.get("id") or q.get("question_id") or q.get("source_question_id") or (i + 1)) == question_id]
         if len(matches) != 1:
             raise ValueError("Could not uniquely identify this question inside the original test. No changes were made.")
         return {"kind": "test", "test_id": test_id, "test": test, "index": matches[0], "question": dict(questions[matches[0]])}
@@ -7568,13 +7579,30 @@ def _question_report_parse_replacement(raw_text):
         explanation = str(payload.get("explanation") or payload.get("explanation_text") or "").strip()
         if not question or not isinstance(options, list) or not 2 <= len(options) <= 10:
             raise ValueError("JSON needs question and an options array containing 2–10 options.")
-        if isinstance(correct, list):
-            correct_value = [int(x) for x in correct]
-        elif isinstance(correct, str) and not correct.strip().isdigit():
-            correct_value = correct
+        options = [str(x).strip() for x in options]
+        if isinstance(correct, str) and not correct.strip().isdigit():
+            labels = [x.strip().upper() for x in re.split(r"[,/| ]+", correct) if x.strip()]
+            if not labels or any(not re.fullmatch(r"[A-J]", x) for x in labels):
+                raise ValueError("In JSON, correct must be an option index or option letter such as B or A,C.")
+            indexes = [ord(x) - ord("A") for x in labels]
+            if any(x >= len(options) for x in indexes):
+                raise ValueError("The JSON answer refers to an option that does not exist.")
+            correct_value = indexes[0] if len(indexes) == 1 else indexes
+        elif isinstance(correct, list):
+            try:
+                correct_value = [int(x) for x in correct]
+            except (TypeError, ValueError):
+                raise ValueError("The JSON correct field must contain option indexes.")
+            if not correct_value or any(x < 0 or x >= len(options) for x in correct_value):
+                raise ValueError("The JSON correct field contains an invalid option index.")
         else:
-            correct_value = correct
-        return question, [str(x).strip() for x in options], correct_value, explanation
+            try:
+                correct_value = int(correct)
+            except (TypeError, ValueError):
+                raise ValueError("Add a valid correct option index or letter.")
+            if not 0 <= correct_value < len(options):
+                raise ValueError("The JSON correct option index is outside the options array.")
+        return question, options, correct_value, explanation
 
     lines = raw.splitlines()
     question_parts = []
@@ -7708,7 +7736,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     data = query.data or ""
     if data.startswith("qrep|"):
         if uid != ADMIN_ID:
-            await query.answer("Admin access required.", show_alert=True)
+            if query.message:
+                await query.message.reply_text("Only the Horticulture Master admin can use these question actions.")
             return
         parts = data.split("|", 2)
         if len(parts) != 3:
@@ -7732,7 +7761,12 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             except Exception as exc:
                 await query.message.reply_text("Cannot edit this report: " + str(exc)[:500])
                 return
-            context.user_data["hm_question_report_action"] = {"report_id": report_id, "action": action}
+            context.user_data["hm_question_report_action"] = {
+                "report_id": report_id,
+                "action": action,
+                "chat_id": query.message.chat_id if query.message else None,
+                "message_id": query.message.message_id if query.message else None
+            }
             await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup([[
                 InlineKeyboardButton("Cancel question edit", callback_data="qrep|cancelinput|"+report_id)
             ]]))
