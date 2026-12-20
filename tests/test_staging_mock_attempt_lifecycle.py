@@ -180,6 +180,11 @@ class MiniAppRequestHarness:
     def _is_admin(self, user):
         return False
 
+    def _discussion_prime(self, uid):
+        # Attempt-lifecycle tests exercise a signed-in Prime learner.
+        # Access control itself is verified by the dedicated API tests.
+        return True
+
     def _decorate_question(self, question):
         return question
 
