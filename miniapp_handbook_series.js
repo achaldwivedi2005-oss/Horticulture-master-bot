@@ -261,7 +261,7 @@ window.startHandbookTest=async function(){
  try{
   const d=await api("/api/mock/start",{test_id:id,mode:mode,question_count:count,duration_minutes:duration,marking:{correct:positive,incorrect:penalty}});
   window.hmCurrentMode=mode;window.hmCurrentTestId=id;window.hmFeedbackById={};window.hmTimerDurationSeconds=duration*60;
-  attemptId=d.attempt_id;questions=d.questions||[];answers={};window.hmSubmittedAnswers={};window.hmFeedbackById={};window.hmAttemptSubmitted=false;current=0;deadline=d.deadline;
+  attemptId=d.attempt_id;questions=d.questions||[];answers={};window.hmSubmittedAnswers={};window.hmFeedbackById={};window.hmPendingAnswerSaves=[];window.hmAttemptSubmitted=false;current=0;deadline=d.deadline;
   if(!questions.length){alert("No questions were returned for this set.");return;}
   renderQuestion();clearInterval(timer);timer=setInterval(updateTimer,1000);updateTimer();
  }catch(e){if(e.message==="prime_membership_required")showPrimePlans();else alert(e.message||"Could not start this test.");}
