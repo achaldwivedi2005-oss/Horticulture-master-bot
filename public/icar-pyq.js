@@ -221,7 +221,7 @@ window.chooseAnswer=async function(i,a){
  if(window.hmSubmittedAnswers[key]||answers[key]!==undefined)return;
  window.hmSubmittedAnswers[key]=true;answers[key]=a;renderQuestion();
  try{
-  const r=await api("/api/mock/answer",{attempt_id:attemptId,question_id:key,answer:a});
+  const save=api("/api/mock/answer",{attempt_id:attemptId,question_id:key,answer:a});window.hmPendingAnswerSaves=window.hmPendingAnswerSaves||[];window.hmPendingAnswerSaves.push(save);const r=await save;
   window.hmFeedbackById=window.hmFeedbackById||{};
   window.hmFeedbackById[key]={correct:r.correct,is_scored:r.is_scored,revealed:false,source_reference:q.source_reference||""};
   renderQuestion();
@@ -237,9 +237,10 @@ window.chooseAnswer=async function(i,a){
 const priorSubmit=window.submitTest;
 window.submitTest=async function(confirmIt){
  if(!String(window.hmCurrentTestId||"").startsWith("icar_phd_jrf_srf__"))return priorSubmit(confirmIt);
- if(confirmIt&&!confirm("Submit this ICAR paper? The full answer key will be shown after submission."))return;
- clearInterval(timer);
+ if(window.hmAttemptSubmitted)return;if(confirmIt&&!confirm("Submit this ICAR paper? The full answer key will be shown after submission."))return;
+ window.hmAttemptSubmitted=true;clearInterval(timer);
  try{
+  await Promise.all(window.hmPendingAnswerSaves||[]);
   const d=await api("/api/mock/submit",{attempt_id:attemptId}),r=d.result||{},review=r.answer_review||[];
   const cards=review.map((q,i)=>{
    const unscored=q.scoring_status==="unscored"||q.is_correct===null;
