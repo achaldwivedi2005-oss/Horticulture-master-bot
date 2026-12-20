@@ -928,7 +928,7 @@ function showDiscussion(){
  if(guest){setPage(guestBody);document.body.classList.add("hm-discussion-mode");return}
  setPage('<section class="discussion-page">'+header+'<div id="discussionRoom" class="discussion-history"><div class="discussion-empty">Connecting to the discussion…</div></div></section>');
  document.body.classList.add("hm-discussion-mode");
- (async()=>{let lastError;for(let attempt=0;attempt<3;attempt++){try{return await api("/api/discussion")}catch(error){lastError=error;if(error.status||attempt===2)throw error;await new Promise(resolve=>setTimeout(resolve,900*(attempt+1)))}}throw lastError})().then(d=>{
+ (async()=>{let lastError;for(let attempt=0;attempt<3;attempt++){try{return await api("/api/discussion",null,60000)}catch(error){lastError=error;const status=Number(error&&error.status||0);const retryable=!status||[408,425,429,500,502,503,504].includes(status);if(!retryable||attempt===2)throw error;await new Promise(resolve=>setTimeout(resolve,1500*Math.pow(2,attempt)))}}throw lastError})().then(d=>{
   const el=document.getElementById("discussionRoom");if(!el)return;
   if(!d.allowed){
    el.innerHTML='<div class="discussion-date">Prime member room</div><div class="discussion-empty"><div style="font-size:28px">💬</div><b>'+(d.admin?'Open the room for Prime members':'The room is closed right now')+'</b><p class="muted">'+(d.admin?'Start the discussion whenever you are ready.':'Please check back later.')+'</p>'+(d.admin?'<button class="btn" onclick="setDiscussionPublic(true)">Open room</button>':'')+'</div>';
