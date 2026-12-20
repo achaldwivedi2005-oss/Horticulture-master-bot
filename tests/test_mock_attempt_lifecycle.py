@@ -14,6 +14,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 import uuid
 from pathlib import Path
 from urllib.parse import urlparse
@@ -234,6 +235,32 @@ class MockAttemptLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(answer_status, 200, answer_result)
         self.assertTrue(answer_result["saved"])
+        self.assertTrue(answer_result["correct"])
+        self.assertNotIn("correct_answer", answer_result)
+        self.assertNotIn("explanation", answer_result)
+
+        answer_time = int(time.time())
+        with patch("time.time", return_value=answer_time + 4):
+            early_status, early_feedback = self.request(
+                "/api/mock/feedback",
+                {"attempt_id": attempt_id, "question_id": selected_question_id},
+            )
+        self.assertEqual(early_status, 425, early_feedback)
+        with patch("time.time", return_value=answer_time + 5):
+            feedback_status, feedback = self.request(
+                "/api/mock/feedback",
+                {"attempt_id": attempt_id, "question_id": selected_question_id},
+            )
+        self.assertEqual(feedback_status, 200, feedback)
+        self.assertTrue(feedback["ready"])
+        self.assertEqual(feedback["correct_answer"], "B")
+        self.assertIn("explanation", feedback)
+
+        duplicate_status, duplicate = self.request(
+            "/api/mock/answer",
+            {"attempt_id": attempt_id, "question_id": selected_question_id, "answer": 1},
+        )
+        self.assertEqual(duplicate_status, 409, duplicate)
 
         submit_status, submitted = self.request(
             "/api/mock/submit",
