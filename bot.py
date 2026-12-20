@@ -12007,54 +12007,6 @@ createEffects();loadHome();
             allowed = bool(admin or (prime and opened))
             messages = [{"id":str(r["message_id"]),"uid":str(r["uid"]),"name":str(r["display_name"] or "Horticulture Learner"),"text":str(r["message_text"] or ""),"image":("data:"+str(r["image_mime"] or "image/jpeg")+";base64,"+str(r["image_data"])) if r["image_data"] else "","question_id":str(r["question_id"] or ""),"created_at":str(r["created_at"] or ""),"is_admin":str(r["uid"])==str(self.admin_id)} for r in rows]
             self._json(200, {"allowed":allowed,"public":opened,"admin":admin,"prime":prime,"messages":messages}); return
-        if path == "/api/discussion/state":
-            if not self._is_admin(user): self._json(403, {"error":"admin_only"}); return
-            opened = bool(body.get("public"))
-            with self._db() as db:
-                self._ensure_discussion_schema(db)
-                db.execute("INSERT INTO system(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data", ("discussion_public", json.dumps(opened)))
-            self._json(200, {"saved":True,"public":opened}); return
-        if path == "/api/discussion/message":
-            admin = self._is_admin(user)
-            if not (admin or self._discussion_prime(uid)): self._json(403, {"error":"prime_required","message":"Prime membership is required to enter this discussion."}); return
-            message_text = str(body.get("text") or "").strip()[:2000]
-            image_data = str(body.get("image_base64") or "")
-            image_mime = str(body.get("image_mime") or "")
-            if not message_text and not image_data: self._json(400, {"error":"message_required"}); return
-            if image_data:
-                if image_mime not in ("image/jpeg","image/png","image/webp"): self._json(400, {"error":"invalid_image"}); return
-                try: raw_image = base64.b64decode(image_data, validate=True)
-                except Exception: self._json(400, {"error":"invalid_image"}); return
-                if len(raw_image) > 1500000: self._json(413, {"error":"image_too_large","message":"Choose a photo smaller than 1.5 MB."}); return
-                image_data = base64.b64encode(raw_image).decode("ascii")
-            with self._db() as db:
-                self._ensure_discussion_schema(db)
-                opened = self._discussion_public(db)
-                if not admin and not opened: self._json(403, {"error":"discussion_closed","message":"The admin has not opened the discussion yet."}); return
-                message_id = uuid.uuid4().hex
-                name = "Horticulture Master" if admin else str(user.get("first_name") or "Horticulture Learner")[:80]
-                db.execute("INSERT INTO discussion_messages(message_id,uid,display_name,message_text,image_data,image_mime,question_id,created_at) VALUES(?,?,?,?,?,?,?,?)", (message_id,uid,name,message_text,image_data,image_mime,"",str(int(time.time()))))
-            self._json(201, {"saved":True,"id":message_id}); return
-        if path == "/api/discussion/report":
-            if not (self._is_admin(user) or self._discussion_prime(uid)): self._json(403, {"error":"prime_required"}); return
-            message_id = str(body.get("message_id") or "")[:80]
-            reason = str(body.get("reason") or "Needs admin review").strip()[:500]
-            if not message_id: self._json(400, {"error":"message_required"}); return
-            with self._db() as db:
-                self._ensure_discussion_schema(db)
-                row = db.execute("SELECT display_name,message_text FROM discussion_messages WHERE message_id=?", (message_id,)).fetchone()
-                if not row: self._json(404, {"error":"message_not_found"}); return
-                db.execute("INSERT INTO discussion_reports(report_id,message_id,reporter_uid,reason,created_at) VALUES(?,?,?,?,?)", (uuid.uuid4().hex,message_id,uid,reason,str(int(time.time()))))
-            self._notify_community_admin("Discussion message report\nFrom: "+("Horticulture Master" if self._is_admin(user) else str(user.get("first_name") or uid))+"\nMessage by: "+str(row["display_name"])+"\nReason: "+reason+"\nMessage: "+str(row["message_text"] or "[photo]")[:1200])
-            self._json(200, {"reported":True}); return
-        if path == "/api/discussion/delete":
-            if not self._is_admin(user): self._json(403, {"error":"admin_only"}); return
-            message_id = str(body.get("message_id") or "")[:80]
-            with self._db() as db:
-                self._ensure_discussion_schema(db)
-                db.execute("DELETE FROM discussion_reports WHERE message_id=?", (message_id,))
-                db.execute("DELETE FROM discussion_messages WHERE message_id=?", (message_id,))
-            self._json(200, {"deleted":True}); return
         self._json(404, {"error":"not_found"})
 
     def do_POST(self):
@@ -13175,6 +13127,54 @@ createEffects();loadHome();
                 db.execute("UPDATE mock_attempts SET status='submitted',submitted_at=?,result_json=? WHERE attempt_id=? AND status='running'",(str(now),json.dumps(result,ensure_ascii=False),aid))
             self._record_study(uid,user,points=max(0,correct*10-(attempted-correct)*2),played=1)
             self._json(200,{"result":result}); return
+        if path == "/api/discussion/state":
+            if not self._is_admin(user): self._json(403, {"error":"admin_only"}); return
+            opened = bool(body.get("public"))
+            with self._db() as db:
+                self._ensure_discussion_schema(db)
+                db.execute("INSERT INTO system(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data", ("discussion_public", json.dumps(opened)))
+            self._json(200, {"saved":True,"public":opened}); return
+        if path == "/api/discussion/message":
+            admin = self._is_admin(user)
+            if not (admin or self._discussion_prime(uid)): self._json(403, {"error":"prime_required","message":"Prime membership is required to enter this discussion."}); return
+            message_text = str(body.get("text") or "").strip()[:2000]
+            image_data = str(body.get("image_base64") or "")
+            image_mime = str(body.get("image_mime") or "")
+            if not message_text and not image_data: self._json(400, {"error":"message_required"}); return
+            if image_data:
+                if image_mime not in ("image/jpeg","image/png","image/webp"): self._json(400, {"error":"invalid_image"}); return
+                try: raw_image = base64.b64decode(image_data, validate=True)
+                except Exception: self._json(400, {"error":"invalid_image"}); return
+                if len(raw_image) > 1500000: self._json(413, {"error":"image_too_large","message":"Choose a photo smaller than 1.5 MB."}); return
+                image_data = base64.b64encode(raw_image).decode("ascii")
+            with self._db() as db:
+                self._ensure_discussion_schema(db)
+                opened = self._discussion_public(db)
+                if not admin and not opened: self._json(403, {"error":"discussion_closed","message":"The admin has not opened the discussion yet."}); return
+                message_id = uuid.uuid4().hex
+                name = "Horticulture Master" if admin else str(user.get("first_name") or "Horticulture Learner")[:80]
+                db.execute("INSERT INTO discussion_messages(message_id,uid,display_name,message_text,image_data,image_mime,question_id,created_at) VALUES(?,?,?,?,?,?,?,?)", (message_id,uid,name,message_text,image_data,image_mime,"",str(int(time.time()))))
+            self._json(201, {"saved":True,"id":message_id}); return
+        if path == "/api/discussion/report":
+            if not (self._is_admin(user) or self._discussion_prime(uid)): self._json(403, {"error":"prime_required"}); return
+            message_id = str(body.get("message_id") or "")[:80]
+            reason = str(body.get("reason") or "Needs admin review").strip()[:500]
+            if not message_id: self._json(400, {"error":"message_required"}); return
+            with self._db() as db:
+                self._ensure_discussion_schema(db)
+                row = db.execute("SELECT display_name,message_text FROM discussion_messages WHERE message_id=?", (message_id,)).fetchone()
+                if not row: self._json(404, {"error":"message_not_found"}); return
+                db.execute("INSERT INTO discussion_reports(report_id,message_id,reporter_uid,reason,created_at) VALUES(?,?,?,?,?)", (uuid.uuid4().hex,message_id,uid,reason,str(int(time.time()))))
+            self._notify_community_admin("Discussion message report\nFrom: "+("Horticulture Master" if self._is_admin(user) else str(user.get("first_name") or uid))+"\nMessage by: "+str(row["display_name"])+"\nReason: "+reason+"\nMessage: "+str(row["message_text"] or "[photo]")[:1200])
+            self._json(200, {"reported":True}); return
+        if path == "/api/discussion/delete":
+            if not self._is_admin(user): self._json(403, {"error":"admin_only"}); return
+            message_id = str(body.get("message_id") or "")[:80]
+            with self._db() as db:
+                self._ensure_discussion_schema(db)
+                db.execute("DELETE FROM discussion_reports WHERE message_id=?", (message_id,))
+                db.execute("DELETE FROM discussion_messages WHERE message_id=?", (message_id,))
+            self._json(200, {"deleted":True}); return
         self._json(404,{"error":"not_found"})
 
 
