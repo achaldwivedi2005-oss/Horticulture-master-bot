@@ -294,7 +294,7 @@ window.chooseAnswer=async function(i,a){
  if(window.hmSubmittedAnswers[key]||answers[key]!==undefined)return;
  window.hmSubmittedAnswers[key]=true;answers[key]=a;renderQuestion();
  try{
-  const r=await api("/api/mock/answer",{attempt_id:attemptId,question_id:key,answer:a});
+  const save=api("/api/mock/answer",{attempt_id:attemptId,question_id:key,answer:a});window.hmPendingAnswerSaves=window.hmPendingAnswerSaves||[];window.hmPendingAnswerSaves.push(save);const r=await save;
   window.hmFeedbackById=window.hmFeedbackById||{};
   window.hmFeedbackById[key]={correct:r.correct,is_scored:r.is_scored,revealed:false};
   renderQuestion();
@@ -309,9 +309,10 @@ window.chooseAnswer=async function(i,a){
 };
 const priorSubmit=window.submitTest;
 window.submitTest=async function(confirmIt){
- if(!window.hmCurrentMode)return priorSubmit(confirmIt);if(confirmIt&&!confirm("Submit this test? The full answer key and explanations will appear after submission."))return;
- clearInterval(timer);
+ if(!window.hmCurrentMode)return priorSubmit(confirmIt);if(window.hmAttemptSubmitted)return;if(confirmIt&&!confirm("Submit this test? The full answer key and explanations will appear after submission."))return;
+ window.hmAttemptSubmitted=true;clearInterval(timer);
  try{
+  await Promise.all(window.hmPendingAnswerSaves||[]);
   const d=await api("/api/mock/submit",{attempt_id:attemptId}),r=d.result||{},review=Array.isArray(r.answer_review)?r.answer_review:[];
   const reviewHtml=review.map(function(q,i){
    const opts=(q.options||[]).map(function(o,j){return '<div style="padding:5px 8px;border-radius:7px;'+(Number(q.correct_index)===j?'background:#173b27;border:1px solid #78d99c':'')+'">'+String.fromCharCode(65+j)+'. '+E(o)+'</div>';}).join("");
