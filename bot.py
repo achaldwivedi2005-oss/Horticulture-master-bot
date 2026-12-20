@@ -12045,6 +12045,8 @@ createEffects();loadHome();
         user=self._user()
         if not user: self._json(401,{"error":"invalid_or_expired_init_data"}); return
         uid=str(user["id"]); path=urlparse(self.path).path
+        try: body=self._body()
+        except Exception: self._json(400,{"error":"invalid_json"}); return
         if path == "/api/question/report":
             question_id = str(body.get("question_id") or "").strip()[:180]
             if not question_id:
@@ -12083,8 +12085,6 @@ createEffects();loadHome();
             self._notify_community_admin(notification[:3800])
             self._json(200, {"submitted":True}); return
 
-        try: body=self._body()
-        except Exception: self._json(400,{"error":"invalid_json"}); return
         if path == "/api/practice/attempt":
             source_kind = str(body.get("source_kind") or "").strip().lower()
             mode = str(body.get("mode") or "practice").strip().lower()
