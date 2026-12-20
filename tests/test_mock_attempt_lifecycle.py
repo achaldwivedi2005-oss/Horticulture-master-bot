@@ -229,17 +229,18 @@ class MockAttemptLifecycleTests(unittest.TestCase):
 
         attempt_id = started["attempt_id"]
         selected_question_id = started["questions"][0]["id"]
-        answer_status, answer_result = self.request(
-            "/api/mock/answer",
-            {"attempt_id": attempt_id, "question_id": selected_question_id, "answer": 1},
-        )
+        answer_time = int(time.time())
+        with patch("time.time", return_value=answer_time):
+            answer_status, answer_result = self.request(
+                "/api/mock/answer",
+                {"attempt_id": attempt_id, "question_id": selected_question_id, "answer": 1},
+            )
         self.assertEqual(answer_status, 200, answer_result)
         self.assertTrue(answer_result["saved"])
         self.assertTrue(answer_result["correct"])
         self.assertNotIn("correct_answer", answer_result)
         self.assertNotIn("explanation", answer_result)
 
-        answer_time = int(time.time())
         with patch("time.time", return_value=answer_time + 4):
             early_status, early_feedback = self.request(
                 "/api/mock/feedback",
