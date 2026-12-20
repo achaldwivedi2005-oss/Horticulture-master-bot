@@ -12070,16 +12070,16 @@ createEffects();loadHome();
                     (report_id,question_id,source_question_id,question_text,reason,source,topic,uid,reporter_name,created_at)
                 )
             def report_line(value, limit=900):
-                return str(value or "").replace("\\r", " ").replace("\\n", " ").strip()[:limit]
+                return str(value or "").replace("\r", " ").replace("\n", " ").strip()[:limit]
             notification = (
-                "🚩 HORTICULTURE MASTER · QUESTION REPORT\\n"
-                "Question ID: " + report_line(question_id,180) + "\\n"
-                + ("Source Question ID: " + report_line(source_question_id,180) + "\\n" if source_question_id else "")
-                + "Section: " + report_line(source,80) + "\\n"
-                + "Topic/Test: " + report_line(topic,180) + "\\n"
-                + "Question: " + report_line(question_text,1100) + "\\n"
-                + "Problem: " + report_line(reason,900) + "\\n"
-                + "Reported by: " + report_line(reporter_name,100) + " (Telegram ID: " + uid + ")\\n"
+                "🚩 HORTICULTURE MASTER · QUESTION REPORT\n"
+                "Question ID: " + report_line(question_id,180) + "\n"
+                + ("Source Question ID: " + report_line(source_question_id,180) + "\n" if source_question_id else "")
+                + "Section: " + report_line(source,80) + "\n"
+                + "Topic/Test: " + report_line(topic,180) + "\n"
+                + "Question: " + report_line(question_text,1100) + "\n"
+                + "Problem: " + report_line(reason,900) + "\n"
+                + "Reported by: " + report_line(reporter_name,100) + " (Telegram ID: " + uid + ")\n"
                 + "Report ID: " + report_id
             )
             self._notify_community_admin(notification[:3800])
