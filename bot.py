@@ -3453,7 +3453,7 @@ async def register_group(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "type": chat.type,
         "registered_by": user.id,
     })
-    group_record.setdefault("bot_status", "active")
+    group_record["bot_status"] = "active"
     needs_save = True
     await update.effective_message.reply_text(
         f"✅ Group Registered!\n\n📢 {escape_markdown(chat.title)}\n🆔 {chat.id}",
@@ -6210,9 +6210,9 @@ async def finish_group(sid, context):
             system_data["quiz_days"].sort()
         valid_days = system_data["quiz_days"]
 
-        # Prepare the complete ranking and participant roster before the
-        # per-user reward/notification loop. Start DOCX generation in a worker
-        # thread now so it runs while post-quiz bookkeeping is completed.
+        # Prepare the eligible, channel-verified ranking before rewards and
+        # notifications. Start DOCX generation in a worker thread while the
+        # remaining post-quiz bookkeeping is completed.
         participant_registry = session.setdefault("participants", {})
         ranking_by_uid = {}
         # Include every channel-verified participant, even if they did not answer
