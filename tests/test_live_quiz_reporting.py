@@ -5,6 +5,7 @@ from live_quiz_reporting import (
     build_live_quiz_document_plan,
     build_live_quiz_unauthenticated_rows,
     build_whatsapp_qr_png,
+    build_official_platform_links,
     normalize_word_report_branding,
     promote_unauthenticated_player,
     record_unauthenticated_answer,
@@ -256,6 +257,31 @@ class WhatsAppQrTests(unittest.TestCase):
     def test_qr_generation_rejects_empty_url(self):
         with self.assertRaises(ValueError):
             build_whatsapp_qr_png("")
+
+
+class OfficialPlatformLinkTests(unittest.TestCase):
+    def test_report_qrs_include_direct_whatsapp_group_and_channel_urls(self):
+        links = build_official_platform_links(
+            "https://chat.whatsapp.com/invite",
+            "https://t.me/quiz_group",
+            "https://t.me/official_channel",
+        )
+        self.assertEqual(
+            links,
+            [
+                {"label": "WhatsApp Group", "url": "https://chat.whatsapp.com/invite"},
+                {"label": "Telegram Group", "url": "https://t.me/quiz_group"},
+                {"label": "Telegram Channel", "url": "https://t.me/official_channel"},
+            ],
+        )
+
+    def test_report_qr_targets_require_all_three_official_urls(self):
+        with self.assertRaises(ValueError):
+            build_official_platform_links(
+                "https://chat.whatsapp.com/invite",
+                "",
+                "https://t.me/official_channel",
+            )
 
 
 class LiveQuizDocumentPlanTests(unittest.TestCase):
