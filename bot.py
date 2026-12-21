@@ -7179,60 +7179,189 @@ def sync_generate_word_doc(quiz, downloaded_photos):
         return None
 
 def sync_generate_pdf_question_bank(quiz):
-    """Generate an independently styled PDF question bank with a linked final-page QR."""
+    """Create a readable, Word-style PDF question bank with matching tables and a linked QR page."""
     if not HAS_REPORTLAB:
         return None
     try:
         from xml.sax.saxutils import escape
         from reportlab.lib import colors
-        from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+        from reportlab.lib.enums import TA_CENTER, TA_LEFT
         from reportlab.lib.pagesizes import A4
         from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
         from reportlab.lib.units import inch
-        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image as RLImage, PageBreak, Table, TableStyle, Flowable
-        cfg = get_document_settings()["types"]["pdf_question_bank"]
-        assets = get_document_settings()["assets"]
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image as RLImage, PageBreak, Table, TableStyle
+
+        document_settings = get_document_settings()
+        cfg = document_settings["types"]["pdf_question_bank"]
         margin = float(cfg.get("margin_inches", 0.7)) * inch
         output = BytesIO()
-        doc = SimpleDocTemplate(output, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=margin, bottomMargin=margin)
+        doc = SimpleDocTemplate(
+            output, pagesize=A4,
+            leftMargin=margin, rightMargin=margin,
+            topMargin=margin, bottomMargin=margin,
+        )
         heading_hex = "#" + cfg.get("heading_color", "006400")
         body_hex = "#" + cfg.get("body_color", "202020")
+        heading_color = colors.HexColor(heading_hex)
+        body_color = colors.HexColor(body_hex)
+        # Match the readable MS Word question-bank body size, even if an older
+        # saved PDF customization contains a very small font-size value.
+        base_font_size = max(11, min(16, int(cfg.get("font_size", 11))))
+        font_name = cfg.get("font", "Helvetica")
         styles = getSampleStyleSheet()
-        title_style = ParagraphStyle("HMPTitle", parent=styles["Title"], fontName=cfg.get("font", "Helvetica"), fontSize=int(cfg.get("font_size", 11)) + 12, textColor=colors.HexColor(heading_hex), alignment=TA_CENTER, spaceAfter=12)
-        body_style = ParagraphStyle("HMPBody", parent=styles["BodyText"], fontName=cfg.get("font", "Helvetica"), fontSize=int(cfg.get("font_size", 11)), textColor=colors.HexColor(body_hex), leading=int(cfg.get("font_size", 11)) * 1.35, spaceAfter=5)
+        title_style = ParagraphStyle(
+            "HMPTitle", parent=styles["Title"], fontName=font_name,
+            fontSize=base_font_size + 13, leading=(base_font_size + 13) * 1.25,
+            textColor=heading_color, alignment=TA_CENTER, spaceAfter=12,
+        )
+        body_style = ParagraphStyle(
+            "HMPBody", parent=styles["BodyText"], fontName=font_name,
+            fontSize=base_font_size, leading=base_font_size * 1.42,
+            textColor=body_color, alignment=TA_LEFT, spaceAfter=5,
+        )
+        question_style = ParagraphStyle(
+            "HMPQuestion", parent=body_style, fontSize=base_font_size + 0.5,
+            leading=(base_font_size + 0.5) * 1.4, spaceBefore=8, spaceAfter=5,
+        )
+        metadata_style = ParagraphStyle(
+            "HMPMetadata", parent=body_style, fontSize=base_font_size,
+            leading=base_font_size * 1.35, spaceAfter=3,
+        )
+        option_style = ParagraphStyle(
+            "HMPOption", parent=body_style, leftIndent=14,
+            firstLineIndent=0, spaceAfter=3,
+        )
+        explanation_style = ParagraphStyle(
+            "HMPExplanation", parent=body_style, fontSize=base_font_size,
+            leading=base_font_size * 1.4, textColor=colors.HexColor("#555555"),
+            leftIndent=12, spaceBefore=3, spaceAfter=7,
+        )
+        tag_style = ParagraphStyle(
+            "HMPTag", parent=body_style, alignment=TA_CENTER,
+            textColor=heading_color, spaceBefore=4, spaceAfter=3,
+        )
+        table_header_style = ParagraphStyle(
+            "HMPMatchHeader", parent=body_style, fontSize=base_font_size,
+            leading=base_font_size * 1.3, textColor=heading_color,
+        )
+        table_cell_style = ParagraphStyle(
+            "HMPMatchCell", parent=body_style, fontSize=base_font_size,
+            leading=base_font_size * 1.35, spaceAfter=0,
+        )
+
         story = []
         logo = get_document_asset_path("main_logo")
         if logo and os.path.isfile(logo):
-            logo_flowable = RLImage(logo, width=1.5*inch, height=1.5*inch, kind="proportional")
+            logo_flowable = RLImage(logo, width=2.0 * inch, height=2.0 * inch, kind="proportional")
             logo_flowable.hAlign = "CENTER"
             story.extend([logo_flowable, Spacer(1, 8)])
+
         pdf_title = str(cfg.get("title") or "Horticulture Master Question Bank").replace("Prime", "").replace("⭐", "").strip()
         if "Question Bank" not in pdf_title:
             pdf_title = "Horticulture Master Question Bank"
         story.append(Paragraph(escape(pdf_title), title_style))
-        story.append(Paragraph(f"Category: {escape(str(quiz.get('subject', 'General')))}", body_style))
-        story.append(Paragraph(f"Topic: {escape(str(quiz.get('topic', 'Quiz')))}", body_style))
-        story.append(Paragraph(f"Total Questions: {len(quiz.get('questions', []))}", body_style))
-        story.append(Spacer(1, 12))
+        story.append(Paragraph(f"<b>Category:</b> {escape(str(quiz.get('subject', 'General')))}", metadata_style))
+        story.append(Paragraph(f"<b>Topic:</b> {escape(str(quiz.get('topic', 'Quiz')))}", metadata_style))
+        story.append(Paragraph(f"<b>Total Questions:</b> {len(quiz.get('questions', []))}", metadata_style))
+        story.append(Spacer(1, 8))
+
         for index, question in enumerate(quiz.get("questions", []), 1):
+            if not isinstance(question, dict):
+                continue
+            question_text = str(question.get("question") or question.get("text") or "")
+            matching_rows = question.get("matching_rows") or []
+            if not matching_rows:
+                parsed_matching = extract_matching_structure(question_text)
+                if parsed_matching:
+                    question_text = str(parsed_matching.get("question") or question_text)
+                    matching_rows = parsed_matching.get("matching_rows") or []
+                    list1_title = parsed_matching.get("list1_title") or question.get("list1_title") or "List I"
+                    list2_title = parsed_matching.get("list2_title") or question.get("list2_title") or "List II"
+                else:
+                    list1_title = question.get("list1_title") or "List I"
+                    list2_title = question.get("list2_title") or "List II"
+            else:
+                list1_title = question.get("list1_title") or "List I"
+                list2_title = question.get("list2_title") or "List II"
+
             if question.get("tag"):
-                story.append(Paragraph(f"<b>✨ 🏷 ❰ {escape(str(question['tag']))} ❱ ✨</b>", body_style))
-            story.append(Paragraph(f"<b>Q{index}. {escape(str(question.get('question', ''))).replace(chr(10), '<br/>')}</b>", body_style))
-            if question.get("source_question_id"): story.append(Paragraph("Question ID: " + escape(str(question["source_question_id"])), body_style))
-            for meta_key, meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
-                if question.get(meta_key): story.append(Paragraph(escape(meta_label + ": " + str(question[meta_key])), body_style))
+                story.append(Paragraph(f"<b>✨ 🏷 ❰ {escape(str(question['tag']))} ❱ ✨</b>", tag_style))
+            story.append(Paragraph(
+                f"<b>Q{index}. {escape(question_text).replace(chr(10), '<br/>')}</b>",
+                question_style,
+            ))
+            if question.get("source_question_id"):
+                story.append(Paragraph(
+                    f"<b>Question ID:</b> {escape(str(question['source_question_id']))}",
+                    metadata_style,
+                ))
+            for meta_key, meta_label in (
+                ("book_tag", "Book"), ("book_author", "Author"),
+                ("book_edition", "Edition"), ("chapter_tag", "Chapter"),
+                ("source_tag", "Source"),
+            ):
+                if question.get(meta_key):
+                    story.append(Paragraph(
+                        f"<b>{meta_label}:</b> {escape(str(question[meta_key]))}",
+                        metadata_style,
+                    ))
+
+            if isinstance(matching_rows, list) and matching_rows:
+                table_data = [[
+                    Paragraph(f"<b>{escape(str(list1_title))}</b>", table_header_style),
+                    Paragraph(f"<b>{escape(str(list2_title))}</b>", table_header_style),
+                ]]
+                for row_index, row_data in enumerate(matching_rows):
+                    row_data = row_data if isinstance(row_data, dict) else {}
+                    left_marker = str(row_data.get("left_marker") or chr(65 + row_index))
+                    right_marker = str(row_data.get("right_marker") or (row_index + 1))
+                    left_value = str(row_data.get("left") or row_data.get("list1") or "")
+                    right_value = str(row_data.get("right") or row_data.get("list2") or "")
+                    table_data.append([
+                        Paragraph(escape(left_marker + ". " + left_value), table_cell_style),
+                        Paragraph(escape(right_marker + ". " + right_value), table_cell_style),
+                    ])
+                match_table = Table(
+                    table_data,
+                    colWidths=[doc.width * 0.5, doc.width * 0.5],
+                    repeatRows=1,
+                    hAlign="LEFT",
+                )
+                match_table.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#DCEBDD")),
+                    ("GRID", (0, 0), (-1, -1), 0.6, colors.HexColor("#A8B9A8")),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                    ("TOPPADDING", (0, 0), (-1, -1), 6),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                ]))
+                story.extend([match_table, Spacer(1, 7)])
+
+            correct = question.get("correct", question.get("answer"))
+            if isinstance(correct, str) and len(correct.strip()) == 1 and correct.strip().upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+                correct = ord(correct.strip().upper()) - 65
+            correct_indices = set(correct if isinstance(correct, list) else ([correct] if isinstance(correct, int) else []))
             for option_idx, option in enumerate(question.get("options", [])):
-                option_text = f"&nbsp;&nbsp;{chr(65+option_idx)}) {escape(str(option))}"
-                if cfg.get("include_answers", True) and option_idx == question.get("correct"):
+                option_text = f"{chr(65 + option_idx)}) {escape(str(option))}"
+                if cfg.get("include_answers", True) and option_idx in correct_indices:
                     option_text = f"<font color='#008000'><b>{option_text} ✓</b></font>"
-                story.append(Paragraph(option_text, body_style))
+                story.append(Paragraph(option_text, option_style))
+
             explanation = question.get("explanation", "")
             if cfg.get("include_explanations", True) and explanation and explanation != "No explanation provided.":
-                story.append(Paragraph(f"<i>Explanation: {escape(str(explanation))}</i>", body_style))
-            story.append(Spacer(1, 9))
+                story.append(Paragraph(
+                    f"<i>Explanation: {escape(str(explanation)).replace(chr(10), '<br/>')}</i>",
+                    explanation_style,
+                ))
+            story.append(Spacer(1, 8))
+
         story.append(PageBreak())
-        story.append(Spacer(1, 0.8*inch))
-        story.append(Paragraph("Join Horticulture Master", ParagraphStyle("JoinTitle", parent=title_style, fontSize=16)))
+        story.append(Spacer(1, 0.8 * inch))
+        story.append(Paragraph(
+            "Join Horticulture Master",
+            ParagraphStyle("JoinTitle", parent=title_style, fontSize=16, leading=20),
+        ))
         whatsapp_url = document_url_for_target("pdf_question_bank", "whatsapp")
         qr_path = get_document_asset_path("whatsapp_qr")
         if qr_path and os.path.isfile(qr_path):
@@ -7245,35 +7374,44 @@ def sync_generate_pdf_question_bank(quiz):
                     RLImage.draw(self)
                     if self.url:
                         self.canv.linkURL(self.url, (0, 0, self.drawWidth, self.drawHeight), relative=1, thickness=0)
-            qr = ClickableImage(qr_path, whatsapp_url, 1.6*inch)
+            qr = ClickableImage(qr_path, whatsapp_url, 1.6 * inch)
             story.extend([qr, Spacer(1, 8)])
         caption = escape(cfg.get("qr_caption", "Join Horticulture Master Official WhatsApp Group"))
         if whatsapp_url:
-            story.append(Paragraph(f"<link href='{escape(whatsapp_url)}' color='blue'>{caption}</link>", ParagraphStyle("QRCapt", parent=body_style, alignment=TA_CENTER)))
-            story.append(Paragraph(f"<link href='{escape(whatsapp_url)}' color='blue'>Click to Join WhatsApp</link>", ParagraphStyle("QRLink", parent=body_style, alignment=TA_CENTER)))
+            story.append(Paragraph(
+                f"<link href='{escape(whatsapp_url)}' color='blue'>{caption}</link>",
+                ParagraphStyle("QRCapt", parent=body_style, alignment=TA_CENTER),
+            ))
+            story.append(Paragraph(
+                f"<link href='{escape(whatsapp_url)}' color='blue'>Click to Join WhatsApp</link>",
+                ParagraphStyle("QRLink", parent=body_style, alignment=TA_CENTER),
+            ))
         signature = get_document_asset_path("question_signature")
         if signature and os.path.isfile(signature):
-            sig = RLImage(signature, width=1.4*inch, height=0.5*inch, kind="proportional")
+            sig = RLImage(signature, width=1.4 * inch, height=0.5 * inch, kind="proportional")
             sig.hAlign = "RIGHT"
-            story.extend([Spacer(1, 0.5*inch), sig])
+            story.extend([Spacer(1, 0.5 * inch), sig])
+
         def page_decor(canvas, page):
             canvas.saveState()
-            canvas.setFillColor(colors.HexColor(heading_hex))
+            canvas.setFillColor(heading_color)
             if cfg.get("header"):
-                canvas.setFont(cfg.get("font", "Helvetica"), 8)
-                canvas.drawCentredString(A4[0]/2, A4[1] - margin/2, cfg["header"])
+                canvas.setFont(font_name, 8)
+                canvas.drawCentredString(A4[0] / 2, A4[1] - margin / 2, cfg["header"])
             if cfg.get("footer"):
-                canvas.setFont(cfg.get("font", "Helvetica"), 8)
-                canvas.drawCentredString(A4[0]/2, margin/2, cfg["footer"])
+                canvas.setFont(font_name, 8)
+                canvas.drawCentredString(A4[0] / 2, margin / 2, cfg["footer"])
             canvas.setFont("Helvetica", 8)
-            canvas.drawRightString(A4[0]-margin, margin/2, str(page))
+            canvas.drawRightString(A4[0] - margin, margin / 2, str(page))
             canvas.restoreState()
+
         doc.build(story, onFirstPage=page_decor, onLaterPages=page_decor)
         output.seek(0)
         return output
     except Exception as exc:
         logger.error("PDF question bank generation failed: %s", exc)
         return None
+
 
 async def generate_word_doc(quiz, context, chat_id):
     if not HAS_DOCX:
@@ -7320,7 +7458,30 @@ async def generate_pdf_question_bank(quiz, context, chat_id):
         await context.bot.send_message(chat_id, "Could not generate the PDF question bank.")
         return
     topic = re.sub(r"\W+", "_", quiz.get("topic", "Questions"))[:32]
-    await context.bot.send_document(chat_id, document=result, filename=f"HMP_QBank_{topic}.pdf", caption="PDF Question Bank")
+    filename = f"HMP_QBank_{topic}.pdf"
+    result.name = filename
+    category = quiz.get("subject", "General")
+    topic_name = quiz.get("topic", "Quiz")
+    caption = (
+        f"📄 *PDF Question Bank*\n\n"
+        f"📚 Category: *{escape_markdown(category)}*\n"
+        f"📌 Topic: *{escape_markdown(topic_name)}*"
+    )
+    await send_with_retry(
+        context,
+        chat_id,
+        document=result,
+        filename=filename,
+        caption=caption,
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("📢 Forward to Groups", callback_data=f"fw_doc|{filename}")],
+            [InlineKeyboardButton("📢 Forward to Channel", callback_data=f"fw_doc_ch|{filename}")],
+        ]),
+        read_timeout=600,
+        write_timeout=600,
+        connect_timeout=120,
+    )
 
 
 
@@ -7706,8 +7867,8 @@ async def send_direct_polls_task(chat_id, quiz_id, context):
         if not session["running"]:
             break
         session["question_start"] = time.time()
-        tag_line = f"✨ 🏷 ❰ {q['tag']} ❱ ✨\n" if q.get("tag") else ""
-        tagged_question = tag_line + format_quiz_prompt_text(q["question"])
+        tag_line = f"✨ 🏷 ❰ {escape_markdown(str(q.get('tag') or ''))} ❱ ✨\n" if q.get("tag") else ""
+        tagged_question = tag_line + format_telegram_question_text(q)
         poll_question = f"Q{idx + 1}/{len(questions)}: {tagged_question}"
         needs_separate_msg = q.get("photo") or bool(q.get("matching_rows")) or len(poll_question) > 250 or "\n" in tagged_question or len(q['question']) > 200
         if needs_separate_msg:
@@ -10635,21 +10796,251 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if data.startswith("miniappquiz|"):
-        quiz_id=data.split("|",1)[1]; quiz=quizzes.get(quiz_id)
-        if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)):
-            await query.answer("Access denied.",show_alert=True); return
+        quiz_id = data.split("|", 1)[1]
+        quiz = quizzes.get(quiz_id)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            await query.answer("Access denied.", show_alert=True)
+            return
+        safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", quiz_id)
+        section_labels = (
+            ("mini_quiz", "Mini Quiz"),
+            ("pyq", "PYQ"),
+            ("test_series", "Test Series"),
+            ("mock_test", "Mock Test"),
+        )
+        assigned = set()
         with connect_database() as db:
-            rows=db.execute("SELECT test_id,status,data FROM mock_tests WHERE test_id LIKE ?",("botquiz_"+quiz_id+"_s%",)).fetchall()
-        linked=any(x["status"] in ("published","active","upcoming") for x in rows); locked=any(bool(json.loads(x["data"] or "{}").get("is_locked",False)) for x in rows)
-        prime=all(bool(json.loads(x["data"] or "{}").get("prime_only",True)) for x in rows) if rows else True
-        buttons=[]
-        if not linked: buttons.append([InlineKeyboardButton("➕ Add Test Series to Mini App",callback_data=f"miniappact|{quiz_id}|add")])
-        else:
-            buttons.append([InlineKeyboardButton("🗑 Remove Test Series",callback_data=f"miniappact|{quiz_id}|remove")])
-            buttons.append([InlineKeyboardButton("🔒 Lock Quiz" if not locked else "🔓 Unlock Quiz",callback_data=f"miniappact|{quiz_id}|{'lock' if not locked else 'unlock'}")])
-            buttons.append([InlineKeyboardButton("⭐ Prime Members: ON" if prime else "⭐ Prime Members: OFF",callback_data=f"miniappact|{quiz_id}|{'prime_off' if prime else 'prime_on'}")])
-        buttons.append([InlineKeyboardButton("🔙 Edit Quiz",callback_data=f"editquiz|{quiz_id}")])
-        await query.edit_message_text("📱 *Mini App Test Series*\n\nStatus: "+("Added" if linked else "Not added")+"\nAccess: "+("Prime members only" if prime else "Open to all Mini App users")+"\nLock: "+("Locked" if locked else "Unlocked")+"\n\nAdded quizzes are split into sets of 10 questions.",parse_mode="Markdown",reply_markup=InlineKeyboardMarkup(buttons)); return
+            for section, _label in section_labels:
+                prefix = "quizstudio_" + safe_id + "_" + section + "_"
+                if section in ("mini_quiz", "pyq"):
+                    row = db.execute(
+                        "SELECT 1 FROM practice_questions WHERE substr(question_id,1,?)=? LIMIT 1",
+                        (len(prefix), prefix),
+                    ).fetchone()
+                else:
+                    row = db.execute(
+                        "SELECT 1 FROM mock_tests WHERE substr(test_id,1,?)=? AND status IN ('published','active','upcoming') LIMIT 1",
+                        (len(prefix), prefix),
+                    ).fetchone()
+                if row:
+                    assigned.add(section)
+            # Recognize Test Series made by the older Mini App Test Series button.
+            legacy = db.execute(
+                "SELECT 1 FROM mock_tests WHERE test_id LIKE ? AND status IN ('published','active','upcoming') LIMIT 1",
+                ("botquiz_" + quiz_id + "_s%",),
+            ).fetchone()
+            if legacy:
+                assigned.add("test_series")
+        quiz["miniapp_assignments"] = sorted(assigned)
+        buttons = []
+        for section, label in section_labels:
+            is_added = section in assigned
+            button_text = ("✅ Added · Remove from " if is_added else "➕ Add to ") + label
+            buttons.append([InlineKeyboardButton(button_text, callback_data=f"miniappsection|{quiz_id}|{section}")])
+        buttons.append([InlineKeyboardButton("🔙 Edit Quiz", callback_data=f"editquiz|{quiz_id}")])
+        status_lines = [
+            "📱 *Mini App Sections*",
+            "",
+            "Choose where this saved quiz should appear. Each section can be managed independently.",
+            "",
+        ]
+        for section, label in section_labels:
+            status_lines.append(("✅ " if section in assigned else "○ ") + label)
+        await query.edit_message_text(
+            "\n".join(status_lines),
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(buttons),
+        )
+        return
+
+    if data.startswith("miniappsection|"):
+        try:
+            _, quiz_id, section = data.split("|", 2)
+        except ValueError:
+            await query.answer("Invalid Mini App section.", show_alert=True)
+            return
+        quiz = quizzes.get(quiz_id)
+        allowed_sections = {"mini_quiz", "pyq", "test_series", "mock_test"}
+        if section not in allowed_sections:
+            await query.answer("Invalid Mini App section.", show_alert=True)
+            return
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            await query.answer("Access denied.", show_alert=True)
+            return
+
+        safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", quiz_id)
+        section_prefix = "quizstudio_" + safe_id + "_" + section + "_"
+        now = str(int(time.time()))
+        raw_questions = quiz.get("questions", [])
+        label = {
+            "mini_quiz": "Mini Quiz",
+            "pyq": "PYQ",
+            "test_series": "Test Series",
+            "mock_test": "Mock Test",
+        }[section]
+
+        with connect_database() as db:
+            if section in ("mini_quiz", "pyq"):
+                active_row = db.execute(
+                    "SELECT 1 FROM practice_questions WHERE substr(question_id,1,?)=? LIMIT 1",
+                    (len(section_prefix), section_prefix),
+                ).fetchone()
+            else:
+                active_row = db.execute(
+                    "SELECT 1 FROM mock_tests WHERE substr(test_id,1,?)=? AND status IN ('published','active','upcoming') LIMIT 1",
+                    (len(section_prefix), section_prefix),
+                ).fetchone()
+            if section == "test_series" and not active_row:
+                active_row = db.execute(
+                    "SELECT 1 FROM mock_tests WHERE test_id LIKE ? AND status IN ('published','active','upcoming') LIMIT 1",
+                    ("botquiz_" + quiz_id + "_s%",),
+                ).fetchone()
+            is_enabled = not bool(active_row)
+
+            if is_enabled and not raw_questions:
+                await query.answer("This quiz has no questions to add.", show_alert=True)
+                return
+
+            if not is_enabled:
+                if section in ("mini_quiz", "pyq"):
+                    db.execute(
+                        "DELETE FROM practice_questions WHERE substr(question_id,1,?)=?",
+                        (len(section_prefix), section_prefix),
+                    )
+                else:
+                    db.execute(
+                        "UPDATE mock_tests SET status='archived',updated_at=? WHERE substr(test_id,1,?)=?",
+                        (now, len(section_prefix), section_prefix),
+                    )
+                    if section == "test_series":
+                        db.execute(
+                            "UPDATE mock_tests SET status='archived',updated_at=? WHERE test_id LIKE ?",
+                            (now, "botquiz_" + quiz_id + "_s%"),
+                        )
+            elif section in ("mini_quiz", "pyq"):
+                db.execute(
+                    "DELETE FROM practice_questions WHERE substr(question_id,1,?)=?",
+                    (len(section_prefix), section_prefix),
+                )
+                topic = (
+                    str(quiz.get("topic") or quiz.get("subject") or "Horticulture")[:80]
+                    if section == "mini_quiz"
+                    else ("PYQ · " + str(quiz.get("subject") or "Horticulture"))[:80]
+                )
+                exam = None
+                if section == "pyq":
+                    exam = str(quiz.get("exam") or "Previous Year Questions")[:40]
+                year_value = quiz.get("year")
+                year = int(year_value) if str(year_value or "").isdigit() and 1900 <= int(year_value) <= 2100 else None
+                for index, question in enumerate(raw_questions, 1):
+                    if not isinstance(question, dict):
+                        continue
+                    options = question.get("options") if isinstance(question.get("options"), list) else []
+                    correct = question.get("correct", question.get("answer", question.get("answer_key")))
+                    if isinstance(correct, str) and len(correct.strip()) == 1 and correct.strip().upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+                        correct = ord(correct.strip().upper()) - 65
+                    if isinstance(correct, list):
+                        valid_correct = all(isinstance(value, int) and not isinstance(value, bool) and 0 <= value < len(options) for value in correct)
+                    else:
+                        valid_correct = isinstance(correct, int) and not isinstance(correct, bool) and 0 <= correct < len(options)
+                    if not options or not valid_correct:
+                        continue
+                    item = dict(question)
+                    item.update({
+                        "question": str(question.get("question") or question.get("text") or ""),
+                        "options": options,
+                        "correct": correct,
+                        "explanation": str(question.get("explanation") or ""),
+                    })
+                    db.execute(
+                        "INSERT OR REPLACE INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",
+                        (section_prefix + str(index), topic, exam, year, "mcq", json.dumps(item, ensure_ascii=False), now, "premium", 1 if question.get("is_golden") else 0),
+                    )
+            else:
+                # Retire legacy Test Series rows so the new section-specific
+                # records cannot appear twice in the Mini App.
+                if section == "test_series":
+                    db.execute(
+                        "UPDATE mock_tests SET status='archived',updated_at=? WHERE test_id LIKE ?",
+                        (now, "botquiz_" + quiz_id + "_s%"),
+                    )
+                db.execute(
+                    "UPDATE mock_tests SET status='archived',updated_at=? WHERE substr(test_id,1,?)=?",
+                    (now, len(section_prefix), section_prefix),
+                )
+                subject = str(quiz.get("subject") or "General Horticulture")
+                category = subject if subject in ("Fruit Science", "Vegetable Science", "General Horticulture") else "General Horticulture"
+                chunks = [raw_questions[i:i + 50] for i in range(0, len(raw_questions), 50)]
+                marking_correct = float(quiz.get("mark_correct", 4) or 4)
+                marking_wrong = abs(float(quiz.get("mark_wrong", -1) or 0))
+                test_type = "test_series" if section == "test_series" else "full_mock"
+                for batch_number, chunk in enumerate(chunks, 1):
+                    mapped = []
+                    for index, question in enumerate(chunk):
+                        if not isinstance(question, dict):
+                            continue
+                        options = question.get("options") if isinstance(question.get("options"), list) else []
+                        correct = question.get("correct", question.get("answer", question.get("answer_key", 0)))
+                        if isinstance(correct, str) and len(correct.strip()) == 1 and correct.strip().upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+                            correct = ord(correct.strip().upper()) - 65
+                        if isinstance(correct, list):
+                            valid_correct = all(isinstance(value, int) and not isinstance(value, bool) and 0 <= value < len(options) for value in correct)
+                        else:
+                            valid_correct = isinstance(correct, int) and not isinstance(correct, bool) and 0 <= correct < len(options)
+                        if not options or not valid_correct:
+                            continue
+                        item = {
+                            "id": str(question.get("id") or index),
+                            "question": str(question.get("question") or question.get("text") or ""),
+                            "options": options,
+                            "correct": correct,
+                            "explanation": str(question.get("explanation") or ""),
+                        }
+                        for field in ("matching_rows", "list1_title", "list2_title", "sequence_items", "sequence_direction", "photo", "photo_url", "image_url", "image", "source_question_id", "tag"):
+                            if field in question:
+                                item[field] = question[field]
+                        mapped.append(item)
+                    if not mapped:
+                        continue
+                    title_base = str(quiz.get("topic") or quiz.get("subject") or "Horticulture")
+                    suffix = "Test Series" if section == "test_series" else "Mock Test"
+                    test_id = section_prefix + "s" + str(batch_number)
+                    test_data = {
+                        "title": f"{title_base} · {suffix} · Set {batch_number}",
+                        "questions": mapped,
+                        "duration_minutes": 120,
+                        "test_type": test_type,
+                        "series_category": category,
+                        "marking": {"correct": marking_correct, "incorrect": marking_wrong},
+                        "source_quiz_id": quiz_id,
+                        "source_section": section,
+                        "is_locked": False,
+                        "prime_only": True,
+                        "access_tier": "premium",
+                        "batch_number": batch_number,
+                    }
+                    db.execute(
+                        "INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(test_id) DO UPDATE SET status='published',data=excluded.data,updated_at=excluded.updated_at",
+                        (test_id, "published", json.dumps(test_data, ensure_ascii=False), now, now),
+                    )
+
+            current = set(quiz.get("miniapp_assignments", []))
+            if is_enabled:
+                current.add(section)
+            else:
+                current.discard(section)
+            quiz["miniapp_assignments"] = sorted(current)
+            db.execute(
+                "UPDATE quizzes SET data=? WHERE quiz_id=?",
+                (json.dumps(quiz, ensure_ascii=False), quiz_id),
+            )
+
+        needs_save = True
+        await query.answer(("Added to " if is_enabled else "Removed from ") + label)
+        query.data = f"miniappquiz|{quiz_id}"
+        await callback_handler(update, context)
+        return
+
     if data.startswith("miniappact|"):
         _,quiz_id,action=data.split("|",2); quiz=quizzes.get(quiz_id)
         if not quiz or (uid!=ADMIN_ID and str(quiz.get("owner"))!=str(uid)):
@@ -10747,10 +11138,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [InlineKeyboardButton("⏱️ Timer", callback_data=f"eq_menu_timer|{quiz_id}"), InlineKeyboardButton("📊 Marking", callback_data=f"eq_menu_mark|{quiz_id}")],
             [InlineKeyboardButton("🔀 Shuffle", callback_data=f"eq_menu_shuf|{quiz_id}"), InlineKeyboardButton("🔄 Mode", callback_data=f"eq_menu_mode|{quiz_id}")],
             [InlineKeyboardButton("🕤 Schedule", callback_data=f"eq_menu_sch|{quiz_id}"), InlineKeyboardButton("🗑️ Auto-Delete", callback_data=f"eq_menu_autodel|{quiz_id}")],
-            [InlineKeyboardButton("📱 Mini App Test Series", callback_data=f"miniappquiz|{quiz_id}")],
-            *([[InlineKeyboardButton("📚 Mini App Management", web_app=WebAppInfo(url=MINI_APP_URL))],
-               [InlineKeyboardButton("🤖 AI Question Studio", web_app=WebAppInfo(url=MINI_APP_URL))]]
-              if uid == ADMIN_ID and MINI_APP_URL.startswith("https://") else []),
+            [InlineKeyboardButton("📱 Mini App Sections", callback_data=f"miniappquiz|{quiz_id}")],
+
             [InlineKeyboardButton("🏁 End Message", callback_data=f"eq_menu_end|{quiz_id}")],
             [InlineKeyboardButton(
                 f"📄 Quiz Report: {'ON' if quiz.get('quiz_report_enabled', True) else 'OFF'}",
