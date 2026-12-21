@@ -7336,12 +7336,14 @@ async def send_automatic_question_bank(quiz, context, destination_chat_id, notif
     topic_clean = re.sub(r'\W+', '_', quiz.get("topic", "Questions"))[:32]
     filename = f"Horticulture_Master_Question_Bank_{topic_clean}.{extension}"
     output.name = filename
-    caption_title = "Quiz Report + Question Bank" if report_enabled else "Auto Question Bank"
+    caption_title = f"Question Bank ({output_format.upper()})"
+    report_note = "\\n📝 Quiz Report: shared in group" if report_enabled else ""
     caption = (
-        f"📚 *{caption_title}*\n\n"
-        f"👥 Total Participants: {int(total_participants)}\n"
-        f"📚 Category: *{escape_markdown(quiz.get('subject', 'Uncategorized'))}*\n"
-        f"🎯 Topic: *{escape_markdown(quiz.get('topic', 'General'))}*\n\n"
+        f"📚 *{caption_title}*\\n\\n"
+        f"👥 Total Participants: {int(total_participants)}\\n"
+        f"📚 Category: *{escape_markdown(quiz.get('subject', 'Uncategorized'))}*\\n"
+        f"🎯 Topic: *{escape_markdown(quiz.get('topic', 'General'))}*"
+        f"{report_note}\\n\\n"
         f"Conducted by *Horticulture Master Team*"
     )
     try:
