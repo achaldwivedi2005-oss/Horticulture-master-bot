@@ -4550,7 +4550,7 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         selected_group_id = str(st.get("group_id") or "").strip()
         st["mode"] = "done"
 
-        if target_num < 0:
+        if target_num < 0 or target_id in saved_groups or target_id in system_data.get("known_group_members", {}):
             cached = saved_groups.get(target_id, {})
             resolved = None
             try:
@@ -6214,6 +6214,35 @@ async def finish_group(sid, context):
         # notifications. Start DOCX generation in a worker thread while the
         # remaining post-quiz bookkeeping is completed.
         participant_registry = session.setdefault("participants", {})
+        if system_data.get("feat_channel_force", True):
+            pending_channel_checks = [
+                (str(participant_id), profile)
+                for participant_id, profile in participant_registry.items()
+                if isinstance(profile, dict)
+                and profile.get("channel_required") is True
+                and profile.get("channel_member") is None
+            ]
+            channel_check_semaphore = asyncio.Semaphore(8)
+
+            async def retry_channel_verification(participant_id, profile):
+                try:
+                    user_id = int(participant_id)
+                except (TypeError, ValueError):
+                    return
+                async with channel_check_semaphore:
+                    member_status = await channel_membership_status(context, user_id)
+                profile["channel_member"] = member_status
+                profile["eligibility"] = (
+                    "eligible" if member_status is True
+                    else "not_verified" if member_status is False
+                    else "verification_unavailable"
+                )
+
+            if pending_channel_checks:
+                await asyncio.gather(*[
+                    retry_channel_verification(participant_id, profile)
+                    for participant_id, profile in pending_channel_checks
+                ])
         ranking_by_uid = {}
         # Include every channel-verified participant, even if they did not answer
         # any question. Non-subscribers and unverifiable users stay unranked.
