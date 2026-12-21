@@ -1,6 +1,6 @@
 import unittest
 
-from live_quiz_reporting import build_live_quiz_ranking
+from live_quiz_reporting import build_live_quiz_ranking, normalize_word_report_branding
 
 
 class LiveQuizRankingTests(unittest.TestCase):
@@ -71,6 +71,38 @@ class LiveQuizRankingTests(unittest.TestCase):
         }
 
         self.assertEqual(build_live_quiz_ranking(players, participants), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class WordReportBrandingTests(unittest.TestCase):
+    def test_legacy_prime_branding_is_replaced(self):
+        settings = normalize_word_report_branding({
+            "title": "Horticulture Master Prime",
+            "header": "Horticulture Master Prime",
+            "footer": "Conducted by Horticulture Master Team",
+            "font": "Calibri",
+        })
+
+        self.assertEqual(settings["title"], "Horticulture Master")
+        self.assertEqual(settings["header"], "")
+        self.assertEqual(settings["footer"], "Conducted by Horticulture Master")
+        self.assertEqual(settings["font"], "Calibri")
+
+    def test_report_branding_never_contains_prime_or_star(self):
+        settings = normalize_word_report_branding({
+            "title": "Custom title ⭐ Horticulture Master Prime",
+            "header": "Horticulture Master Prime",
+            "footer": "Old credit ⭐",
+        })
+
+        self.assertNotIn("Prime", settings["title"])
+        self.assertNotIn("⭐", settings["title"])
+        self.assertEqual(settings["title"], "Horticulture Master")
+        self.assertEqual(settings["header"], "")
+        self.assertEqual(settings["footer"], "Conducted by Horticulture Master")
 
 
 if __name__ == "__main__":
