@@ -6009,7 +6009,7 @@ async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
             question=q,
             selected_index=selected,
             time_spent=time_spent,
-            mark_correct=session.get("mark_correct", quiz.get("mark_correct", 4) if 'quiz' in locals() else 4),
+            mark_correct=session.get("mark_correct", 4),
             mark_wrong=session.get("mark_wrong", -1),
             fast_threshold=SPEED_BONUS_TIME,
             speed_bonus_enabled=system_data.get("feat_speed_bonus", True),
