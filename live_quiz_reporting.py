@@ -231,3 +231,39 @@ def build_live_quiz_unauthenticated_rows(participant_registry, unauthenticated_p
 
     rows.sort(key=lambda row: (str(row.get("name", "")).casefold(), str(row.get("uid", ""))))
     return rows
+
+
+def build_whatsapp_qr_png(url, scale=4, quiet_zone=10):
+    """Generate a scannable PNG QR that encodes the exact WhatsApp invite URL."""
+    url = str(url or "").strip()
+    if not url:
+        raise ValueError("A WhatsApp group invite URL is required.")
+
+    from reportlab.graphics.barcode import qr
+    from reportlab.graphics.shapes import Drawing, Group
+    from reportlab.graphics import renderPDF
+    import fitz
+
+    widget = qr.QrCodeWidget(url)
+    x1, y1, x2, y2 = widget.getBounds()
+    qr_width = float(x2 - x1)
+    qr_height = float(y2 - y1)
+    padding = max(4, int(quiet_zone))
+
+    group = Group()
+    group.add(widget)
+    group.translate(padding, padding)
+    drawing = Drawing(qr_width + padding * 2, qr_height + padding * 2)
+    drawing.add(group)
+
+    pdf_data = renderPDF.drawToString(drawing)
+    pdf_doc = fitz.open(stream=pdf_data, filetype="pdf")
+    try:
+        page = pdf_doc[0]
+        pixmap = page.get_pixmap(
+            matrix=fitz.Matrix(float(scale), float(scale)),
+            alpha=False,
+        )
+        return pixmap.tobytes("png")
+    finally:
+        pdf_doc.close()
