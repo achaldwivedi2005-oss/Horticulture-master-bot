@@ -70,6 +70,7 @@ from live_quiz_reporting import (
     build_live_quiz_document_plan,
     build_live_quiz_unauthenticated_rows,
     build_whatsapp_qr_png,
+    build_official_platform_links,
     normalize_word_report_branding,
     promote_unauthenticated_player,
     record_unauthenticated_answer,
@@ -1413,17 +1414,28 @@ async def save_db_sync():
             logger.error("Database snapshot failed: %s", exc)
             return False
 
+def _force_remove_session_db_sync(sid):
+    conn = None
+    try:
+        conn = connect_database(DB_FILE, timeout=20.0)
+        c = conn.cursor()
+        c.execute("PRAGMA journal_mode=WAL;")
+        c.execute("DELETE FROM active_sessions WHERE sid = ?", (str(sid),))
+        conn.commit()
+    except Exception as e:
+        logger.error("Force DB Remove Error: %s", e)
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 async def force_remove_session_db(sid):
+    # Keep SQLite I/O off the Telegram bot's async event loop.
     async with db_lock:
-        try:
-            conn = connect_database(DB_FILE, timeout=20.0)
-            c = conn.cursor()
-            c.execute("PRAGMA journal_mode=WAL;")
-            c.execute("DELETE FROM active_sessions WHERE sid = ?", (str(sid),))
-            conn.commit()
-            conn.close()
-        except Exception as e:
-            logger.error(f"Force DB Remove Error: {e}")
+        await asyncio.to_thread(_force_remove_session_db_sync, sid)
 
 async def auto_save_loop():
     global needs_save
@@ -6224,9 +6236,8 @@ async def finish_group(sid, context):
         return
     session["running"] = False
     needs_save = True
-    report_task = None
     question_bank_task = None
-    await force_remove_session_db(sid)
+    finish_started_at = time.monotonic()
     try:
         task = session.get("timer_task")
         if task and task != asyncio.current_task():
@@ -6249,41 +6260,9 @@ async def finish_group(sid, context):
             system_data["quiz_days"].sort()
         valid_days = system_data["quiz_days"]
 
-        # Prepare the eligible, channel-verified ranking before rewards and
-        # notifications. Start DOCX generation in a worker thread while the
-        # remaining post-quiz bookkeeping is completed.
+        # Channel status is captured when each poll answer arrives. Avoid a
+        # second round of Telegram API checks here so the leaderboard is immediate.
         participant_registry = session.setdefault("participants", {})
-        if system_data.get("feat_channel_force", True):
-            pending_channel_checks = [
-                (str(participant_id), profile)
-                for participant_id, profile in participant_registry.items()
-                if isinstance(profile, dict)
-                and profile.get("channel_required") is True
-                and profile.get("channel_member") is None
-            ]
-            channel_check_semaphore = asyncio.Semaphore(8)
-
-            async def retry_channel_verification(participant_id, profile):
-                try:
-                    user_id = int(participant_id)
-                except (TypeError, ValueError):
-                    return
-                async with channel_check_semaphore:
-                    member_status = await channel_membership_status(context, user_id)
-                profile["channel_member"] = member_status
-                profile["eligibility"] = (
-                    "eligible" if member_status is True
-                    else "not_verified" if member_status is False
-                    else "verification_unavailable"
-                )
-                if member_status is True:
-                    promote_unauthenticated_player(session, participant_id)
-
-            if pending_channel_checks:
-                await asyncio.gather(*[
-                    retry_channel_verification(participant_id, profile)
-                    for participant_id, profile in pending_channel_checks
-                ])
         ranking = build_live_quiz_ranking(players, participant_registry)
         participant_count = len(ranking)
         unauthenticated_rows = build_live_quiz_unauthenticated_rows(
@@ -6322,6 +6301,51 @@ async def finish_group(sid, context):
             reply_markup=leaderboard_markup,
         )
 
+        leaderboard_sent = await send_with_retry(
+            context,
+            session["chat_id"],
+            text=leaderboard_text,
+            parse_mode="Markdown",
+            reply_markup=leaderboard_markup,
+        )
+        logger.info(
+            "LIVE_QUIZ_LEADERBOARD_SENT sid=%s elapsed=%.2fs participants=%s delivered=%s",
+            sid,
+            time.monotonic() - finish_started_at,
+            total_live_participants,
+            bool(leaderboard_sent),
+        )
+
+        # Cleanup cannot hold up the report or block the bot event loop.
+        asyncio.create_task(force_remove_session_db(sid))
+
+        channel_delivery_enabled = bool(system_data.get("feat_share_channel", True))
+        report_destination = session["chat_id"]
+        if delivery_plan["report_destination"] == "channel" and channel_delivery_enabled:
+            report_destination = CHANNEL_USERNAME
+
+        # Exact delivery order: final leaderboard, then the MS Word report.
+        if report_enabled:
+            logger.info("LIVE_QUIZ_REPORT_GENERATION_STARTED sid=%s destination=%s", sid, report_destination)
+            try:
+                report_sent = await create_word_report(
+                    session,
+                    quiz,
+                    ranking,
+                    context,
+                    unauthenticated_rows,
+                    include_question_bank=delivery_plan["include_question_bank_in_report"],
+                    destination_chat_id=report_destination,
+                )
+                logger.info(
+                    "LIVE_QUIZ_REPORT_DELIVERY_FINISHED sid=%s elapsed=%.2fs delivered=%s",
+                    sid,
+                    time.monotonic() - finish_started_at,
+                    bool(report_sent),
+                )
+            except Exception:
+                logger.exception("LIVE_QUIZ_REPORT_DELIVERY_CRASHED sid=%s", sid)
+
         guest_names = []
         ranked_ids = {str(x["uid"]) for x in ranking}
         for participant_id, item in participant_registry.items():
@@ -6332,24 +6356,6 @@ async def finish_group(sid, context):
         if guest_names:
             guest_lines = ["👤 *GUEST MEMBER*"] + [f"• {name}" for name in guest_names]
             await send_with_retry(context, session["chat_id"], text="\n".join(guest_lines), parse_mode="Markdown")
-
-        channel_delivery_enabled = bool(system_data.get("feat_share_channel", True))
-        report_destination = session["chat_id"]
-        if delivery_plan["report_destination"] == "channel" and channel_delivery_enabled:
-            report_destination = CHANNEL_USERNAME
-
-        if report_enabled:
-            report_task = asyncio.create_task(
-                create_word_report(
-                    session,
-                    quiz,
-                    ranking,
-                    context,
-                    unauthenticated_rows,
-                    include_question_bank=delivery_plan["include_question_bank_in_report"],
-                    destination_chat_id=report_destination,
-                )
-            )
 
         if delivery_plan["send_separate_question_bank"]:
             bank_destination = CHANNEL_USERNAME if channel_delivery_enabled else session["chat_id"]
@@ -6455,12 +6461,6 @@ async def finish_group(sid, context):
     except Exception as e:
         logger.error(f"Error during finish_group calculations: {e}")
 
-    # Deliver the full report immediately after the final leaderboard.
-    if report_task:
-        try:
-            await report_task
-        except Exception as e:
-            logger.error(f"Failed to deliver generated MS Word report: {e}")
     if question_bank_task:
         try:
             await question_bank_task
@@ -6787,8 +6787,6 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
         cell_sig.vertical_alignment = 1
         cell_sig.width = Inches(2.6)
         set_cell_background(cell_sig, "F0F5F1")
-        branding_file = get_document_asset_path("main_logo")
-
         cell_note = footer_table.rows[0].cells[2]
         set_cell_background(cell_note, "F0F5F1")
         p_note = cell_note.paragraphs[0]
@@ -6827,34 +6825,57 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
 
 
         doc.add_page_break()
-        # Final branding page: display the brand artwork and make the QR image
-        # itself the only WhatsApp hyperlink. Do not print a separate invite URL.
-        p_brand = doc.add_paragraph()
-        p_brand.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        if branding_file and os.path.isfile(branding_file):
-            try:
-                p_brand.add_run().add_picture(branding_file, width=Inches(3.8))
-            except Exception:
-                pass
-
-        whatsapp_url = (
-            document_url_for_target("word_report", "whatsapp")
-            or document_url_for_target("student_report_card", "whatsapp")
-            or WHATSAPP_LINK
+        # Final platform page: Team branding first, then three direct platform QRs.
+        team_branding_file = (
+            get_document_asset_path("report_branding")
+            or get_document_asset_path("verified_signature")
         )
-        try:
-            qr_stream = BytesIO(build_whatsapp_qr_png(whatsapp_url))
-            p_qr = doc.add_paragraph()
-            p_qr.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            add_hyperlinked_picture(p_qr, qr_stream, Inches(1.9), whatsapp_url)
-            p_caption = doc.add_paragraph()
-            p_caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            qr_caption = p_caption.add_run("Scan the QR code to join the WhatsApp Group")
-            qr_caption.bold = True
-            qr_caption.font.size = Pt(10)
-            qr_caption.font.color.rgb = RGBColor(0, 100, 0)
-        except Exception as qr_error:
-            logger.warning("Could not generate report WhatsApp QR: %s", qr_error)
+        if team_branding_file and os.path.isfile(team_branding_file):
+            p_brand = doc.add_paragraph()
+            p_brand.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            try:
+                # Match the opening main logo's 2-inch width.
+                p_brand.add_run().add_picture(team_branding_file, width=Inches(2.0))
+            except Exception as branding_error:
+                logger.warning("Could not add final-page Team branding image: %s", branding_error)
+
+        p_platform_title = doc.add_paragraph()
+        p_platform_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        platform_title_run = p_platform_title.add_run("JOIN OFFICIAL PLATFORM")
+        platform_title_run.bold = True
+        platform_title_run.font.size = Pt(18)
+        platform_title_run.font.color.rgb = RGBColor(0, 100, 0)
+
+        p_platform_note = doc.add_paragraph()
+        p_platform_note.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        platform_note_run = p_platform_note.add_run("Scan a QR code to join our official community.")
+        platform_note_run.font.size = Pt(9)
+
+        platform_links = build_official_platform_links(
+            document_url_for_target("word_report", "whatsapp") or WHATSAPP_LINK,
+            document_url_for_target("word_report", "group") or GROUP_LINK,
+            document_url_for_target("word_report", "channel") or CHANNEL_LINK,
+        )
+        platform_table = doc.add_table(rows=1, cols=len(platform_links))
+        platform_table.alignment = WD_TABLE_ALIGNMENT.CENTER
+        for column, platform in enumerate(platform_links):
+            cell = platform_table.rows[0].cells[column]
+            cell.vertical_alignment = 1
+            qr_paragraph = cell.paragraphs[0]
+            qr_paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            try:
+                qr_stream = BytesIO(build_whatsapp_qr_png(platform["url"]))
+                if not add_hyperlinked_picture(qr_paragraph, qr_stream, Inches(1.15), platform["url"]):
+                    qr_paragraph.add_run("QR unavailable")
+            except Exception as qr_error:
+                logger.warning("Could not generate %s report QR: %s", platform["label"], qr_error)
+                qr_paragraph.add_run("QR unavailable")
+            caption_paragraph = cell.add_paragraph()
+            caption_paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            caption_run = caption_paragraph.add_run(platform["label"])
+            caption_run.bold = True
+            caption_run.font.size = Pt(9)
+            caption_run.font.color.rgb = RGBColor(0, 100, 0)
         if report_cfg.get("watermark"):
             doc.add_paragraph(report_cfg["watermark"]).alignment = WD_ALIGN_PARAGRAPH.CENTER
         # Keep only the single approved credit at the bottom of report pages.
@@ -6987,7 +7008,7 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
     filename = f"Horticulture_Master_{topic_clean}.docx"
     output.name = filename
     report_title = "Quiz Report + Question Bank" if include_question_bank else "Quiz Report"
-    await send_with_retry(
+    delivered = await send_with_retry(
         context,
         target_chat_id,
         document=output,
@@ -7002,6 +7023,17 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
         parse_mode="Markdown",
         read_timeout=600, write_timeout=600, connect_timeout=120
     )
+    if not delivered:
+        logger.error("Live quiz Word report upload failed for quiz %s", quiz.get("topic", "Unknown"))
+        try:
+            await context.bot.send_message(
+                session["chat_id"],
+                "⚠️ MS Word report could not be delivered. Please check the bot logs or destination permissions.",
+            )
+        except Exception:
+            pass
+        return False
+    return True
 
 
 def watermark_pil_image(img_bytes):
