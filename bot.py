@@ -3447,7 +3447,13 @@ async def register_group(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if user.id != ADMIN_ID and not await is_group_admin(context, chat.id, user.id):
         await update.effective_message.reply_text("❌ Only group admins can register.")
         return
-    saved_groups[str(chat.id)] = {"title": chat.title or str(chat.id), "type": chat.type, "registered_by": user.id}
+    group_record = saved_groups.setdefault(str(chat.id), {})
+    group_record.update({
+        "title": chat.title or str(chat.id),
+        "type": chat.type,
+        "registered_by": user.id,
+    })
+    group_record.setdefault("bot_status", "active")
     needs_save = True
     await update.effective_message.reply_text(
         f"✅ Group Registered!\n\n📢 {escape_markdown(chat.title)}\n🆔 {chat.id}",
