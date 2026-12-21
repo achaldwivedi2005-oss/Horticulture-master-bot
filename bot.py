@@ -50,7 +50,7 @@ from threading import Thread, Lock, BoundedSemaphore
 from io import BytesIO
 from collections import deque
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatMemberUpdated, ChatMember, WebAppInfo, MenuButtonDefault, InputFile, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatMemberUpdated, ChatMember, ChatPermissions, WebAppInfo, MenuButtonDefault, InputFile, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.error import BadRequest, RetryAfter, Forbidden, NetworkError
 from telegram.ext import (
     Application, CommandHandler, MessageHandler, CallbackQueryHandler,
@@ -4643,14 +4643,46 @@ def track_known_group_member(chat, user, status="seen"):
 
 
 async def group_chat_member_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Track group join/leave updates that Telegram sends to the bot."""
+    """Track group membership and optionally challenge newly joined members."""
     change = update.chat_member
     if not change or change.chat.type not in ("group", "supergroup"):
         return
     member = change.new_chat_member
     user = getattr(member, "user", None)
-    if user:
-        track_known_group_member(change.chat, user, getattr(member, "status", "unknown"))
+    if not user:
+        return
+    new_status = getattr(member, "status", "unknown")
+    old_status = getattr(change.old_chat_member, "status", "left")
+    track_known_group_member(change.chat, user, new_status)
+    joined = new_status in ("member", "restricted") and old_status in ("left", "kicked", "banned")
+    if not joined or not system_data.get("security_new_member_verification", False):
+        return
+    if getattr(user, "is_bot", False) or user.id == ADMIN_ID:
+        return
+    first, second = random.randint(2, 8), random.randint(1, 9)
+    answer = first + second
+    gid = str(change.chat.id)
+    pending = context.bot_data.setdefault("security_join_challenges", {})
+    pending[f"{gid}:{user.id}"] = {"answer": answer, "created_at": int(time.time())}
+    try:
+        await context.bot.restrict_chat_member(
+            chat_id=change.chat.id, user_id=user.id,
+            permissions=ChatPermissions(can_send_messages=False),
+        )
+        choices = list({answer, answer + 1, max(0, answer - 1)})
+        random.shuffle(choices)
+        await context.bot.send_message(
+            change.chat.id,
+            f"👋 Welcome {user.mention_html()}!\n\nSolve {first} + {second} to unlock group messaging.",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton(str(choice), callback_data=f"security_join_verify|{gid}|{user.id}|{choice}")
+                for choice in choices
+            ]]),
+        )
+    except Exception:
+        pending.pop(f"{gid}:{user.id}", None)
+        logger.exception("New member verification could not start in group %s", gid)
 
 
 async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -9779,6 +9811,40 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.answer("New Member Verification " + ("ON" if enabled else "OFF"))
         query.data = "security_dashboard"
         await callback_handler(update, context)
+        return
+
+    if data.startswith("security_join_verify|"):
+        parts = data.split("|")
+        if len(parts) != 4: return
+        gid, target_uid, selected = parts[1], int(parts[2]), int(parts[3])
+        if query.from_user.id != target_uid:
+            await query.answer("This verification button belongs to another member.", show_alert=True)
+            return
+        pending = context.bot_data.setdefault("security_join_challenges", {})
+        key = f"{gid}:{target_uid}"
+        challenge = pending.get(key)
+        if not challenge or int(time.time()) - int(challenge.get("created_at", 0)) > 600:
+            pending.pop(key, None)
+            await query.answer("Verification expired. Please ask an admin for help.", show_alert=True)
+            return
+        if selected != int(challenge.get("answer", -1)):
+            await query.answer("Incorrect answer. Try again.", show_alert=True)
+            return
+        try:
+            await context.bot.restrict_chat_member(
+                chat_id=int(gid), user_id=target_uid,
+                permissions=ChatPermissions(
+                    can_send_messages=True, can_send_audios=True, can_send_documents=True,
+                    can_send_photos=True, can_send_videos=True, can_send_video_notes=True,
+                    can_send_voice_notes=True, can_send_polls=True, can_send_other_messages=True,
+                    can_add_web_page_previews=True,
+                ),
+            )
+            pending.pop(key, None)
+            await query.edit_message_text("✅ Verification complete. You can now send messages.")
+            await query.answer("Member verified.")
+        except Exception as exc:
+            await query.answer("Could not unrestrict member: " + exc.__class__.__name__, show_alert=True)
         return
 
     if data.startswith("security_progress_hide|"):
