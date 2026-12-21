@@ -4435,6 +4435,53 @@ async def prime_business_update_handler(update: Update, context: ContextTypes.DE
         logger.exception("PRIME_BUSINESS: form link send failed for student_id=%s", uid)
 
 
+def track_known_group_member(chat, user, status="seen"):
+    """Persist member names/IDs only for group members visible in bot updates."""
+    global needs_save
+    if not chat or chat.type not in ("group", "supergroup") or not user or getattr(user, "is_bot", False):
+        return
+    gid = str(chat.id)
+    uid = str(user.id)
+    now = int(time.time())
+    known_groups = system_data.setdefault("known_group_members", {})
+    members = known_groups.setdefault(gid, {})
+    previous = members.get(uid, {})
+    name = str(getattr(user, "full_name", "") or getattr(user, "first_name", "") or uid)
+    username = str(getattr(user, "username", "") or "")
+    changed = (
+        previous.get("name") != name
+        or previous.get("username", "") != username
+        or previous.get("status") != str(status)
+        or now - int(previous.get("last_seen", 0) or 0) >= 300
+    )
+    if changed:
+        members[uid] = {
+            "uid": uid, "name": name, "username": username,
+            "status": str(status), "last_seen": now,
+        }
+        if len(members) > 1000:
+            oldest = sorted(members, key=lambda key: int(members[key].get("last_seen", 0) or 0))
+            for old_uid in oldest[:len(members) - 1000]:
+                members.pop(old_uid, None)
+        needs_save = True
+    saved = saved_groups.setdefault(gid, {})
+    title = str(getattr(chat, "title", "") or saved.get("title") or gid)
+    if saved.get("title") != title or saved.get("type") != chat.type or saved.get("bot_status") != "active":
+        saved.update({"title": title, "type": chat.type, "bot_status": "active", "last_seen": now})
+        needs_save = True
+
+
+async def group_chat_member_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Track group join/leave updates that Telegram sends to the bot."""
+    change = update.chat_member
+    if not change or change.chat.type not in ("group", "supergroup"):
+        return
+    member = change.new_chat_member
+    user = getattr(member, "user", None)
+    if user:
+        track_known_group_member(change.chat, user, getattr(member, "status", "unknown"))
+
+
 async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global needs_save, system_data
     if not update.effective_user:
@@ -4444,6 +4491,8 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     message = update.effective_message
     track_msg(uid, message.message_id)
+    if message and message.chat and message.chat.type in ("group", "supergroup"):
+        track_known_group_member(message.chat, update.effective_user, "seen")
     pending_question_action = context.user_data.get("hm_question_report_action") if uid == ADMIN_ID else None
     if pending_question_action:
         incoming = str(message.text or "").strip()
@@ -4482,6 +4531,105 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     st = creation.get(uid)
     if not st:
+        return
+
+    if uid == ADMIN_ID and st.get("mode") == "wait_admin_group_id_lookup":
+        raw_id = str(message.text or "").strip()
+        try:
+            target_id = str(int(raw_id))
+        except (TypeError, ValueError):
+            await message.reply_text("Send a numeric Telegram group ID or user ID. Example: -1001234567890")
+            return
+        target_num = int(target_id)
+        selected_group_id = str(st.get("group_id") or "").strip()
+        st["mode"] = "done"
+
+        if target_num < 0:
+            cached = saved_groups.get(target_id, {})
+            resolved = None
+            try:
+                resolved = await context.bot.get_chat(target_num)
+            except Exception:
+                resolved = None
+            title = str(getattr(resolved, "title", "") or cached.get("title") or "")
+            chat_type = str(getattr(resolved, "type", "") or cached.get("type") or "group")
+            if title:
+                saved = saved_groups.setdefault(target_id, {})
+                saved.update({"title": title, "type": chat_type})
+                saved.setdefault("bot_status", "unknown")
+                needs_save = True
+                status = str(saved.get("bot_status", "unknown")).replace("_", " ").title()
+                await message.reply_text(
+                    f"✅ Group / Channel found\nName: {title}\nID: {target_id}\nType: {chat_type}\nBot status: {status}"
+                )
+            elif cached:
+                await message.reply_text(
+                    f"Group / Channel ID: {target_id}\nName: {cached.get('title') or 'Unknown'}\n"
+                    f"Type: {cached.get('type') or 'unknown'}\nBot status: {cached.get('bot_status') or 'unknown'}"
+                )
+            else:
+                await message.reply_text(
+                    f"ID: {target_id}\nName: Unknown\nTelegram did not return chat details and this ID is not in the bot's saved group history."
+                )
+            return
+
+        known_matches = []
+        known_groups = system_data.get("known_group_members", {})
+        for gid, members in known_groups.items():
+            profile = members.get(target_id) if isinstance(members, dict) else None
+            if profile:
+                group_name = saved_groups.get(str(gid), {}).get("title", str(gid))
+                known_matches.append((group_name, profile))
+        if selected_group_id:
+            try:
+                chat_member = await context.bot.get_chat_member(
+                    chat_id=int(selected_group_id), user_id=target_num
+                )
+                member_user = getattr(chat_member, "user", None)
+                if member_user:
+                    group_chat = None
+                    try:
+                        group_chat = await context.bot.get_chat(int(selected_group_id))
+                    except Exception:
+                        pass
+                    if group_chat:
+                        track_known_group_member(group_chat, member_user, getattr(chat_member, "status", "unknown"))
+                    name = str(getattr(member_user, "full_name", "") or target_id)
+                    username = str(getattr(member_user, "username", "") or "")
+                    await message.reply_text(
+                        f"✅ Member found in {getattr(group_chat, 'title', None) or selected_group_id}\n"
+                        f"Name: {name}\nID: {target_id}\nUsername: @{username if username else 'not available'}\n"
+                        f"Status: {getattr(chat_member, 'status', 'unknown')}"
+                    )
+                    return
+            except Exception:
+                pass
+
+        user_record = users_data.get(target_id, {})
+        if user_record.get("name"):
+            username = str(user_record.get("username") or "")
+            lines = [
+                "✅ User found in the bot's records",
+                f"Name: {user_record.get('name')}",
+                f"ID: {target_id}",
+                f"Username: @{username}" if username else "Username: not available",
+            ]
+            if known_matches:
+                lines.append("Seen in groups: " + ", ".join(dict.fromkeys(x[0] for x in known_matches)))
+            await message.reply_text("\n".join(lines))
+        elif known_matches:
+            group_name, profile = known_matches[0]
+            username = str(profile.get("username") or "")
+            await message.reply_text(
+                f"✅ Tracked group member\nName: {profile.get('name') or 'Unknown'}\nID: {target_id}\n"
+                f"Username: @{username if username else 'not available'}\nGroup: {group_name}\n"
+                f"Status: {profile.get('status', 'unknown')}"
+            )
+        else:
+            await message.reply_text(
+                f"No saved name was found for user ID {target_id}.\n"
+                "The bot can resolve names only for people it has seen in group updates/messages or in a prior bot interaction."
+            )
         return
 
     if uid == ADMIN_ID and st.get("mode") == "wait_split_input":
@@ -6046,16 +6194,54 @@ async def finish_group(sid, context):
         # Prepare the complete ranking and participant roster before the
         # per-user reward/notification loop. Start DOCX generation in a worker
         # thread now so it runs while post-quiz bookkeeping is completed.
-        ranking = [{
-            "uid": uid, "name": p["name"], "score": p["score"],
-            "correct": p.get("correct", 0), "wrong": p.get("wrong", 0),
-            "fast": p.get("fast_count", 0), "time": p.get("time_taken", 0.0)
-        } for uid, p in players.items()]
-        ranking.sort(key=lambda x: (-x["score"], x["time"]))
         participant_registry = session.setdefault("participants", {})
-        for participant in ranking:
-            participant_registry.setdefault(str(participant["uid"]), {"name": participant["name"]})
-        participant_count = len(participant_registry) or len(ranking)
+        ranking_by_uid = {
+            str(uid): {
+                "uid": str(uid), "name": p.get("name", "Unknown"),
+                "score": float(p.get("score", 0) or 0),
+                "correct": int(p.get("correct", 0) or 0),
+                "wrong": int(p.get("wrong", 0) or 0),
+                "fast": int(p.get("fast_count", 0) or 0),
+                "time": float(p.get("time_taken", 0.0) or 0),
+            }
+            for uid, p in players.items()
+        }
+        # Include every channel-verified participant, even if they did not answer
+        # any question. Non-subscribers and unverifiable users stay unranked.
+        for participant_id, profile in participant_registry.items():
+            participant_id = str(participant_id)
+            if not isinstance(profile, dict):
+                profile = {"name": str(profile or "")}
+            participant_name = str(profile.get("name") or "").strip()
+            if not participant_name:
+                continue
+            channel_required = profile.get("channel_required")
+            if channel_required is True:
+                eligible = (
+                    profile.get("channel_member") is True
+                    or profile.get("eligibility") == "eligible"
+                )
+            elif channel_required is False:
+                eligible = True
+            else:
+                # Preserve already-scored players in older/interrupted sessions.
+                eligible = participant_id in ranking_by_uid
+            if not eligible:
+                continue
+            row = ranking_by_uid.setdefault(participant_id, {
+                "uid": participant_id, "name": participant_name,
+                "score": 0.0, "correct": 0, "wrong": 0, "fast": 0, "time": 0.0,
+            })
+            row["uid"] = participant_id
+            row["name"] = participant_name
+            row.setdefault("score", 0.0)
+            row.setdefault("correct", 0)
+            row.setdefault("wrong", 0)
+            row.setdefault("fast", 0)
+            row.setdefault("time", 0.0)
+        ranking = list(ranking_by_uid.values())
+        ranking.sort(key=lambda x: (-float(x.get("score", 0) or 0), float(x.get("time", 0) or 0)))
+        participant_count = len(ranking)
         if system_data.get("feat_ms_word_reports", True) and quiz.get("quiz_report_enabled", True):
             report_task = asyncio.create_task(create_word_report(session, quiz, ranking, context))
         if quiz.get("question_bank_enabled", False):
@@ -6320,40 +6506,6 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
         return None
     try:
         doc = Document()
-        participant_records = {}
-        if isinstance(participants, dict):
-            for participant_id, participant in participants.items():
-                profile = participant if isinstance(participant, dict) else {"name": participant}
-                name = str(profile.get("name") or "").strip()
-                if name:
-                    participant_records[str(participant_id)] = {
-                        "name": name,
-                        "username": str(profile.get("username") or ""),
-                        "eligibility": str(profile.get("eligibility") or ""),
-                        "channel_required": profile.get("channel_required"),
-                        "channel_member": profile.get("channel_member"),
-                    }
-        elif isinstance(participants, list):
-            for index, participant in enumerate(participants):
-                profile = participant if isinstance(participant, dict) else {"name": participant}
-                name = str(profile.get("name") or "").strip()
-                if name:
-                    participant_records[str(index)] = {
-                        "name": name,
-                        "username": str(profile.get("username") or ""),
-                        "eligibility": str(profile.get("eligibility") or ""),
-                        "channel_required": profile.get("channel_required"),
-                        "channel_member": profile.get("channel_member"),
-                    }
-        for player in ranking:
-            player_id = str(player.get("uid", ""))
-            player_name = str(player.get("name", "")).strip()
-            if player_name and player_id not in participant_records:
-                participant_records[player_id or f"rank-{len(participant_records)}"] = {
-                    "name": player_name, "username": "", "eligibility": "eligible",
-                    "channel_required": None, "channel_member": None,
-                }
-        participant_names = [item["name"] for item in participant_records.values()]
         document_cfg = get_document_settings()
         report_cfg = document_cfg["types"]["word_report"]
         student_cfg = document_cfg["types"]["student_report_card"]
@@ -6416,7 +6568,7 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
             ("Timer / Q", f"{quiz.get('timer', 30)} Seconds", "Date", current_date),
             ("Time", current_time, "Marking Correct", f"+{quiz.get('mark_correct', 4):g}"),
             ("Marking Wrong", f"{quiz.get('mark_wrong', -1):g}", "Speed Bonus", f"≤ {SPEED_BONUS_TIME}s"),
-            ("Participants", str(len(participant_names) or len(ranking)), "", "")
+            ("Participants", str(len(ranking)), "", "")
         ]
         for i, row_data in enumerate(m_data):
             row = meta_table.rows[i]
@@ -6426,44 +6578,6 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
             r2 = row.cells[2].paragraphs[0].add_run(row_data[2] + " :" if row_data[2] else "")
             r2.bold = True
             row.cells[3].paragraphs[0].add_run(str(row_data[3]))
-
-        if participant_names:
-            doc.add_paragraph()
-            roster_heading = doc.add_paragraph()
-            roster_heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            roster_title = roster_heading.add_run("PARTICIPANT ROSTER")
-            roster_title.bold = True
-            roster_title.font.size = Pt(11)
-            roster_title.font.color.rgb = RGBColor(0, 100, 0)
-            roster_table = doc.add_table(rows=1, cols=3)
-            roster_headers = ["Participant", "Telegram Username", "Channel Verification"]
-            for column, label in enumerate(roster_headers):
-                header_cell = roster_table.rows[0].cells[column]
-                header_cell.text = label
-                set_cell_background(header_cell, "DCEBDD")
-                for run in header_cell.paragraphs[0].runs:
-                    run.bold = True
-                    run.font.size = Pt(8)
-            for index, (participant_id, profile) in enumerate(participant_records.items(), 1):
-                cells = roster_table.add_row().cells
-                username = str(profile.get("username") or "").strip()
-                eligibility = profile.get("eligibility")
-                if eligibility == "not_verified":
-                    verification = "Not subscribed to the official channel — not ranked"
-                elif eligibility == "verification_unavailable":
-                    verification = "Channel membership could not be verified — not ranked"
-                elif profile.get("channel_required") is False:
-                    verification = "Channel requirement OFF — eligible"
-                elif eligibility == "eligible":
-                    verification = "Subscribed to the official channel — verified"
-                else:
-                    verification = "Verification not recorded"
-                values = [f"{index}. {profile['name']}", ("@" + username.lstrip("@")) if username else "Not available", verification]
-                for cell, value in zip(cells, values):
-                    cell.text = value
-                    for paragraph in cell.paragraphs:
-                        for run in paragraph.runs:
-                            run.font.size = Pt(8)
 
         doc.add_paragraph()
 
@@ -6704,7 +6818,7 @@ async def create_word_report(session, quiz, ranking, context):
         filename=filename,
         caption=(
             f"📄 *Horticulture Master Prime — Full Report*\n\n"
-            f"👥 Participants: {len(participant_roster) or len(ranking)}\n"
+            f"👥 Participants: {len(ranking)}\n"
             f"🏆 Complete Leaderboard + Marking + Time included\n\n"
             f"Conducted by *Horticulture Master Team*"
         ),
@@ -9162,7 +9276,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [InlineKeyboardButton("📝 Set Channel Welcome", callback_data="admin_set_cwelcome")],
             [InlineKeyboardButton("🏆 Default Leaderboard Mode", callback_data="admin_lb_mode")],
             [InlineKeyboardButton("📊 Full Stats", callback_data="admin_full_stats")],
-            [InlineKeyboardButton("📢 Active Groups / Channels", callback_data="admin_active_groups")],
+            [InlineKeyboardButton("📢 Tracked Groups / Channels", callback_data="admin_active_groups")],
+            [InlineKeyboardButton("🆔 Group & Member ID Lookup", callback_data="admin_group_id_lookup")],
             [InlineKeyboardButton("💬 Message a User", callback_data="admin_msg_user")],
             [InlineKeyboardButton("🔙 Main Menu", callback_data="mainmenu")]
         ]
@@ -9397,15 +9512,123 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]]))
         return
 
+    if data == "admin_group_id_lookup":
+        if uid != ADMIN_ID:
+            return
+        if not saved_groups:
+            text = (
+                "🆔 *GROUP & MEMBER ID LOOKUP*\n\n"
+                "No groups are saved yet. When the bot is added to a group, its ID and title will be saved automatically. "
+                "You can also use /register inside a group.\n\n"
+                "Choose Search ID to look up a numeric Telegram ID."
+            )
+            buttons = [[InlineKeyboardButton("🔎 Search Group / User ID", callback_data="admin_group_id_search")]]
+        else:
+            lines = ["🆔 *KNOWN GROUP / CHANNEL IDS*", ""]
+            buttons = []
+            ordered_groups = sorted(
+                saved_groups.items(),
+                key=lambda item: str(item[1].get("title", item[0])).lower()
+            )
+            for index, (gid, info) in enumerate(ordered_groups, 1):
+                title = str(info.get("title") or "Unknown")
+                status = str(info.get("bot_status") or "registered")
+                lines.append(f"{index}. {escape_markdown(title)} — {gid} — {escape_markdown(status)}")
+                if len(buttons) < 25:
+                    buttons.append([InlineKeyboardButton(
+                        f"👥 {title[:34]} · {status[:10]}",
+                        callback_data=f"admin_group_members|{gid}"
+                    )])
+            lines.extend(["", "Choose a group to view tracked member IDs, or search a group/user ID."])
+            text = "\n".join(lines)
+            if len(text) > 3800:
+                text = text[:3700] + "\n… list shortened; use Search ID for exact lookup."
+            buttons.append([InlineKeyboardButton("🔎 Search Group / User ID", callback_data="admin_group_id_search")])
+        buttons.append([InlineKeyboardButton("🔙 Admin Control", callback_data="admin_control")])
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("admin_group_members|"):
+        if uid != ADMIN_ID:
+            return
+        gid = data.split("|", 1)[1]
+        info = saved_groups.get(gid, {})
+        title = str(info.get("title") or "Unknown")
+        status = str(info.get("bot_status") or "registered")
+        members = system_data.get("known_group_members", {}).get(gid, {})
+        lines = [
+            "👥 *GROUP DETAILS*",
+            f"Name: {escape_markdown(title)}",
+            f"Group ID: {gid}",
+            f"Type: {escape_markdown(str(info.get('type') or 'unknown'))}",
+            f"Bot status: {escape_markdown(status)}",
+            f"Tracked members: {len(members) if isinstance(members, dict) else 0}",
+            "",
+            "*Known member IDs:*",
+        ]
+        if isinstance(members, dict) and members:
+            ordered_members = sorted(members.items(), key=lambda item: str(item[1].get("name", "")).lower())
+            for index, (member_id, profile) in enumerate(ordered_members[:35], 1):
+                member_name = escape_markdown(str(profile.get("name") or "Unknown"))
+                member_status = escape_markdown(str(profile.get("status") or "seen"))
+                lines.append(f"{index}. {member_name} — {member_id} ({member_status})")
+            if len(ordered_members) > 35:
+                lines.append(f"… and {len(ordered_members) - 35} more tracked members.")
+        else:
+            lines.append("No members have been tracked in this group yet.")
+        lines.extend([
+            "",
+            "Telegram does not let bots download the complete existing member list. This list contains people the bot has seen in group messages or membership updates."
+        ])
+        text = "\n".join(lines)
+        if len(text) > 3900:
+            text = text[:3750] + "\n… list shortened."
+        buttons = [
+            [InlineKeyboardButton("🔎 Search Member ID in This Group", callback_data=f"admin_group_member_search|{gid}")],
+            [InlineKeyboardButton("🔙 Group ID List", callback_data="admin_group_id_lookup")],
+        ]
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data == "admin_group_id_search":
+        if uid != ADMIN_ID:
+            return
+        creation[uid] = {"mode": "wait_admin_group_id_lookup", "group_id": ""}
+        await query.edit_message_text(
+            "🔎 *Search Telegram ID*\n\n"
+            "Send a Group / Channel ID (usually starts with -100) or a User ID.\n"
+            "The bot will look up the saved group name or known user name.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Group ID List", callback_data="admin_group_id_lookup")]])
+        )
+        return
+
+    if data.startswith("admin_group_member_search|"):
+        if uid != ADMIN_ID:
+            return
+        gid = data.split("|", 1)[1]
+        creation[uid] = {"mode": "wait_admin_group_id_lookup", "group_id": gid}
+        await query.edit_message_text(
+            f"🔎 *Search Member ID*\n\nSend the Telegram User ID to check in {escape_markdown(saved_groups.get(gid, {}).get('title') or gid)}.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Group Details", callback_data=f"admin_group_members|{gid}")]])
+        )
+        return
+
     if data == "admin_active_groups":
         if uid != ADMIN_ID:
             return
-        text = "📢 *ACTIVE REGISTERED GROUPS / CHANNELS*\n\n"
+        text = "📢 *TRACKED GROUPS / CHANNELS*\n\n"
         if not saved_groups:
-            text += "None yet. Users can /register in groups."
+            text += "None yet. The bot saves group IDs when it is added, or use /register in a group."
         else:
             for i, (gid, info) in enumerate(saved_groups.items(), 1):
-                text += f"{i}. {escape_markdown(info.get('title', gid))}\n   🆔 `{gid}`\n"
+                status = str(info.get("bot_status") or "registered")
+                text += (
+                    f"{i}. {escape_markdown(info.get('title', gid))}\n"
+                    f"   🆔 `{gid}`\n"
+                    f"   🤖 Bot: {escape_markdown(status)} · Type: {escape_markdown(str(info.get('type') or 'unknown'))}\n"
+                )
         await query.edit_message_text(text, parse_mode="Markdown",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Admin", callback_data="admin_control")]]))
         return
@@ -10612,28 +10835,47 @@ async def error_handler(update, context):
 # =========================================================
 
 async def my_chat_member_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """When bot is added / removed from a group or channel."""
+    """Track bot additions/removals and preserve the last-known chat title and ID."""
+    global needs_save
     result: ChatMemberUpdated = update.my_chat_member
     if not result:
         return
     chat = result.chat
     old = result.old_chat_member
     new = result.new_chat_member
-    # Bot was added
+    gid = str(chat.id)
+    saved = saved_groups.setdefault(gid, {})
+    title = str(chat.title or saved.get("title") or "")
+    if not title or title == "Unknown":
+        try:
+            refreshed = await context.bot.get_chat(chat.id)
+            title = str(getattr(refreshed, "title", "") or title)
+        except Exception:
+            pass
+    title = title or "Unknown"
+    actor = result.from_user
+    actor_name = str(getattr(actor, "full_name", "") or "Unknown")
+    actor_id = str(getattr(actor, "id", "") or "")
+    status_time = int(time.time())
     if new.status in (ChatMember.MEMBER, ChatMember.ADMINISTRATOR) and old.status in (ChatMember.LEFT, ChatMember.BANNED):
+        saved.update({
+            "title": title, "type": chat.type, "bot_status": "active",
+            "last_bot_status_at": status_time, "added_by": actor_id,
+            "added_by_name": actor_name,
+        })
+        needs_save = True
         try:
             await context.bot.send_message(
                 ADMIN_ID,
                 f"🔔 *BOT ADDED TO {'CHANNEL' if chat.type == 'channel' else 'GROUP'}*\n\n"
-                f"📢 Title: {escape_markdown(chat.title or 'Unknown')}\n"
+                f"📢 Title: {escape_markdown(title)}\n"
                 f"🆔 Chat ID: `{chat.id}`\n"
                 f"👤 Type: {chat.type}\n"
-                f"👤 Added by: {result.from_user.full_name} (`{result.from_user.id}`)",
+                f"👤 Added by: {escape_markdown(actor_name)} (`{actor_id}`)",
                 parse_mode="Markdown"
             )
         except Exception:
             pass
-        # Optional welcome
         if system_data.get("feat_group_welcome", True) and chat.type in ("group", "supergroup"):
             try:
                 await context.bot.send_message(chat.id, system_data.get("group_welcome_text", "Welcome!"))
@@ -10645,13 +10887,21 @@ async def my_chat_member_handler(update: Update, context: ContextTypes.DEFAULT_T
                 await context.bot.send_message(chat.id, system_data["channel_welcome_text"])
             except Exception:
                 pass
-    # Bot was removed
     elif new.status in (ChatMember.LEFT, ChatMember.BANNED) and old.status in (ChatMember.MEMBER, ChatMember.ADMINISTRATOR):
+        saved.update({
+            "title": title, "type": chat.type, "bot_status": "removed",
+            "last_bot_status_at": status_time, "removed_by": actor_id,
+            "removed_by_name": actor_name,
+        })
+        needs_save = True
         try:
             await context.bot.send_message(
                 ADMIN_ID,
                 f"⚠️ *BOT REMOVED FROM {'CHANNEL' if chat.type == 'channel' else 'GROUP'}*\n\n"
-                f"📢 {escape_markdown(chat.title or 'Unknown')}\n🆔 `{chat.id}`",
+                f"📢 {escape_markdown(title)}\n"
+                f"🆔 Chat ID: `{chat.id}`\n"
+                f"👤 Action by: {escape_markdown(actor_name)} (`{actor_id}`)\n\n"
+                f"Use *Admin Control → Group & Member ID Lookup* to search this ID.",
                 parse_mode="Markdown"
             )
         except Exception:
@@ -13732,6 +13982,7 @@ def main():
     app.add_handler(MessageHandler(filters.Document.ALL, security_scan_handler), group=1)
     app.add_handler(TypeHandler(Update, prime_business_update_handler), group=2)
     app.add_handler(ChatMemberHandler(my_chat_member_handler, ChatMemberHandler.MY_CHAT_MEMBER))
+    app.add_handler(ChatMemberHandler(group_chat_member_handler, ChatMemberHandler.CHAT_MEMBER))
     from telegram.ext import PreCheckoutQueryHandler
     app.add_handler(PreCheckoutQueryHandler(precheckout_handler))
     app.add_error_handler(error_handler)
