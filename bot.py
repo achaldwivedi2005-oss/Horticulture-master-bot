@@ -65,7 +65,13 @@ from question_studio import (
     BulkQuestionEditError, prepare_bulk_question_updates,
 )
 from jitendra_series_seed import seed_jitendra_series
-from live_quiz_reporting import build_live_quiz_ranking, normalize_word_report_branding
+from live_quiz_reporting import (
+    build_live_quiz_ranking,
+    build_live_quiz_unauthenticated_rows,
+    normalize_word_report_branding,
+    promote_unauthenticated_player,
+    record_unauthenticated_answer,
+)
 
 # =========================================================
 # 📦 EXTERNAL DEPENDENCIES
@@ -5962,35 +5968,61 @@ async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
         participant_entry["eligibility"] = "eligible"
     needs_save = True
 
-    # Channel-force ON: a non-member stays in the participant roster but is not ranked.
-    # Channel-force OFF: everyone can be ranked normally.
-    if system_data.get("feat_channel_force", True):
-        if not participant_entry.get("channel_member"):
-            if not participant_entry.get("channel_notice_sent"):
-                try:
-                    if participant_entry.get("eligibility") == "verification_unavailable":
-                        notice = (
-                            "⚠️ *Channel verification is temporarily unavailable.*\n\n"
-                            "Your score will not be ranked until membership can be verified. "
-                            "Please contact the admin; the bot may need channel admin access."
-                        )
-                    else:
-                        notice = (
-                            "⚠️ *Please join our official channel to qualify for the leaderboard.*\n\n"
-                            f"📢 {CHANNEL_LINK}\n\n"
-                            "Your name will remain in the participant report, but your score will be excluded until channel membership is verified."
-                        )
-                    await context.bot.send_message(
-                        uid,
-                        notice + "\n\n*Horticulture Master Prime* ⭐",
-                        parse_mode="Markdown",
-                        disable_web_page_preview=True
+    # Unsubscribed / unverifiable users still get their answers scored into a
+    # report-only record. They do not enter the authenticated leaderboard and do
+    # not receive XP, coins, referrals or personal quiz-history rewards.
+    if system_data.get("feat_channel_force", True) and not participant_entry.get("channel_member"):
+        if not participant_entry.get("channel_notice_sent"):
+            try:
+                if participant_entry.get("eligibility") == "verification_unavailable":
+                    notice = (
+                        "⚠️ *Channel verification is temporarily unavailable.*\n\n"
+                        "Your answers will be recorded in the unauthenticated report section. "
+                        "Your leaderboard eligibility will be checked again when the quiz ends."
                     )
-                except Exception:
-                    pass
-                participant_entry["channel_notice_sent"] = True
-                needs_save = True
-            return
+                else:
+                    notice = (
+                        "⚠️ *Please join our official channel to qualify for the leaderboard.*\n\n"
+                        f"📢 {CHANNEL_LINK}\n\n"
+                        "Your answers will be recorded in the unauthenticated section, not the ranked leaderboard."
+                    )
+                await context.bot.send_message(
+                    uid,
+                    notice,
+                    parse_mode="Markdown",
+                    disable_web_page_preview=True
+                )
+            except Exception:
+                pass
+            participant_entry["channel_notice_sent"] = True
+            needs_save = True
+
+        q = session["questions"][idx]
+        selected = answer.option_ids[0] if answer.option_ids else -1
+        time_spent = time.time() - session.get("question_start", time.time())
+        recorded = record_unauthenticated_answer(
+            session=session,
+            poll_id=answer.poll_id,
+            user_id=uid,
+            user_name=answer.user.full_name,
+            question_index=idx,
+            question=q,
+            selected_index=selected,
+            time_spent=time_spent,
+            mark_correct=session.get("mark_correct", quiz.get("mark_correct", 4) if 'quiz' in locals() else 4),
+            mark_wrong=session.get("mark_wrong", -1),
+            fast_threshold=SPEED_BONUS_TIME,
+            speed_bonus_enabled=system_data.get("feat_speed_bonus", True),
+        )
+        if recorded:
+            needs_save = True
+            await send_effect(context, session["chat_id"], "correct" if selected == int(q.get("correct", 0)) else "wrong")
+        return
+
+    # If a participant subscribes during the quiz, preserve earlier answers and
+    # move their report-only metrics into their authenticated player record.
+    promote_unauthenticated_player(session, uid)
+
     # Live quiz participation is free for every user; Prime is not required.
     q = session["questions"][idx]
     quiz = quizzes.get(session["quiz_id"], {})
@@ -6239,6 +6271,8 @@ async def finish_group(sid, context):
                     else "not_verified" if member_status is False
                     else "verification_unavailable"
                 )
+                if member_status is True:
+                    promote_unauthenticated_player(session, participant_id)
 
             if pending_channel_checks:
                 await asyncio.gather(*[
@@ -6247,8 +6281,15 @@ async def finish_group(sid, context):
                 ])
         ranking = build_live_quiz_ranking(players, participant_registry)
         participant_count = len(ranking)
+        unauthenticated_rows = build_live_quiz_unauthenticated_rows(
+            participant_registry,
+            session.get("unauthenticated_players", {}),
+            players,
+        )
         if system_data.get("feat_ms_word_reports", True) and quiz.get("quiz_report_enabled", True):
-            report_task = asyncio.create_task(create_word_report(session, quiz, ranking, context))
+            report_task = asyncio.create_task(
+                create_word_report(session, quiz, ranking, context, unauthenticated_rows)
+            )
         if quiz.get("question_bank_enabled", False):
             question_bank_task = asyncio.create_task(generate_word_doc(quiz, context, session["chat_id"]))
 
@@ -6797,10 +6838,15 @@ def sync_create_student_report_card(uid):
         logger.error("Student report card generation failed: %s", exc)
         return None
 
-async def create_word_report(session, quiz, ranking, context):
+async def create_word_report(session, quiz, ranking, context, unauthenticated=None):
     participant_roster = session.get("participants", {})
     output = await asyncio.to_thread(
-        sync_create_word_report, quiz, session["questions"], ranking, participant_roster
+        sync_create_word_report,
+        quiz,
+        session["questions"],
+        ranking,
+        participant_roster,
+        unauthenticated or [],
     )
     if not output:
         try:
@@ -6818,8 +6864,9 @@ async def create_word_report(session, quiz, ranking, context):
         filename=filename,
         caption=(
             f"📄 *Horticulture Master — Full Report*\n\n"
-            f"👥 Participants: {len(ranking)}\n"
-            f"🏆 Complete Leaderboard + Marking + Time included\n\n"
+            f"👥 Total Participants: {len(ranking) + len(unauthenticated or [])}\n"
+            f"✅ Authenticated: {len(ranking)} · ⚠️ Unauthenticated: {len(unauthenticated or [])}\n"
+            f"🏆 Complete Score + Correct + Wrong + Fast + Time + Percent included\n\n"
             f"Conducted by *Horticulture Master*"
         ),
         parse_mode="Markdown",
