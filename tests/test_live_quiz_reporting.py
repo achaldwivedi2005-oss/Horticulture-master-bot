@@ -247,11 +247,13 @@ class WhatsAppQrTests(unittest.TestCase):
     def test_qr_png_is_generated_from_the_group_invite_url(self):
         png = build_whatsapp_qr_png("https://chat.whatsapp.com/test-invite")
 
-        self.assertTrue(png.startswith(b"\\x89PNG\\r\\n\\x1a\\n"))
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertGreater(len(png), 1000)
 
     def test_qr_generation_rejects_empty_url(self):
         with self.assertRaises(ValueError):
             build_whatsapp_qr_png("")
-\n\nif __name__ == "__main__":
+
+
+if __name__ == "__main__":
     unittest.main()
