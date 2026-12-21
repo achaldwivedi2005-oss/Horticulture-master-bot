@@ -4574,6 +4574,12 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         known_matches = []
+        actor_matches = []
+        for known_gid, group_info in saved_groups.items():
+            if str(group_info.get("removed_by") or "") == target_id:
+                actor_matches.append((group_info.get("title") or known_gid, group_info.get("removed_by_name") or "Unknown", "removed bot"))
+            if str(group_info.get("added_by") or "") == target_id:
+                actor_matches.append((group_info.get("title") or known_gid, group_info.get("added_by_name") or "Unknown", "added bot"))
         known_groups = system_data.get("known_group_members", {})
         for gid, members in known_groups.items():
             profile = members.get(target_id) if isinstance(members, dict) else None
@@ -4616,6 +4622,13 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ]
             if known_matches:
                 lines.append("Seen in groups: " + ", ".join(dict.fromkeys(x[0] for x in known_matches)))
+            if actor_matches:
+                lines.append("Group actions: " + "; ".join(f"{name} ({group_name}: {action})" for group_name, name, action in actor_matches))
+            await message.reply_text("\n".join(lines))
+        elif actor_matches:
+            lines = [f"✅ User ID found in group activity", f"ID: {target_id}"]
+            for group_name, name, action in actor_matches[:10]:
+                lines.append(f"{name} — {action} in {group_name}")
             await message.reply_text("\n".join(lines))
         elif known_matches:
             group_name, profile = known_matches[0]
@@ -6195,17 +6208,7 @@ async def finish_group(sid, context):
         # per-user reward/notification loop. Start DOCX generation in a worker
         # thread now so it runs while post-quiz bookkeeping is completed.
         participant_registry = session.setdefault("participants", {})
-        ranking_by_uid = {
-            str(uid): {
-                "uid": str(uid), "name": p.get("name", "Unknown"),
-                "score": float(p.get("score", 0) or 0),
-                "correct": int(p.get("correct", 0) or 0),
-                "wrong": int(p.get("wrong", 0) or 0),
-                "fast": int(p.get("fast_count", 0) or 0),
-                "time": float(p.get("time_taken", 0.0) or 0),
-            }
-            for uid, p in players.items()
-        }
+        ranking_by_uid = {}
         # Include every channel-verified participant, even if they did not answer
         # any question. Non-subscribers and unverifiable users stay unranked.
         for participant_id, profile in participant_registry.items():
@@ -6228,17 +6231,30 @@ async def finish_group(sid, context):
                 eligible = participant_id in ranking_by_uid
             if not eligible:
                 continue
-            row = ranking_by_uid.setdefault(participant_id, {
-                "uid": participant_id, "name": participant_name,
-                "score": 0.0, "correct": 0, "wrong": 0, "fast": 0, "time": 0.0,
-            })
-            row["uid"] = participant_id
-            row["name"] = participant_name
-            row.setdefault("score", 0.0)
-            row.setdefault("correct", 0)
-            row.setdefault("wrong", 0)
-            row.setdefault("fast", 0)
-            row.setdefault("time", 0.0)
+            player = players.get(participant_id, {})
+            ranking_by_uid[participant_id] = {
+                "uid": participant_id,
+                "name": participant_name,
+                "score": float(player.get("score", 0) or 0),
+                "correct": int(player.get("correct", 0) or 0),
+                "wrong": int(player.get("wrong", 0) or 0),
+                "fast": int(player.get("fast_count", 0) or 0),
+                "time": float(player.get("time_taken", 0) or 0),
+            }
+        # Older interrupted sessions may not have a participant registry. Preserve
+        # their already-scored players rather than losing a result on restart.
+        for uid, player in players.items():
+            uid = str(uid)
+            if uid in participant_registry or uid in ranking_by_uid:
+                continue
+            ranking_by_uid[uid] = {
+                "uid": uid, "name": player.get("name", "Unknown"),
+                "score": float(player.get("score", 0) or 0),
+                "correct": int(player.get("correct", 0) or 0),
+                "wrong": int(player.get("wrong", 0) or 0),
+                "fast": int(player.get("fast_count", 0) or 0),
+                "time": float(player.get("time_taken", 0) or 0),
+            }
         ranking = list(ranking_by_uid.values())
         ranking.sort(key=lambda x: (-float(x.get("score", 0) or 0), float(x.get("time", 0) or 0)))
         participant_count = len(ranking)
@@ -9562,6 +9578,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"Group ID: {gid}",
             f"Type: {escape_markdown(str(info.get('type') or 'unknown'))}",
             f"Bot status: {escape_markdown(status)}",
+            f"Added by: {escape_markdown(str(info.get('added_by_name') or 'not recorded'))} ({str(info.get('added_by') or '—')})",
+            f"Removed by: {escape_markdown(str(info.get('removed_by_name') or 'not recorded'))} ({str(info.get('removed_by') or '—')})",
             f"Tracked members: {len(members) if isinstance(members, dict) else 0}",
             "",
             "*Known member IDs:*",
