@@ -295,6 +295,25 @@ def build_live_quiz_document_plan(report_enabled, question_bank_enabled, questio
 
 
 
+def serialize_telegram_entities(entities):
+    """Convert Telegram rich-text entities into JSON-safe dictionaries."""
+    serialized = []
+    for entity in entities or []:
+        try:
+            if isinstance(entity, dict):
+                item = dict(entity)
+            else:
+                item = entity.to_dict()
+            if not isinstance(item, dict) or not item.get("type"):
+                continue
+            # MessageEntity.to_dict() recursively converts Telegram User objects
+            # into dictionaries, so the result can be stored with quiz metadata.
+            serialized.append(item)
+        except Exception:
+            continue
+    return serialized
+
+
 def build_official_platform_links(whatsapp_url, telegram_group_url, telegram_channel_url):
     """Return the three official destinations used on the live-quiz report final page."""
     links = [
