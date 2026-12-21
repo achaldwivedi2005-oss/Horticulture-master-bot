@@ -9538,20 +9538,30 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if uid != ADMIN_ID: return
         status = await asyncio.to_thread(clamav_status)
         stats = system_data.get("security_stats", {})
-        text = ("🛡️ *Horticulture Master Prime Security*\n\n"
-                f"Protection: {'ON' if system_data.get('security_enabled') else 'OFF'}\n"
-                f"Scanner: {escape_markdown(status)}\nMode: {system_data.get('security_mode', 'monitor_only')}\n"
-                f"Group: {system_data.get('security_group_id') or 'Not configured'}\n\n"
-                f"Scanned: {stats.get('scanned', 0)} · Confirmed: {stats.get('detected', 0)}\n"
-                f"Quarantined: {stats.get('quarantined', 0)} · Failed/inconclusive: {stats.get('failed', 0)}\n"
-                f"Logs: {len(system_data.get('security_logs', []))}\n\n"
-                "Default mode is Monitor Only. Scanner unavailable means protection is degraded; no files are treated as clean.")
+        selected_group = str(system_data.get("security_group_id") or "")
+        selected_title = saved_groups.get(selected_group, {}).get("title") or "Not selected"
+        verification_on = bool(system_data.get("security_new_member_verification", False))
+        text = (
+            "🛡️ *HORTICULTURE MASTER — SECURITY CENTER*\n"
+            "_Admin-only panel · Telegram chat interface_\n\n"
+            "*🛡️ Security Scanner Status*\n"
+            f"ClamAV Scanner: {escape_markdown(status)}\n"
+            f"Real-time Protection: *{'ON' if system_data.get('security_enabled') else 'OFF'}*\n"
+            f"Selected Group: *{escape_markdown(selected_title)}*\n"
+            f"Threats Detected: *{stats.get('detected', 0)}*\n"
+            f"Quarantine: *{stats.get('quarantined', 0)} files*\n"
+            f"Files Scanned: *{stats.get('scanned', 0)}* · Failed: *{stats.get('failed', 0)}*\n"
+            f"New Member Verification: *{'ON' if verification_on else 'OFF'}*\n"
+            f"Security Logs: *{len(system_data.get('security_logs', []))}*"
+        )
         buttons = [
-            [InlineKeyboardButton("Turn ON / OFF", callback_data="security_toggle")],
-            [InlineKeyboardButton("Set Group ID", callback_data="security_group_set"), InlineKeyboardButton("Change Mode", callback_data="security_mode_menu")],
-            [InlineKeyboardButton("Test Scanner", callback_data="security_test"), InlineKeyboardButton("Update Signatures", callback_data="security_update")],
-            [InlineKeyboardButton("View Logs", callback_data="security_logs"), InlineKeyboardButton("Quarantine", callback_data="security_quarantine")],
-            [InlineKeyboardButton("Edit ON Message", callback_data="security_message|security_activation_message"), InlineKeyboardButton("Edit OFF Message", callback_data="security_message|security_deactivation_message")],
+            [InlineKeyboardButton("🔍 Scan Group", callback_data="security_scan_group_select"), InlineKeyboardButton("👥 Verify Members", callback_data="security_verify_group_select")],
+            [InlineKeyboardButton("🔐 Check Permissions", callback_data="security_permissions_group_select")],
+            [InlineKeyboardButton("📋 Security Logs", callback_data="security_logs"), InlineKeyboardButton("🗂 Quarantine", callback_data="security_quarantine")],
+            [InlineKeyboardButton("🔄 Refresh Status", callback_data="security_dashboard")],
+            [InlineKeyboardButton("👤 New Member Verification: " + ("ON" if verification_on else "OFF"), callback_data="security_new_member_toggle")],
+            [InlineKeyboardButton("🛡️ Real-time Protection: " + ("ON" if system_data.get('security_enabled') else "OFF"), callback_data="security_toggle")],
+            [InlineKeyboardButton("⚙️ Group Selection", callback_data="security_group_select")],
             [InlineKeyboardButton("🔙 Admin Control", callback_data="admin_control")],
         ]
         await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
