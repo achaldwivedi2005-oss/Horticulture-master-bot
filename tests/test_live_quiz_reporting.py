@@ -72,11 +72,6 @@ class LiveQuizRankingTests(unittest.TestCase):
 
         self.assertEqual(build_live_quiz_ranking(players, participants), [])
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 class WordReportBrandingTests(unittest.TestCase):
     def test_legacy_prime_branding_is_replaced(self):
         settings = normalize_word_report_branding({
