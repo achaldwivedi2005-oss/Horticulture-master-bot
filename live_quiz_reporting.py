@@ -272,28 +272,46 @@ def build_whatsapp_qr_png(url, scale=4, quiet_zone=10):
 
 
 def build_live_quiz_document_plan(report_enabled, question_bank_enabled, question_bank_format="word"):
-    """Choose where quiz reports and optional question banks are delivered.
+    """Choose whether the selected question bank is combined with the quiz report.
 
-    A Word question bank is embedded in the quiz report when reports are enabled.
-    PDF question banks remain a separate channel attachment; report-only files go
-    to the live quiz group. When reports are disabled, either bank format is sent
-    as a standalone channel attachment.
+    When both the report and question bank are enabled, the selected format
+    (Word or PDF) becomes one combined report attachment sent to the channel.
+    If reports are disabled, the question bank remains a standalone attachment.
     """
     report_enabled = bool(report_enabled)
     question_bank_enabled = bool(question_bank_enabled)
     output_format = str(question_bank_format or "word").strip().lower()
     if output_format not in ("word", "pdf"):
         output_format = "word"
-    combined_word_report = report_enabled and question_bank_enabled and output_format == "word"
+    combined_report = report_enabled and question_bank_enabled
     return {
         "report_enabled": report_enabled,
         "question_bank_enabled": question_bank_enabled,
         "question_bank_format": output_format,
-        "include_question_bank_in_report": combined_word_report,
-        "report_destination": "channel" if combined_word_report else "group",
-        "send_separate_question_bank": question_bank_enabled and not combined_word_report,
+        "include_question_bank_in_report": combined_report,
+        "report_destination": "channel" if combined_report else "group",
+        "send_separate_question_bank": question_bank_enabled and not combined_report,
     }
 
+
+
+def serialize_telegram_entities(entities):
+    """Convert Telegram rich-text entities into JSON-safe dictionaries."""
+    serialized = []
+    for entity in entities or []:
+        try:
+            if isinstance(entity, dict):
+                item = dict(entity)
+            else:
+                item = entity.to_dict()
+            if not isinstance(item, dict) or not item.get("type"):
+                continue
+            # MessageEntity.to_dict() recursively converts Telegram User objects
+            # into dictionaries, so the result can be stored with quiz metadata.
+            serialized.append(item)
+        except Exception:
+            continue
+    return serialized
 
 
 def build_official_platform_links(whatsapp_url, telegram_group_url, telegram_channel_url):

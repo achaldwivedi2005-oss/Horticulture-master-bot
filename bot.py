@@ -50,7 +50,7 @@ from threading import Thread, Lock, BoundedSemaphore
 from io import BytesIO
 from collections import deque
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatMemberUpdated, ChatMember, WebAppInfo, MenuButtonDefault, InputFile, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatMemberUpdated, ChatMember, WebAppInfo, MenuButtonDefault, InputFile, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove, MessageEntity
 from telegram.error import BadRequest, RetryAfter, Forbidden, NetworkError
 from telegram.ext import (
     Application, CommandHandler, MessageHandler, CallbackQueryHandler,
@@ -74,7 +74,9 @@ from live_quiz_reporting import (
     normalize_word_report_branding,
     promote_unauthenticated_player,
     record_unauthenticated_answer,
+    serialize_telegram_entities,
 )
+from live_quiz_pdf import sync_create_pdf_report
 
 # =========================================================
 # 📦 EXTERNAL DEPENDENCIES
@@ -3904,6 +3906,7 @@ async def finalize_quiz(uid, context, target_message):
         "auto_delete": st["auto_delete"],
         "schedule_time": st.get("schedule_time", "Off"),
         "end_message": st.get("end_message", ""),
+        "end_message_entities": st.get("end_message_entities", []),
         "quiz_report_enabled": True,
         "question_bank_enabled": False,
         "question_bank_format": "word",
@@ -5421,9 +5424,14 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if st["mode"] == "wait_end_msg":
-        if not text:
+        raw_end_text = str(message.text or message.caption or "")
+        if not raw_end_text.strip():
             return
-        st["end_message"] = "" if text.lower() == "skip" else text
+        is_skip = raw_end_text.strip().lower() == "skip"
+        st["end_message"] = "" if is_skip else raw_end_text
+        st["end_message_entities"] = [] if is_skip else serialize_telegram_entities(
+            message.entities or message.caption_entities or []
+        )
         await finalize_quiz(uid, context, message)
         return
 
@@ -5465,11 +5473,16 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if st["mode"] == "eq_spec_end":
-        if not text:
+        raw_end_text = str(message.text or message.caption or "")
+        if not raw_end_text.strip():
             return
         quiz = quizzes.get(st.get("qid"))
         if quiz:
-            quiz["end_message"] = text if text.lower() != "skip" else ""
+            is_skip = raw_end_text.strip().lower() == "skip"
+            quiz["end_message"] = "" if is_skip else raw_end_text
+            quiz["end_message_entities"] = [] if is_skip else serialize_telegram_entities(
+                message.entities or message.caption_entities or []
+            )
             needs_save = True
         st["mode"] = "done"
         m = await message.reply_text("✅ End Message updated!", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data=f"editquiz|{st['qid']}")]]))
@@ -6464,9 +6477,24 @@ async def finish_group(sid, context):
         await send_effect(context, session["chat_id"], "report_card")
 
     try:
-        end_msg = quiz.get("end_message", "")
+        end_msg = str(quiz.get("end_message", "") or "")
         if end_msg:
-            await send_with_retry(context, session["chat_id"], text=end_msg, parse_mode="Markdown")
+            saved_entities = quiz.get("end_message_entities") or []
+            rich_entities = []
+            for entity_data in saved_entities:
+                try:
+                    if isinstance(entity_data, dict):
+                        rich_entities.append(MessageEntity.de_json(entity_data, context.bot))
+                except Exception as entity_error:
+                    logger.warning("Could not restore an End Message entity: %s", entity_error)
+            if rich_entities:
+                await send_with_retry(
+                    context, session["chat_id"], text=end_msg,
+                    entities=rich_entities, parse_mode=None,
+                )
+            else:
+                # Backward compatibility for older saved quizzes that only stored Markdown text.
+                await send_with_retry(context, session["chat_id"], text=end_msg, parse_mode="Markdown")
         auto_del_val = quiz.get("auto_delete", 0)
         delay_secs = int(auto_del_val) if isinstance(auto_del_val, (int, float, str)) and str(auto_del_val).isdigit() else 0
         if delay_secs > 0:
@@ -6982,51 +7010,95 @@ def sync_create_student_report_card(uid):
 
 async def create_word_report(session, quiz, ranking, context, unauthenticated=None, include_question_bank=False, destination_chat_id=None):
     participant_roster = session.get("participants", {})
-    output = await asyncio.to_thread(
-        sync_create_word_report,
-        quiz,
-        session["questions"],
-        ranking,
-        participant_roster,
-        unauthenticated or [],
-        bool(include_question_bank),
+    unauthenticated = list(unauthenticated or [])
+    use_pdf_report = bool(
+        include_question_bank
+        and str(quiz.get("question_bank_format", "word") or "word").strip().lower() == "pdf"
     )
+    if use_pdf_report:
+        official_links = build_official_platform_links(
+            WHATSAPP_LINK,
+            GROUP_LINK,
+            CHANNEL_LINK,
+        )
+        team_branding_file = (
+            get_document_asset_path("report_branding")
+            or get_document_asset_path("verified_signature")
+        )
+        output = await asyncio.to_thread(
+            sync_create_pdf_report,
+            quiz,
+            session["questions"],
+            ranking,
+            unauthenticated,
+            get_document_asset_path("main_logo"),
+            team_branding_file,
+            official_links,
+            True,
+        )
+        extension = "pdf"
+    else:
+        output = await asyncio.to_thread(
+            sync_create_word_report,
+            quiz,
+            session["questions"],
+            ranking,
+            participant_roster,
+            unauthenticated,
+            bool(include_question_bank),
+        )
+        extension = "docx"
+
     target_chat_id = destination_chat_id or session["chat_id"]
     if not output:
-        logger.error("Live quiz Word report generation returned no document for topic %s", quiz.get("topic", "Unknown"))
+        logger.error(
+            "Live quiz %s report generation returned no document for topic %s",
+            "PDF" if use_pdf_report else "Word",
+            quiz.get("topic", "Unknown"),
+        )
         try:
             await context.bot.send_message(
                 session["chat_id"],
-                "⚠️ MS Word report could not be generated. Please check the bot's report-generation logs.",
+                f"⚠️ {'PDF' if use_pdf_report else 'MS Word'} report could not be generated. Please check the bot's report-generation logs.",
             )
         except Exception:
             pass
         return False
-    topic_clean = re.sub(r'\W+', '_', quiz.get("topic", "Report"))[:20]
-    filename = f"Horticulture_Master_{topic_clean}.docx"
+
+    topic_clean = re.sub(r'\W+', '_', quiz.get("topic") or quiz.get("subject") or "Report")[:24]
+    filename = f"Horticulture_Master_{topic_clean}.{extension}"
     output.name = filename
     report_title = "Quiz Report + Question Bank" if include_question_bank else "Quiz Report"
+    category = quiz.get("subject") or quiz.get("category") or "Uncategorized"
+    topic = quiz.get("topic") or "General"
+    caption = (
+        f"📄 *Horticulture Master — {report_title}*\n\n"
+        f"👥 Total Participants: {len(ranking) + len(unauthenticated)}\n"
+        f"📚 Category: *{escape_markdown(category)}*\n"
+        f"🎯 Topic: *{escape_markdown(topic)}*\n\n"
+        f"Conducted by *Horticulture Master Team*"
+    )
     delivered = await send_with_retry(
         context,
         target_chat_id,
         document=output,
         filename=filename,
-        caption=(
-            f"📄 *Horticulture Master — {report_title}*\n\n"
-            f"👥 Total Participants: {len(ranking) + len(unauthenticated or [])}\n"
-            f"📚 Category: {escape_markdown(quiz.get('subject', 'Uncategorized'))}\n"
-            f"🎯 Topic: {escape_markdown(quiz.get('topic', 'General'))}\n\n"
-            f"Conducted by *Horticulture Master Team*"
-        ),
+        caption=caption,
         parse_mode="Markdown",
-        read_timeout=600, write_timeout=600, connect_timeout=120
+        read_timeout=600,
+        write_timeout=600,
+        connect_timeout=120,
     )
     if not delivered:
-        logger.error("Live quiz Word report upload failed for quiz %s", quiz.get("topic", "Unknown"))
+        logger.error(
+            "Live quiz %s report upload failed for quiz %s",
+            "PDF" if use_pdf_report else "Word",
+            quiz.get("topic", "Unknown"),
+        )
         try:
             await context.bot.send_message(
                 session["chat_id"],
-                "⚠️ MS Word report could not be delivered. Please check the bot logs or destination permissions.",
+                f"⚠️ {'PDF' if use_pdf_report else 'MS Word'} report could not be delivered. Please check the bot logs or destination permissions.",
             )
         except Exception:
             pass
@@ -7190,7 +7262,9 @@ def sync_generate_pdf_question_bank(quiz):
         from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
         from reportlab.lib.units import inch
         from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image as RLImage, PageBreak, Table, TableStyle
+        from live_quiz_pdf import _office_font_names
 
+        font_name, bold_font = _office_font_names()
         document_settings = get_document_settings()
         cfg = document_settings["types"]["pdf_question_bank"]
         margin = float(cfg.get("margin_inches", 0.7)) * inch
@@ -7207,10 +7281,9 @@ def sync_generate_pdf_question_bank(quiz):
         # Match the readable MS Word question-bank body size, even if an older
         # saved PDF customization contains a very small font-size value.
         base_font_size = max(11, min(16, int(cfg.get("font_size", 11))))
-        font_name = cfg.get("font", "Helvetica")
         styles = getSampleStyleSheet()
         title_style = ParagraphStyle(
-            "HMPTitle", parent=styles["Title"], fontName=font_name,
+            "HMPTitle", parent=styles["Title"], fontName=bold_font,
             fontSize=base_font_size + 13, leading=(base_font_size + 13) * 1.25,
             textColor=heading_color, alignment=TA_CENTER, spaceAfter=12,
         )
@@ -7256,9 +7329,7 @@ def sync_generate_pdf_question_bank(quiz):
             logo_flowable.hAlign = "CENTER"
             story.extend([logo_flowable, Spacer(1, 8)])
 
-        pdf_title = str(cfg.get("title") or "Horticulture Master Question Bank").replace("Prime", "").replace("⭐", "").strip()
-        if "Question Bank" not in pdf_title:
-            pdf_title = "Horticulture Master Question Bank"
+        pdf_title = "Horticulture Master Question Bank"
         story.append(Paragraph(escape(pdf_title), title_style))
         story.append(Paragraph(f"<b>Category:</b> {escape(str(quiz.get('subject', 'General')))}", metadata_style))
         story.append(Paragraph(f"<b>Topic:</b> {escape(str(quiz.get('topic', 'Quiz')))}", metadata_style))
@@ -7461,7 +7532,7 @@ async def generate_pdf_question_bank(quiz, context, chat_id):
     filename = f"HMP_QBank_{topic}.pdf"
     result.name = filename
     category = quiz.get("subject", "General")
-    topic_name = quiz.get("topic", "Quiz")
+    topic_name = quiz.get("topic") or "General"
     caption = (
         f"📄 *PDF Question Bank*\n\n"
         f"📚 Category: *{escape_markdown(category)}*\n"
@@ -7528,13 +7599,15 @@ async def send_automatic_question_bank(quiz, context, destination_chat_id, notif
     filename = f"Horticulture_Master_Question_Bank_{topic_clean}.{extension}"
     output.name = filename
     caption_title = f"Question Bank ({output_format.upper()})"
-    report_note = "\\n📝 Quiz Report: shared in group" if report_enabled else ""
+    report_note = "\n📝 Quiz Report: shared in group" if report_enabled else ""
+    category = quiz.get("subject") or quiz.get("category") or "Uncategorized"
+    topic = quiz.get("topic") or "General"
     caption = (
-        f"📚 *{caption_title}*\\n\\n"
-        f"👥 Total Participants: {int(total_participants)}\\n"
-        f"📚 Category: *{escape_markdown(quiz.get('subject', 'Uncategorized'))}*\\n"
-        f"🎯 Topic: *{escape_markdown(quiz.get('topic', 'General'))}*"
-        f"{report_note}\\n\\n"
+        f"📚 *{caption_title}*\n\n"
+        f"👥 Total Participants: {int(total_participants)}\n"
+        f"📚 Category: *{escape_markdown(category)}*\n"
+        f"🎯 Topic: *{escape_markdown(topic)}*"
+        f"{report_note}\n\n"
         f"Conducted by *Horticulture Master Team*"
     )
     try:
@@ -10610,6 +10683,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not st:
             return
         st["end_message"] = ""
+        st["end_message_entities"] = []
         await finalize_quiz(uid, context, query.message)
         return
 
