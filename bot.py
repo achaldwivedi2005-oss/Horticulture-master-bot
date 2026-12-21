@@ -4243,6 +4243,146 @@ def clamav_status():
     except Exception as exc:
         return f"unavailable: {exc.__class__.__name__}"
 
+async def security_group_progress(context, gid, title, stage, percent, detail, message=None):
+    filled = max(0, min(10, int(percent / 10)))
+    bar = "▰" * filled + "▱" * (10 - filled)
+    body = (
+        "🛡️ HORTICULTURE MASTER SECURITY SCAN\n"
+        f"📢 Group: {title}\n\n"
+        f"🔄 {stage}\n"
+        f"{bar} {percent}%\n"
+        f"{detail}\n\n"
+        "Only Telegram-visible group information and tracked member IDs are checked."
+    )
+    markup = InlineKeyboardMarkup([[
+        InlineKeyboardButton("🙈 Hide progress", callback_data=f"security_progress_hide|{gid}")
+    ]])
+    if message is None:
+        return await context.bot.send_message(int(gid), body, reply_markup=markup)
+    await context.bot.edit_message_text(
+        chat_id=int(gid), message_id=message.message_id,
+        text=body, reply_markup=markup,
+    )
+    return message
+
+
+async def run_security_group_scan(context, gid, admin_uid):
+    title = str(saved_groups.get(str(gid), {}).get("title") or gid)
+    progress = None
+    summary = {}
+    try:
+        progress = await security_group_progress(context, gid, title, "Initializing scanner", 5, "Preparing group security checks")
+        await asyncio.sleep(0.7)
+        scanner = await asyncio.to_thread(clamav_status)
+        progress = await security_group_progress(context, gid, title, "Checking ClamAV scanner", 20, "Scanner status checked", progress)
+        await asyncio.sleep(0.7)
+        chat = await context.bot.get_chat(int(gid))
+        bot_user = await context.bot.get_me()
+        bot_member = await context.bot.get_chat_member(int(gid), bot_user.id)
+        progress = await security_group_progress(context, gid, title, "Checking bot permissions", 40, f"Bot status: {bot_member.status}", progress)
+        await asyncio.sleep(0.7)
+        admins = await context.bot.get_chat_administrators(int(gid))
+        progress = await security_group_progress(context, gid, title, "Auditing administrators", 55, f"Found {len(admins)} admins", progress)
+        await asyncio.sleep(0.7)
+        members = system_data.get("known_group_members", {}).get(str(gid), {})
+        candidates = list(members.items()) if isinstance(members, dict) else []
+        total = len(candidates)
+        progress = await security_group_progress(context, gid, title, "Verifying tracked members", 60, f"Checking {total} tracked IDs", progress)
+        active = left = unknown = 0
+        for index, (member_id, profile) in enumerate(candidates, 1):
+            try:
+                result = await context.bot.get_chat_member(int(gid), int(member_id))
+                status = str(result.status)
+                profile["status"] = status
+                profile["last_verified"] = int(time.time())
+                if status in ("member", "administrator", "creator") or (status == "restricted" and bool(getattr(result, "is_member", False))):
+                    active += 1
+                elif status in ("left", "kicked", "banned"):
+                    left += 1
+                else:
+                    unknown += 1
+            except Exception:
+                unknown += 1
+            if total and (index == total or index % max(1, total // 8) == 0):
+                percent = 60 + int(35 * index / total)
+                progress = await security_group_progress(context, gid, title, "Verifying tracked members", percent, f"Checked {index}/{total} tracked IDs", progress)
+                await asyncio.sleep(0.35)
+        summary = {"scanner": scanner, "bot": str(bot_member.status), "admins": len(admins),
+                   "checked": len(candidates), "active": active, "left": left, "unknown": unknown}
+        add_security_log({"timestamp": datetime.datetime.now(IST_TZ).isoformat(), "chat_id": int(gid),
+                          "status": "group_scan_complete", **summary})
+        await security_group_progress(context, gid, title, "Security scan complete", 100,
+                                      f"Scanner: {scanner} | Admins: {len(admins)} | Active: {active} | Left: {left} | Unknown: {unknown}", progress)
+        await context.bot.send_message(
+            admin_uid,
+            "✅ GROUP SECURITY SCAN COMPLETE\n\n"
+            f"Group: {title}\nClamAV: {scanner}\nBot status: {bot_member.status}\n"
+            f"Admins: {len(admins)}\nTracked members checked: {len(candidates)}\n"
+            f"Active: {active} | Left/banned: {left} | Unknown: {unknown}\n\n"
+            "Telegram does not expose a complete historical member roster; only tracked IDs were checked."
+        )
+        global needs_save
+        needs_save = True
+    except Exception as exc:
+        logger.exception("Security group scan failed for %s", gid)
+        try:
+            if progress:
+                await security_group_progress(context, gid, title, "Scan could not complete", 100, f"Error: {exc.__class__.__name__}", progress)
+            await context.bot.send_message(admin_uid, f"Security scan failed for {title}: {exc.__class__.__name__}")
+        except Exception:
+            pass
+
+
+async def run_security_member_verification(context, gid, admin_uid):
+    title = str(saved_groups.get(str(gid), {}).get("title") or gid)
+    members = system_data.get("known_group_members", {}).get(str(gid), {})
+    candidates = list(members.items()) if isinstance(members, dict) else []
+    progress = await security_group_progress(context, gid, title, "Starting member verification", 5, "Preparing checks")
+    active = left = unknown = 0
+    for index, (member_id, profile) in enumerate(candidates, 1):
+        try:
+            result = await context.bot.get_chat_member(int(gid), int(member_id))
+            status = str(result.status)
+            profile["status"] = status
+            profile["last_verified"] = int(time.time())
+            if status in ("member", "administrator", "creator") or (status == "restricted" and bool(getattr(result, "is_member", False))):
+                active += 1
+            elif status in ("left", "kicked", "banned"):
+                left += 1
+            else:
+                unknown += 1
+        except Exception:
+            unknown += 1
+        if candidates and (index == len(candidates) or index % max(1, len(candidates) // 10) == 0):
+            progress = await security_group_progress(context, gid, title, "Verifying members", 5 + int(90 * index / len(candidates)), f"Checked {index}/{len(candidates)} tracked members", progress)
+            await asyncio.sleep(0.3)
+    await security_group_progress(context, gid, title, "Member verification complete", 100, f"Active: {active} | Left/banned: {left} | Unknown: {unknown}", progress)
+    add_security_log({"timestamp": datetime.datetime.now(IST_TZ).isoformat(), "chat_id": int(gid),
+                      "status": "member_verification_complete", "checked": len(candidates),
+                      "active": active, "left": left, "unknown": unknown})
+    await context.bot.send_message(admin_uid, f"MEMBER VERIFICATION COMPLETE\n\n{title}\nChecked: {len(candidates)}\nActive: {active}\nLeft/banned: {left}\nUnknown: {unknown}")
+    global needs_save
+    needs_save = True
+
+
+async def run_security_permission_check(context, gid, admin_uid):
+    title = str(saved_groups.get(str(gid), {}).get("title") or gid)
+    progress = await security_group_progress(context, gid, title, "Checking permissions", 15, "Reading bot permissions")
+    await asyncio.sleep(0.7)
+    bot_user = await context.bot.get_me()
+    member = await context.bot.get_chat_member(int(gid), bot_user.id)
+    admins = await context.bot.get_chat_administrators(int(gid))
+    details = (
+        f"Bot status: {member.status}\n"
+        f"Delete messages: {bool(getattr(member, 'can_delete_messages', False))}\n"
+        f"Restrict members: {bool(getattr(member, 'can_restrict_members', False))}\n"
+        f"Invite users: {bool(getattr(member, 'can_invite_users', False))}\n"
+        f"Administrators: {len(admins)}"
+    )
+    await security_group_progress(context, gid, title, "Permission audit complete", 100, details, progress)
+    await context.bot.send_message(admin_uid, f"GROUP PERMISSIONS\n\n{title}\n{details}")
+
+
 def add_security_log(entry):
     logs = system_data.setdefault("security_logs", [])
     logs.append(entry)
