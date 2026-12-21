@@ -9,6 +9,7 @@ from live_quiz_reporting import (
     normalize_word_report_branding,
     promote_unauthenticated_player,
     record_unauthenticated_answer,
+    serialize_telegram_entities,
 )
 
 
@@ -297,11 +298,11 @@ class LiveQuizDocumentPlanTests(unittest.TestCase):
         self.assertEqual(plan["report_destination"], "channel")
         self.assertFalse(plan["send_separate_question_bank"])
 
-    def test_pdf_question_bank_is_separate_from_group_report(self):
+    def test_pdf_question_bank_is_combined_into_report_card_pdf(self):
         plan = build_live_quiz_document_plan(True, True, "pdf")
-        self.assertFalse(plan["include_question_bank_in_report"])
-        self.assertEqual(plan["report_destination"], "group")
-        self.assertTrue(plan["send_separate_question_bank"])
+        self.assertTrue(plan["include_question_bank_in_report"])
+        self.assertEqual(plan["report_destination"], "channel")
+        self.assertFalse(plan["send_separate_question_bank"])
         self.assertEqual(plan["question_bank_format"], "pdf")
 
     def test_question_bank_without_report_goes_to_channel_in_selected_format(self):
@@ -314,6 +315,29 @@ class LiveQuizDocumentPlanTests(unittest.TestCase):
         plan = build_live_quiz_document_plan(True, True, "doc")
         self.assertEqual(plan["question_bank_format"], "word")
         self.assertTrue(plan["include_question_bank_in_report"])
+
+
+
+
+class TelegramEndMessageEntityTests(unittest.TestCase):
+    def test_rich_text_entities_are_preserved_for_json_storage(self):
+        class FakeEntity:
+            def __init__(self, data):
+                self.data = data
+            def to_dict(self):
+                return dict(self.data)
+
+        source = [
+            FakeEntity({"type": "bold", "offset": 0, "length": 4}),
+            FakeEntity({"type": "blockquote", "offset": 5, "length": 8}),
+            FakeEntity({"type": "text_link", "offset": 14, "length": 4, "url": "https://example.com"}),
+        ]
+        stored = serialize_telegram_entities(source)
+        self.assertEqual([item["type"] for item in stored], ["bold", "blockquote", "text_link"])
+        self.assertEqual(stored[2]["url"], "https://example.com")
+
+    def test_empty_entities_return_an_empty_list(self):
+        self.assertEqual(serialize_telegram_entities([]), [])
 
 
 if __name__ == "__main__":
