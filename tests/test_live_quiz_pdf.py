@@ -75,5 +75,31 @@ class CombinedLiveQuizPdfTests(unittest.TestCase):
             document.close()
 
 
+    def test_missing_topic_uses_readable_general_fallback(self):
+        links = [
+            {"label": "WhatsApp Group", "url": "https://chat.whatsapp.com/example"},
+            {"label": "Telegram Group", "url": "https://t.me/example_group"},
+            {"label": "Telegram Channel", "url": "https://t.me/example_channel"},
+        ]
+        pdf = sync_create_pdf_report(
+            {"subject": "Fruit Science", "topic": ""},
+            [],
+            [],
+            [],
+            None,
+            None,
+            links,
+            True,
+        )
+        self.assertIsNotNone(pdf)
+        document = fitz.open(stream=pdf.getvalue(), filetype="pdf")
+        try:
+            text = "\n".join(page.get_text() for page in document)
+            self.assertIn("Fruit Science", text)
+            self.assertIn("General", text)
+        finally:
+            document.close()
+
+
 if __name__ == "__main__":
     unittest.main()
