@@ -235,10 +235,10 @@ def build_live_quiz_unauthenticated_rows(participant_registry, unauthenticated_p
 
 
 def build_whatsapp_qr_png(url, scale=4, quiet_zone=10):
-    """Generate a scannable PNG QR that encodes the exact WhatsApp invite URL."""
+    """Generate a scannable PNG QR that encodes the supplied official platform URL."""
     url = str(url or "").strip()
     if not url:
-        raise ValueError("A WhatsApp group invite URL is required.")
+        raise ValueError("A platform URL is required.")
 
     from reportlab.graphics.barcode import qr
     from reportlab.graphics.shapes import Drawing, Group
@@ -293,3 +293,24 @@ def build_live_quiz_document_plan(report_enabled, question_bank_enabled, questio
         "report_destination": "channel" if combined_word_report else "group",
         "send_separate_question_bank": question_bank_enabled and not combined_word_report,
     }
+
+
+
+def build_official_platform_links(whatsapp_url, telegram_group_url, telegram_channel_url):
+    """Return the three official destinations used on the live-quiz report final page."""
+    links = [
+        ("WhatsApp Group", whatsapp_url),
+        ("Telegram Group", telegram_group_url),
+        ("Telegram Channel", telegram_channel_url),
+    ]
+    normalized = []
+    missing = []
+    for label, url in links:
+        value = str(url or "").strip()
+        if not value:
+            missing.append(label)
+        else:
+            normalized.append({"label": label, "url": value})
+    if missing:
+        raise ValueError("Missing official platform URL(s): " + ", ".join(missing))
+    return normalized
