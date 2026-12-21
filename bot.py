@@ -67,6 +67,7 @@ from question_studio import (
 from jitendra_series_seed import seed_jitendra_series
 from live_quiz_reporting import (
     build_live_quiz_ranking,
+    build_live_quiz_document_plan,
     build_live_quiz_unauthenticated_rows,
     build_whatsapp_qr_png,
     normalize_word_report_branding,
@@ -3893,6 +3894,7 @@ async def finalize_quiz(uid, context, target_message):
         "end_message": st.get("end_message", ""),
         "quiz_report_enabled": True,
         "question_bank_enabled": False,
+        "question_bank_format": "word",
         "difficulty": st.get("difficulty", "mixed"),
         "qtype": st.get("qtype", "mixed"),
         "owner": uid,
@@ -6289,11 +6291,78 @@ async def finish_group(sid, context):
             session.get("unauthenticated_players", {}),
             players,
         )
-        if system_data.get("feat_ms_word_reports", True) and quiz.get("quiz_report_enabled", True):
+        report_enabled = bool(system_data.get("feat_ms_word_reports", True) and quiz.get("quiz_report_enabled", True))
+        question_bank_enabled = bool(quiz.get("question_bank_enabled", False))
+        question_bank_format = quiz.get("question_bank_format", "word")
+        delivery_plan = build_live_quiz_document_plan(report_enabled, question_bank_enabled, question_bank_format)
+
+        # Publish the leaderboard before XP/history/referral bookkeeping or file generation.
+        total_live_participants = len(ranking) + len(unauthenticated_rows)
+        leaderboard_header = [
+            "🏁 *QUIZ FINISHED!*",
+            "",
+            "🌿 *Horticulture Master*",
+            f"📚 *{escape_markdown(quiz.get('subject', 'Uncategorized'))}* — *{escape_markdown(quiz.get('topic', 'General'))}*",
+            f"❓ Questions: *{len(session['questions'])}*",
+            f"⏱ Timer: *{quiz.get('timer', 30)}s* · Marking: *+{quiz.get('mark_correct', 4):g} / {quiz.get('mark_wrong', -1):g}*",
+            f"👥 Total Participants: *{total_live_participants}*",
+        ]
+        store_leaderboard_view(
+            sid,
+            {"kind": "live", "chat_id": session["chat_id"], "header": leaderboard_header, "ranking": ranking},
+        )
+        default_mode = str(system_data.get("default_leaderboard_mode", "top10"))
+        default_mode = "all" if default_mode == "all" else "20" if default_mode == "top20" else "10"
+        leaderboard_text, leaderboard_markup = render_leaderboard_view(sid, default_mode, 0)
+        await send_with_retry(
+            context,
+            session["chat_id"],
+            text=leaderboard_text,
+            parse_mode="Markdown",
+            reply_markup=leaderboard_markup,
+        )
+
+        guest_names = []
+        ranked_ids = {str(x["uid"]) for x in ranking}
+        for participant_id, item in participant_registry.items():
+            if not isinstance(item, dict) or str(participant_id) in ranked_ids:
+                continue
+            if item.get("eligibility") in ("not_verified", "verification_unavailable"):
+                guest_names.append(clean_markdown_name(item.get("name") or "Telegram user"))
+        if guest_names:
+            guest_lines = ["👤 *GUEST MEMBER*"] + [f"• {name}" for name in guest_names]
+            await send_with_retry(context, session["chat_id"], text="\n".join(guest_lines), parse_mode="Markdown")
+
+        channel_delivery_enabled = bool(system_data.get("feat_share_channel", True))
+        report_destination = session["chat_id"]
+        if delivery_plan["report_destination"] == "channel" and channel_delivery_enabled:
+            report_destination = CHANNEL_USERNAME
+
+        if report_enabled:
             report_task = asyncio.create_task(
-                create_word_report(session, quiz, ranking, context, unauthenticated_rows)
+                create_word_report(
+                    session,
+                    quiz,
+                    ranking,
+                    context,
+                    unauthenticated_rows,
+                    include_question_bank=delivery_plan["include_question_bank_in_report"],
+                    destination_chat_id=report_destination,
+                )
             )
-        # The question bank is embedded in the full MS Word quiz report.
+
+        if delivery_plan["send_separate_question_bank"]:
+            bank_destination = CHANNEL_USERNAME if channel_delivery_enabled else session["chat_id"]
+            question_bank_task = asyncio.create_task(
+                send_automatic_question_bank(
+                    quiz,
+                    context,
+                    bank_destination,
+                    session["chat_id"],
+                    total_live_participants,
+                    report_enabled=report_enabled,
+                )
+            )
 
         for uid, p in players.items():
             uid_str = str(uid)
@@ -6381,42 +6450,7 @@ async def finish_group(sid, context):
         quiz_lb.sort(key=lambda x: x.get("score", 0), reverse=True)
         needs_save = True
 
-        # ---- LIVE QUIZ LEADERBOARD: configured display limit, no mode selector ----
-        total_live_participants = len(ranking) + len(unauthenticated_rows)
-        leaderboard_header = [
-            "🏁 *QUIZ FINISHED!*",
-            "",
-            "🌿 *Horticulture Master*",
-            f"📚 *{escape_markdown(quiz.get('subject', 'Uncategorized'))}* — *{escape_markdown(quiz.get('topic', 'General'))}*",
-            f"❓ Questions: *{len(session['questions'])}*",
-            f"⏱ Timer: *{quiz.get('timer', 30)}s* · Marking: *+{quiz.get('mark_correct', 4):g} / {quiz.get('mark_wrong', -1):g}*",
-            f"👥 Total Participants: *{total_live_participants}*",
-        ]
-        store_leaderboard_view(
-            sid,
-            {"kind": "live", "chat_id": session["chat_id"], "header": leaderboard_header, "ranking": ranking},
-        )
-        default_mode = str(system_data.get("default_leaderboard_mode", "top10"))
-        default_mode = "all" if default_mode == "all" else "20" if default_mode == "top20" else "10"
-        leaderboard_text, leaderboard_markup = render_leaderboard_view(sid, default_mode, 0)
-        await send_with_retry(
-            context,
-            session["chat_id"],
-            text=leaderboard_text,
-            parse_mode="Markdown",
-            reply_markup=leaderboard_markup,
-        )
 
-        guest_names = []
-        ranked_ids = {str(x["uid"]) for x in ranking}
-        for participant_id, item in participant_registry.items():
-            if not isinstance(item, dict) or str(participant_id) in ranked_ids:
-                continue
-            if item.get("eligibility") in ("not_verified", "verification_unavailable"):
-                guest_names.append(clean_markdown_name(item.get("name") or "Telegram user"))
-        if guest_names:
-            guest_lines = ["👤 *GUEST MEMBER*"] + [f"• {name}" for name in guest_names]
-            await send_with_retry(context, session["chat_id"], text="\n".join(guest_lines), parse_mode="Markdown")
 
     except Exception as e:
         logger.error(f"Error during finish_group calculations: {e}")
@@ -6536,7 +6570,7 @@ def document_url_for_target(target, title_contains):
     defaults = {"whatsapp": WHATSAPP_LINK, "channel": CHANNEL_LINK, "group": GROUP_LINK}
     return defaults.get(title_contains.lower(), "")
 
-def sync_create_word_report(quiz, session_questions, ranking, participants=None, unauthenticated=None):
+def sync_create_word_report(quiz, session_questions, ranking, participants=None, unauthenticated=None, include_question_bank=False):
     try:
         from docx import Document
         from docx.shared import Inches, Pt, RGBColor
@@ -6768,27 +6802,29 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
         for r in note_p.runs:
             r.font.color.rgb = RGBColor(0, 0, 0)
 
-        doc.add_page_break()
-        doc.add_heading("DETAILED QUESTION BANK", level=1)
-        for question_number, question in enumerate(session_questions, 1):
-            doc.add_heading(f"Question {question_number}", level=2)
-            doc.add_paragraph(str(question.get("question", "")))
-            options = list(question.get("options") or [])
-            for option_index, option in enumerate(options):
-                doc.add_paragraph(f"{option_index + 1}. {option}")
-            try:
-                correct_index = int(question.get("correct", 0))
-            except (TypeError, ValueError):
-                correct_index = -1
-            if 0 <= correct_index < len(options):
-                answer_para = doc.add_paragraph()
-                answer_run = answer_para.add_run(f"Correct Answer: {options[correct_index]}")
-                answer_run.bold = True
-                answer_run.font.color.rgb = RGBColor(0, 100, 0)
-            if question.get("tag"):
-                doc.add_paragraph(f"Category/Tag: {question.get('tag')}")
-            if question.get("explanation"):
-                doc.add_paragraph(f"Explanation: {question.get('explanation')}")
+        if include_question_bank:
+            doc.add_page_break()
+            doc.add_heading("DETAILED QUESTION BANK", level=1)
+            for question_number, question in enumerate(session_questions, 1):
+                doc.add_heading(f"Question {question_number}", level=2)
+                doc.add_paragraph(str(question.get("question", "")))
+                options = list(question.get("options") or [])
+                for option_index, option in enumerate(options):
+                    doc.add_paragraph(f"{option_index + 1}. {option}")
+                try:
+                    correct_index = int(question.get("correct", 0))
+                except (TypeError, ValueError):
+                    correct_index = -1
+                if 0 <= correct_index < len(options):
+                    answer_para = doc.add_paragraph()
+                    answer_run = answer_para.add_run(f"Correct Answer: {options[correct_index]}")
+                    answer_run.bold = True
+                    answer_run.font.color.rgb = RGBColor(0, 100, 0)
+                if question.get("tag"):
+                    doc.add_paragraph(f"Category/Tag: {question.get('tag')}")
+                if question.get("explanation"):
+                    doc.add_paragraph(f"Explanation: {question.get('explanation')}")
+
 
         doc.add_page_break()
         # Final branding page: display the brand artwork and make the QR image
@@ -6929,7 +6965,7 @@ def sync_create_student_report_card(uid):
         logger.error("Student report card generation failed: %s", exc)
         return None
 
-async def create_word_report(session, quiz, ranking, context, unauthenticated=None):
+async def create_word_report(session, quiz, ranking, context, unauthenticated=None, include_question_bank=False, destination_chat_id=None):
     participant_roster = session.get("participants", {})
     output = await asyncio.to_thread(
         sync_create_word_report,
@@ -6938,23 +6974,26 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
         ranking,
         participant_roster,
         unauthenticated or [],
+        bool(include_question_bank),
     )
+    target_chat_id = destination_chat_id or session["chat_id"]
     if not output:
         try:
-            await context.bot.send_message(session["chat_id"], "⚠️ MS Word report could not be generated (python-docx missing?).")
+            await context.bot.send_message(target_chat_id, "⚠️ MS Word report could not be generated (python-docx missing?).")
         except Exception:
             pass
         return
     topic_clean = re.sub(r'\W+', '_', quiz.get("topic", "Report"))[:20]
     filename = f"Horticulture_Master_{topic_clean}.docx"
     output.name = filename
+    report_title = "Quiz Report + Question Bank" if include_question_bank else "Quiz Report"
     await send_with_retry(
         context,
-        session["chat_id"],
+        target_chat_id,
         document=output,
         filename=filename,
         caption=(
-            f"📄 *Horticulture Master — Full Report*\n\n"
+            f"📄 *Horticulture Master — {report_title}*\n\n"
             f"👥 Total Participants: {len(ranking) + len(unauthenticated or [])}\n"
             f"📚 Category: {escape_markdown(quiz.get('subject', 'Uncategorized'))}\n"
             f"🎯 Topic: {escape_markdown(quiz.get('topic', 'General'))}\n\n"
@@ -6964,13 +7003,14 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
         read_timeout=600, write_timeout=600, connect_timeout=120
     )
 
+
 def watermark_pil_image(img_bytes):
     try:
         img = Image.open(BytesIO(img_bytes)).convert("RGBA")
         txt = Image.new('RGBA', img.size, (255, 255, 255, 0))
         draw = ImageDraw.Draw(txt)
         w, h = img.size
-        text = "© Horticulture Master Prime ⭐"
+        text = "© Horticulture Master"
         draw.text((w / 4, h - (h / 10)), text, fill=(0, 100, 0, 180))
         out = Image.alpha_composite(img, txt).convert("RGB")
         buf = BytesIO()
@@ -7012,7 +7052,10 @@ def sync_generate_word_doc(quiz, downloaded_photos):
             r_logo.add_picture(logo_file, width=Inches(2.0))
         p_title = doc.add_paragraph()
         p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        run_title = p_title.add_run(cfg.get("title", "Horticulture Master Prime Question Bank") + " ⭐\n")
+        qbank_title = str(cfg.get("title") or "Horticulture Master Question Bank").replace("Prime", "").replace("⭐", "").strip()
+        if "Question Bank" not in qbank_title:
+            qbank_title = "Horticulture Master Question Bank"
+        run_title = p_title.add_run(qbank_title + "\n")
         run_title.font.size = Pt(int(cfg.get("font_size", 11)) + 13)
         run_title.font.bold = True
         run_title.font.color.rgb = RGBColor.from_string(cfg.get("heading_color", "006400"))
@@ -7133,7 +7176,10 @@ def sync_generate_pdf_question_bank(quiz):
             logo_flowable = RLImage(logo, width=1.5*inch, height=1.5*inch, kind="proportional")
             logo_flowable.hAlign = "CENTER"
             story.extend([logo_flowable, Spacer(1, 8)])
-        story.append(Paragraph(escape(cfg.get("title", "Horticulture Master Prime Question Bank")), title_style))
+        pdf_title = str(cfg.get("title") or "Horticulture Master Question Bank").replace("Prime", "").replace("⭐", "").strip()
+        if "Question Bank" not in pdf_title:
+            pdf_title = "Horticulture Master Question Bank"
+        story.append(Paragraph(escape(pdf_title), title_style))
         story.append(Paragraph(f"Category: {escape(str(quiz.get('subject', 'General')))}", body_style))
         story.append(Paragraph(f"Topic: {escape(str(quiz.get('topic', 'Quiz')))}", body_style))
         story.append(Paragraph(f"Total Questions: {len(quiz.get('questions', []))}", body_style))
@@ -7245,6 +7291,78 @@ async def generate_pdf_question_bank(quiz, context, chat_id):
         return
     topic = re.sub(r"\W+", "_", quiz.get("topic", "Questions"))[:32]
     await context.bot.send_document(chat_id, document=result, filename=f"HMP_QBank_{topic}.pdf", caption="PDF Question Bank")
+
+
+
+async def send_automatic_question_bank(quiz, context, destination_chat_id, notify_chat_id, total_participants, report_enabled=False):
+    """Generate the optional live-quiz question bank and send it to the channel."""
+    output_format = str(quiz.get("question_bank_format", "word") or "word").strip().lower()
+    if output_format not in ("word", "pdf"):
+        output_format = "word"
+
+    if output_format == "pdf":
+        output = await asyncio.to_thread(sync_generate_pdf_question_bank, quiz)
+        extension = "pdf"
+    else:
+        photo_ids = list(dict.fromkeys(
+            str(question.get("photo"))
+            for question in quiz.get("questions", [])
+            if question.get("photo")
+        ))
+        semaphore = asyncio.Semaphore(8)
+
+        async def download_photo(photo_id):
+            try:
+                async with semaphore:
+                    telegram_file = await context.bot.get_file(photo_id)
+                    image_bytes = await telegram_file.download_as_bytearray()
+                return photo_id, bytes(image_bytes)
+            except Exception as exc:
+                logger.warning("Auto Question Bank photo download failed for %s: %s", photo_id, exc)
+                return photo_id, None
+
+        photo_results = await asyncio.gather(*(download_photo(photo_id) for photo_id in photo_ids))
+        downloaded_photos = {photo_id: data for photo_id, data in photo_results if data}
+        output = await asyncio.to_thread(sync_generate_word_doc, quiz, downloaded_photos)
+        extension = "docx"
+
+    if not output:
+        try:
+            await context.bot.send_message(notify_chat_id, f"⚠️ Auto Question Bank ({output_format.upper()}) could not be generated.")
+        except Exception:
+            pass
+        return
+
+    topic_clean = re.sub(r'\W+', '_', quiz.get("topic", "Questions"))[:32]
+    filename = f"Horticulture_Master_Question_Bank_{topic_clean}.{extension}"
+    output.name = filename
+    caption_title = "Quiz Report + Question Bank" if report_enabled else "Auto Question Bank"
+    caption = (
+        f"📚 *{caption_title}*\n\n"
+        f"👥 Total Participants: {int(total_participants)}\n"
+        f"📚 Category: *{escape_markdown(quiz.get('subject', 'Uncategorized'))}*\n"
+        f"🎯 Topic: *{escape_markdown(quiz.get('topic', 'General'))}*\n\n"
+        f"Conducted by *Horticulture Master Team*"
+    )
+    try:
+        await send_with_retry(
+            context,
+            destination_chat_id,
+            document=output,
+            filename=filename,
+            caption=caption,
+            parse_mode="Markdown",
+            read_timeout=600,
+            write_timeout=600,
+            connect_timeout=120,
+        )
+    except Exception as exc:
+        logger.error("Automatic Question Bank delivery failed: %s", exc)
+        try:
+            await context.bot.send_message(notify_chat_id, "⚠️ Auto Question Bank could not be delivered to the configured destination.")
+        except Exception:
+            pass
+
 
 # =========================================================
 # AI QUIZ CREATOR (Gemini – Admin only)
@@ -10543,6 +10661,26 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if action=="unlock": db.execute("UPDATE mock_tests SET status='published',updated_at=? WHERE test_id LIKE ? AND status='archived'",(now,"botquiz_"+quiz_id+"_s%"))
         await query.edit_message_text("✅ Mini App quiz settings updated.",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📱 Open Mini App settings",callback_data=f"miniappquiz|{quiz_id}")],[InlineKeyboardButton("🔙 Edit Quiz",callback_data=f"editquiz|{quiz_id}")]])); return
 
+    if data.startswith("eq_set_qbank_format|"):
+        try:
+            _, quiz_id, output_format = data.split("|", 2)
+        except ValueError:
+            await query.answer("Invalid Question Bank format.", show_alert=True)
+            return
+        quiz = quizzes.get(quiz_id)
+        if not quiz or (uid != ADMIN_ID and str(quiz.get("owner")) != str(uid)):
+            await query.answer("Access denied.", show_alert=True)
+            return
+        if output_format not in ("word", "pdf"):
+            await query.answer("Choose MS Word or PDF.", show_alert=True)
+            return
+        quiz["question_bank_format"] = output_format
+        needs_save = True
+        await query.answer("Question Bank format set to " + ("MS Word" if output_format == "word" else "PDF"))
+        query.data = f"editquiz|{quiz_id}"
+        await callback_handler(update, context)
+        return
+
     if data.startswith("eq_toggle_report|") or data.startswith("eq_toggle_qbank|"):
         quiz_id = data.split("|", 1)[1]
         quiz = quizzes.get(quiz_id)
@@ -10590,6 +10728,16 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 f"📚 Auto Question Bank: {'ON' if quiz.get('question_bank_enabled', False) else 'OFF'}",
                 callback_data=f"eq_toggle_qbank|{quiz_id}"
             )],
+            [
+                InlineKeyboardButton(
+                    f"{'✅ ' if quiz.get('question_bank_format', 'word') == 'word' else ''}MS Word",
+                    callback_data=f"eq_set_qbank_format|{quiz_id}|word"
+                ),
+                InlineKeyboardButton(
+                    f"{'✅ ' if quiz.get('question_bank_format', 'word') == 'pdf' else ''}PDF",
+                    callback_data=f"eq_set_qbank_format|{quiz_id}|pdf"
+                ),
+            ],
             [InlineKeyboardButton("📄 Download Word Question Bank", callback_data=f"eq_dl_word|{quiz_id}")],
             [InlineKeyboardButton("📕 Download PDF Question Bank", callback_data=f"eq_dl_pdf|{quiz_id}")],
             [InlineKeyboardButton("🔙 Back to Quiz", callback_data=f"quizview|{quiz_id}")]
@@ -10610,9 +10758,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"🕤 Schedule: {quiz.get('schedule_time', 'Off')}\n"
             f"🗑️ Auto-Delete: {auto_del_str}\n"
             f"📄 Quiz Report: {'ON' if quiz.get('quiz_report_enabled', True) else 'OFF'}\n"
-            f"📚 Auto Question Bank: {'ON' if quiz.get('question_bank_enabled', False) else 'OFF'}\n\n"
-            "The Quiz Report contains results and participant details only. "
-            "The Question Bank is a separate file sent only when enabled.",
+            f"📚 Auto Question Bank: {'ON' if quiz.get('question_bank_enabled', False) else 'OFF'}\n"
+            f"📄 Question Bank Format: {'MS Word' if quiz.get('question_bank_format', 'word') == 'word' else 'PDF'}\n\n"
+            "When Auto Question Bank is ON, MS Word is combined with the Quiz Report when that report is ON; PDF is sent as a separate file.",
             parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons)
         )
         return
