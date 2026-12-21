@@ -4243,7 +4243,9 @@ def clamav_status():
     except Exception as exc:
         return f"unavailable: {exc.__class__.__name__}"
 
-async def security_group_progress(context, gid, title, stage, percent, detail, message=None):
+async def security_group_progress(context, gid, title, stage, percent, detail, message=None, admin_uid=None):
+    """Show scan progress in the selected group and keep controls in Admin's private chat."""
+    admin_uid = int(admin_uid or ADMIN_ID)
     filled = max(0, min(10, int(percent / 10)))
     bar = "▰" * filled + "▱" * (10 - filled)
     body = (
@@ -4254,15 +4256,77 @@ async def security_group_progress(context, gid, title, stage, percent, detail, m
         f"{detail}\n\n"
         "Only Telegram-visible group information and tracked member IDs are checked."
     )
-    markup = InlineKeyboardMarkup([[
-        InlineKeyboardButton("🙈 Hide progress", callback_data=f"security_progress_hide|{gid}")
-    ]])
+    hidden_progress = context.bot_data.setdefault("security_hidden_progress", set())
+    private_controls = context.bot_data.setdefault("security_private_progress", {})
+
     if message is None:
-        return await context.bot.send_message(int(gid), body, reply_markup=markup)
-    await context.bot.edit_message_text(
-        chat_id=int(gid), message_id=message.message_id,
-        text=body, reply_markup=markup,
-    )
+        # The selected group receives progress text only — no Hide button is posted there.
+        message = await context.bot.send_message(int(gid), body)
+        progress_key = f"{gid}:{message.message_id}"
+        try:
+            private_message = await context.bot.send_message(
+                admin_uid,
+                f"🛡️ *Security scan running*\n\n"
+                f"Group: *{escape_markdown(title)}*\n"
+                f"{bar} *{percent}%*\n"
+                f"{escape_markdown(stage)}\n"
+                f"{escape_markdown(detail)}",
+                parse_mode="Markdown",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton(
+                        "🙈 Hide Group Progress",
+                        callback_data=f"security_progress_hide|{gid}|{message.message_id}",
+                    )
+                ]]),
+            )
+            private_controls[progress_key] = {
+                "chat_id": admin_uid,
+                "message_id": private_message.message_id,
+            }
+        except Exception as exc:
+            logger.warning("Could not send private Security Center controls to Admin: %s", exc)
+        return message
+
+    progress_key = f"{gid}:{message.message_id}"
+    is_hidden = progress_key in hidden_progress
+
+    # While visible, update the selected group's progress message.
+    if not is_hidden:
+        try:
+            await context.bot.edit_message_text(
+                chat_id=int(gid),
+                message_id=message.message_id,
+                text=body,
+            )
+        except Exception as exc:
+            logger.warning("Group scan progress edit failed for %s: %s", progress_key, exc)
+
+    # The private Admin progress card keeps updating after the group message is hidden.
+    control = private_controls.get(progress_key)
+    if control:
+        private_text = (
+            f"🛡️ *Security scan {'hidden in group' if is_hidden else 'running'}*\n\n"
+            f"Group: *{escape_markdown(title)}*\n"
+            f"{bar} *{percent}%*\n"
+            f"{escape_markdown(stage)}\n"
+            f"{escape_markdown(detail)}"
+        )
+        markup = None if is_hidden else InlineKeyboardMarkup([[
+            InlineKeyboardButton(
+                "🙈 Hide Group Progress",
+                callback_data=f"security_progress_hide|{gid}|{message.message_id}",
+            )
+        ]])
+        try:
+            await context.bot.edit_message_text(
+                chat_id=int(control["chat_id"]),
+                message_id=int(control["message_id"]),
+                text=private_text,
+                parse_mode="Markdown",
+                reply_markup=markup,
+            )
+        except Exception as exc:
+            logger.warning("Private scan progress update failed for %s: %s", progress_key, exc)
     return message
 
 
@@ -9849,15 +9913,38 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data.startswith("security_progress_hide|"):
         if uid != ADMIN_ID: return
-        gid = data.split("|", 1)[1]
-        if str(query.message.chat_id) != gid:
-            await query.answer("Use this button in the selected group.", show_alert=True)
+        if not query.message or query.message.chat.type != "private":
+            await query.answer("Use the Hide button in the Admin's private bot chat.", show_alert=True)
             return
+        parts = data.split("|", 2)
+        if len(parts) != 3:
+            await query.answer("Invalid progress reference.", show_alert=True)
+            return
+        gid, progress_message_id = parts[1], parts[2]
+        progress_key = f"{gid}:{progress_message_id}"
+        hidden_progress = context.bot_data.setdefault("security_hidden_progress", set())
+        hidden_progress.add(progress_key)
+        private_controls = context.bot_data.setdefault("security_private_progress", {})
+        private_controls[progress_key] = {
+            "chat_id": query.message.chat_id,
+            "message_id": query.message.message_id,
+        }
         try:
-            await query.message.delete()
-            await query.answer("Scanning display hidden in this group.")
+            await context.bot.delete_message(
+                chat_id=int(gid),
+                message_id=int(progress_message_id),
+            )
+            await query.answer("Group progress hidden. Scan continues in this private chat.")
+            try:
+                await query.edit_message_text(
+                    "🙈 *Group progress hidden*\n\n"
+                    "The security scan is still running. Further progress updates will appear here.",
+                    parse_mode="Markdown",
+                )
+            except Exception:
+                pass
         except Exception as exc:
-            await query.answer("Unable to hide: " + exc.__class__.__name__, show_alert=True)
+            await query.answer("Could not hide group progress: " + exc.__class__.__name__, show_alert=True)
         return
 
     if data == "security_toggle":
