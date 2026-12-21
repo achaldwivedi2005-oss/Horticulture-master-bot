@@ -76,7 +76,8 @@ def normalize_word_report_branding(report_settings):
     settings = dict(report_settings or {})
     settings["title"] = "Horticulture Master"
     settings["header"] = ""
-    settings["footer"] = "Conducted by Horticulture Master"
+    settings["footer"] = "Conducted by Horticulture Master Team"
+    settings["watermark"] = ""
     return settings
 
 
