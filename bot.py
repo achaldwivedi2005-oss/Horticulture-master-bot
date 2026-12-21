@@ -7262,7 +7262,9 @@ def sync_generate_pdf_question_bank(quiz):
         from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
         from reportlab.lib.units import inch
         from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image as RLImage, PageBreak, Table, TableStyle
+        from live_quiz_pdf import _office_font_names
 
+        font_name, bold_font = _office_font_names()
         document_settings = get_document_settings()
         cfg = document_settings["types"]["pdf_question_bank"]
         margin = float(cfg.get("margin_inches", 0.7)) * inch
@@ -7279,10 +7281,9 @@ def sync_generate_pdf_question_bank(quiz):
         # Match the readable MS Word question-bank body size, even if an older
         # saved PDF customization contains a very small font-size value.
         base_font_size = max(11, min(16, int(cfg.get("font_size", 11))))
-        font_name = cfg.get("font", "Helvetica")
         styles = getSampleStyleSheet()
         title_style = ParagraphStyle(
-            "HMPTitle", parent=styles["Title"], fontName=font_name,
+            "HMPTitle", parent=styles["Title"], fontName=bold_font,
             fontSize=base_font_size + 13, leading=(base_font_size + 13) * 1.25,
             textColor=heading_color, alignment=TA_CENTER, spaceAfter=12,
         )
@@ -7328,9 +7329,7 @@ def sync_generate_pdf_question_bank(quiz):
             logo_flowable.hAlign = "CENTER"
             story.extend([logo_flowable, Spacer(1, 8)])
 
-        pdf_title = str(cfg.get("title") or "Horticulture Master Question Bank").replace("Prime", "").replace("⭐", "").strip()
-        if "Question Bank" not in pdf_title:
-            pdf_title = "Horticulture Master Question Bank"
+        pdf_title = "Horticulture Master Question Bank"
         story.append(Paragraph(escape(pdf_title), title_style))
         story.append(Paragraph(f"<b>Category:</b> {escape(str(quiz.get('subject', 'General')))}", metadata_style))
         story.append(Paragraph(f"<b>Topic:</b> {escape(str(quiz.get('topic', 'Quiz')))}", metadata_style))
