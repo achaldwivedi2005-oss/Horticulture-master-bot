@@ -6542,7 +6542,7 @@ def document_url_for_target(target, title_contains):
     defaults = {"whatsapp": WHATSAPP_LINK, "channel": CHANNEL_LINK, "group": GROUP_LINK}
     return defaults.get(title_contains.lower(), "")
 
-def sync_create_word_report(quiz, session_questions, ranking, participants=None):
+def sync_create_word_report(quiz, session_questions, ranking, participants=None, unauthenticated=None):
     try:
         from docx import Document
         from docx.shared import Inches, Pt, RGBColor
@@ -6554,7 +6554,9 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
         doc = Document()
         document_cfg = get_document_settings()
         report_cfg = normalize_word_report_branding(document_cfg["types"]["word_report"])
-        student_cfg = document_cfg["types"]["student_report_card"]
+        unauthenticated = list(unauthenticated or [])
+        total_participants = len(ranking) + len(unauthenticated)
+        all_report_rows = list(ranking) + list(unauthenticated)
         assets = document_cfg["assets"]
         try:
             section = doc.sections[0]
@@ -6603,7 +6605,7 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
 
         doc.add_paragraph()
 
-        meta_table = doc.add_table(rows=6, cols=4)
+        meta_table = doc.add_table(rows=7, cols=4)
         meta_table.alignment = WD_TABLE_ALIGNMENT.CENTER
         current_date = datetime.datetime.now(IST_TZ).strftime("%d %b %Y")
         current_time = datetime.datetime.now(IST_TZ).strftime("%I:%M %p")
@@ -6613,7 +6615,8 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
             ("Timer / Q", f"{quiz.get('timer', 30)} Seconds", "Date", current_date),
             ("Time", current_time, "Marking Correct", f"+{quiz.get('mark_correct', 4):g}"),
             ("Marking Wrong", f"{quiz.get('mark_wrong', -1):g}", "Speed Bonus", f"≤ {SPEED_BONUS_TIME}s"),
-            ("Participants", str(len(ranking)), "", "")
+            ("Total Participants", str(total_participants), "Authenticated", str(len(ranking))),
+            ("Unauthenticated", str(len(unauthenticated)), "", "")
         ]
         for i, row_data in enumerate(m_data):
             row = meta_table.rows[i]
@@ -6657,6 +6660,80 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
         # Keep question content out of the quiz report. Question banks are delivered
         # separately only when the quiz's Question Bank setting is enabled.
 
+        # Keep every non-subscriber / unverified participant below the final
+        # authenticated leaderboard row. Word will continue this table over as
+        # many pages as required; no participant rows are truncated.
+        if unauthenticated:
+            doc.add_paragraph()
+            unauth_heading = doc.add_paragraph()
+            unauth_heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            unauth_title = unauth_heading.add_run("UNAUTHENTICATED MEMBERS")
+            unauth_title.bold = True
+            unauth_title.font.size = Pt(12)
+            unauth_title.font.color.rgb = RGBColor(160, 90, 0)
+            unauth_note = doc.add_paragraph(
+                "These participants are not included in the authenticated ranking. "
+                "Their answer statistics are recorded below."
+            )
+            unauth_note.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            for run in unauth_note.runs:
+                run.italic = True
+                run.font.size = Pt(8)
+
+            unauth_table = doc.add_table(rows=1, cols=8)
+            unauth_table.alignment = WD_TABLE_ALIGNMENT.CENTER
+            unauth_headers = ["No.", "Name", "Score", "Correct", "Wrong", "Fast", "Time", "%"]
+            for column, label in enumerate(unauth_headers):
+                header_cell = unauth_table.rows[0].cells[column]
+                header_para = header_cell.paragraphs[0]
+                header_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                header_run = header_para.add_run(label)
+                header_run.bold = True
+                header_run.font.size = Pt(9)
+                header_run.font.color.rgb = RGBColor(255, 255, 255)
+                set_cell_background(header_cell, "8A5A00")
+            try:
+                from docx.oxml import OxmlElement
+                from docx.oxml.ns import qn
+                header_properties = unauth_table.rows[0]._tr.get_or_add_trPr()
+                repeat_header = OxmlElement("w:tblHeader")
+                repeat_header.set(qn("w:val"), "true")
+                header_properties.append(repeat_header)
+            except Exception:
+                pass
+
+            for row_number, person in enumerate(unauthenticated, 1):
+                cells = unauth_table.add_row().cells
+                correct_count = int(person.get("correct", 0) or 0)
+                percentage = round((correct_count / total_questions) * 100, 2)
+                values = [
+                    str(row_number),
+                    str(person.get("name") or "Unknown"),
+                    f"{float(person.get('score', 0) or 0):g}",
+                    str(correct_count),
+                    str(int(person.get("wrong", 0) or 0)),
+                    str(int(person.get("fast", 0) or 0)),
+                    format_time(person.get("time", 0)),
+                    f"{percentage:g}%",
+                ]
+                for column, value in enumerate(values):
+                    paragraph = cells[column].paragraphs[0]
+                    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    run = paragraph.add_run(value)
+                    run.font.size = Pt(8)
+                    if column == 2:
+                        run.font.bold = True
+                        run.font.color.rgb = RGBColor(160, 90, 0)
+                    if row_number % 2 == 0:
+                        set_cell_background(cells[column], "F8F4EC")
+                status = str(person.get("status") or "")
+                if status:
+                    name_paragraph = cells[1].add_paragraph()
+                    status_run = name_paragraph.add_run(status)
+                    status_run.italic = True
+                    status_run.font.size = Pt(7)
+                    status_run.font.color.rgb = RGBColor(130, 90, 50)
+
         doc.add_paragraph()
         footer_table = doc.add_table(rows=1, cols=3)
         footer_table.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -6665,9 +6742,16 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
         p_sum = cell_sum.paragraphs[0]
         p_sum.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p_sum.add_run("SUMMARY").bold = True
-        highest_score = max([p["score"] for p in ranking]) if ranking else 0
-        avg_score = sum([p["score"] for p in ranking]) / len(ranking) if ranking else 0
-        sum_p = cell_sum.add_paragraph(f"\nTotal Participants: {len(ranking)}\nTotal Questions: {total_questions}\nHighest Score: {highest_score}\nAverage Score: {avg_score:.2f}")
+        highest_score = max([float(p.get("score", 0) or 0) for p in all_report_rows]) if all_report_rows else 0
+        avg_score = sum([float(p.get("score", 0) or 0) for p in all_report_rows]) / len(all_report_rows) if all_report_rows else 0
+        sum_p = cell_sum.add_paragraph(
+            f"\nTotal Participants: {total_participants}"
+            f"\nAuthenticated: {len(ranking)}"
+            f"\nUnauthenticated: {len(unauthenticated)}"
+            f"\nTotal Questions: {total_questions}"
+            f"\nHighest Score: {highest_score}"
+            f"\nAverage Score: {avg_score:.2f}"
+        )
         for r in sum_p.runs:
             r.font.color.rgb = RGBColor(0, 0, 0)
 
@@ -6675,7 +6759,7 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
         cell_sig.vertical_alignment = 1
         cell_sig.width = Inches(2.6)
         set_cell_background(cell_sig, "F0F5F1")
-        branding_file = get_document_asset_path("report_branding")
+        branding_file = get_document_asset_path("report_branding") or get_document_asset_path("main_logo")
 
         cell_note = footer_table.rows[0].cells[2]
         set_cell_background(cell_note, "F0F5F1")
@@ -6691,43 +6775,32 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
             r.font.color.rgb = RGBColor(0, 0, 0)
 
         doc.add_page_break()
-        p2 = doc.add_paragraph()
-        p2.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        # Final branding page: display the brand artwork and make the QR image
+        # itself the only WhatsApp hyperlink. Do not print a separate invite URL.
+        p_brand = doc.add_paragraph()
+        p_brand.alignment = WD_ALIGN_PARAGRAPH.CENTER
         if branding_file and os.path.isfile(branding_file):
             try:
-                r_brand2 = p2.add_run()
-                r_brand2.add_picture(branding_file, width=Inches(1.35))
-                p2.add_run("\n")
+                p_brand.add_run().add_picture(branding_file, width=Inches(3.8))
             except Exception:
                 pass
-        r2 = p2.add_run("OFFICIAL PLATFORMS\n\n")
-        r2.font.size = Pt(18)
-        r2.font.bold = True
-        r2.font.color.rgb = RGBColor(0, 100, 0)
 
-        def add_link_section(title, desc, url):
-            p = doc.add_paragraph()
-            p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            r = p.add_run(f"{title}\n")
-            r.font.bold = True
-            r.font.size = Pt(13)
-            r_desc = p.add_run(f"{desc}\n")
-            add_hyperlink(p, url, url)
-            p.add_run("\n")
-
-        whatsapp_url = document_url_for_target("word_report", "whatsapp") or document_url_for_target("student_report_card", "whatsapp")
+        whatsapp_url = (
+            document_url_for_target("word_report", "whatsapp")
+            or document_url_for_target("student_report_card", "whatsapp")
+            or WHATSAPP_LINK
+        )
         qr_path = get_document_asset_path("whatsapp_qr")
-        if qr_path and os.path.isfile(qr_path) and whatsapp_url:
+        if qr_path and os.path.isfile(qr_path):
             p_qr = doc.add_paragraph()
             p_qr.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            add_hyperlinked_picture(p_qr, qr_path, Inches(1.6), whatsapp_url)
+            add_hyperlinked_picture(p_qr, qr_path, Inches(1.9), whatsapp_url)
             p_caption = doc.add_paragraph()
             p_caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            add_hyperlink(p_caption, student_cfg.get("qr_caption", "Join Horticulture Master Official WhatsApp Group"), whatsapp_url)
-        for link in document_cfg.get("links", []):
-            if not link.get("enabled", True) or not ({"word_report", "student_report_card"} & set(link.get("targets", []))):
-                continue
-            add_link_section(link.get("title", "Link"), "Open link", link.get("url", ""))
+            qr_caption = p_caption.add_run("Scan the QR code to join the WhatsApp Group")
+            qr_caption.bold = True
+            qr_caption.font.size = Pt(10)
+            qr_caption.font.color.rgb = RGBColor(0, 100, 0)
         if report_cfg.get("watermark"):
             doc.add_paragraph(report_cfg["watermark"]).alignment = WD_ALIGN_PARAGRAPH.CENTER
         # Keep only the single approved credit at the bottom of report pages.
