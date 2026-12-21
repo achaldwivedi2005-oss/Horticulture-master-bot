@@ -7070,7 +7070,7 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
     output.name = filename
     report_title = "Quiz Report + Question Bank" if include_question_bank else "Quiz Report"
     category = quiz.get("subject") or quiz.get("category") or "Uncategorized"
-    topic = quiz.get("topic") or quiz.get("title") or "General"
+    topic = quiz.get("topic") or "General"
     caption = (
         f"📄 *Horticulture Master — {report_title}*\n\n"
         f"👥 Total Participants: {len(ranking) + len(unauthenticated)}\n"
@@ -7532,7 +7532,7 @@ async def generate_pdf_question_bank(quiz, context, chat_id):
     filename = f"HMP_QBank_{topic}.pdf"
     result.name = filename
     category = quiz.get("subject", "General")
-    topic_name = quiz.get("topic", "Quiz")
+    topic_name = quiz.get("topic") or "General"
     caption = (
         f"📄 *PDF Question Bank*\n\n"
         f"📚 Category: *{escape_markdown(category)}*\n"
@@ -7601,7 +7601,7 @@ async def send_automatic_question_bank(quiz, context, destination_chat_id, notif
     caption_title = f"Question Bank ({output_format.upper()})"
     report_note = "\n📝 Quiz Report: shared in group" if report_enabled else ""
     category = quiz.get("subject") or quiz.get("category") or "Uncategorized"
-    topic = quiz.get("topic") or quiz.get("title") or "General"
+    topic = quiz.get("topic") or "General"
     caption = (
         f"📚 *{caption_title}*\n\n"
         f"👥 Total Participants: {int(total_participants)}\n"
