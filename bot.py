@@ -5822,25 +5822,7 @@ async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
                 participant_entry["channel_notice_sent"] = True
                 needs_save = True
             return
-    # Guest: 1 free live quiz then Prime (admin toggle feat_guest_one_free)
-    if system_data.get("feat_guest_one_free", True):
-        if uid != ADMIN_ID and not await is_premium(uid) and uid not in approved_users:
-            u = ensure_user(uid, answer.user.full_name)
-            if u.get("guest_live_played", 0) >= 1:
-                try:
-                    await context.bot.send_message(
-                        uid,
-                        f"⭐ *Free trial used!*\n\n"
-                        f"You already played *1 free live quiz* as guest.\n"
-                        f"Join *Horticulture Master Prime* ⭐ to keep playing.\n\n"
-                        f"• *{STARS_PRIME_COST} Telegram Stars* → Buy Prime\n"
-                        f"• Or contact Admin @{escape_markdown(ADMIN_USERNAME)}\n\n"
-                        f"Send /start for options.",
-                        parse_mode="Markdown"
-                    )
-                except Exception:
-                    pass
-                return
+    # Live quiz participation is free for every user; Prime is not required.
     q = session["questions"][idx]
     quiz = quizzes.get(session["quiz_id"], {})
     quiz_subject = quiz.get("subject", "Uncategorized")
@@ -6130,29 +6112,7 @@ async def finish_group(sid, context):
                 if unlocked: await send_effect(context, int(uid), "achievement")
                 if streak_bonus: await send_effect(context, int(uid), "daily_bonus")
 
-            # Guest free live count (1 free then Prime)
-            try:
-                uid_int = int(uid)
-            except Exception:
-                uid_int = 0
-            if system_data.get("feat_guest_one_free", True):
-                if uid_int != ADMIN_ID and not (str(uid) in premium_members and premium_members[str(uid)].get("status") == "active"):
-                    if uid_int not in approved_users:
-                        prev = u_data.get("guest_live_played", 0)
-                        u_data["guest_live_played"] = prev + 1
-                        if prev == 0:
-                            try:
-                                await context.bot.send_message(
-                                    uid_int,
-                                    f"✅ *Free live quiz completed!*\n\n"
-                                    f"Next live quizzes need *Horticulture Master Prime* ⭐\n"
-                                    f"Pay *{STARS_PRIME_COST} Stars* or contact @{escape_markdown(ADMIN_USERNAME)}\n"
-                                    f"Send /start",
-                                    parse_mode="Markdown"
-                                )
-                            except Exception:
-                                pass
-
+            # Live quiz completion is free for every participant; no Prime upsell.
             # ---- REFERRAL REWARD ----
             if system_data.get("feat_referral", True) and u_data.get("referred_by") and not u_data.get("referral_rewarded"):
                 if u_data.get("played", 0) >= REFERRAL_MIN_QUIZ_TO_REWARD:
@@ -9217,7 +9177,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # All toggleable features
         feats = [
             ("feat_channel_force", "Channel force join"),
-            ("feat_guest_one_free", "Guest 1 free live → Prime"),
             ("feat_extend_time", "Extend time (coins)"),
             ("feat_speed_bonus", "Speed bonus"),
             ("feat_ms_word_reports", "MS Word reports"),
