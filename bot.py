@@ -6533,7 +6533,6 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
         except Exception:
             pass
         logo_file = get_document_asset_path("main_logo") or None
-        stamp_file = get_document_asset_path("verified_signature") or None
 
         p_logo = doc.add_paragraph()
         p_logo.alignment = WD_ALIGN_PARAGRAPH.CENTER
