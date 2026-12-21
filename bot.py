@@ -6293,14 +6293,6 @@ async def finish_group(sid, context):
         default_mode = str(system_data.get("default_leaderboard_mode", "top10"))
         default_mode = "all" if default_mode == "all" else "20" if default_mode == "top20" else "10"
         leaderboard_text, leaderboard_markup = render_leaderboard_view(sid, default_mode, 0)
-        await send_with_retry(
-            context,
-            session["chat_id"],
-            text=leaderboard_text,
-            parse_mode="Markdown",
-            reply_markup=leaderboard_markup,
-        )
-
         leaderboard_sent = await send_with_retry(
             context,
             session["chat_id"],
@@ -6999,11 +6991,15 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
     )
     target_chat_id = destination_chat_id or session["chat_id"]
     if not output:
+        logger.error("Live quiz Word report generation returned no document for topic %s", quiz.get("topic", "Unknown"))
         try:
-            await context.bot.send_message(target_chat_id, "⚠️ MS Word report could not be generated (python-docx missing?).")
+            await context.bot.send_message(
+                session["chat_id"],
+                "⚠️ MS Word report could not be generated. Please check the bot's report-generation logs.",
+            )
         except Exception:
             pass
-        return
+        return False
     topic_clean = re.sub(r'\W+', '_', quiz.get("topic", "Report"))[:20]
     filename = f"Horticulture_Master_{topic_clean}.docx"
     output.name = filename
