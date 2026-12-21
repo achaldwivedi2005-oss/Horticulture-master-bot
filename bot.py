@@ -6759,7 +6759,7 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
         cell_sig.vertical_alignment = 1
         cell_sig.width = Inches(2.6)
         set_cell_background(cell_sig, "F0F5F1")
-        branding_file = get_document_asset_path("report_branding") or get_document_asset_path("main_logo")
+        branding_file = get_document_asset_path("main_logo")
 
         cell_note = footer_table.rows[0].cells[2]
         set_cell_background(cell_note, "F0F5F1")
