@@ -2,6 +2,7 @@ import unittest
 
 from live_quiz_reporting import (
     build_live_quiz_ranking,
+    build_live_quiz_document_plan,
     build_live_quiz_unauthenticated_rows,
     build_whatsapp_qr_png,
     normalize_word_report_branding,
@@ -255,6 +256,38 @@ class WhatsAppQrTests(unittest.TestCase):
     def test_qr_generation_rejects_empty_url(self):
         with self.assertRaises(ValueError):
             build_whatsapp_qr_png("")
+
+
+class LiveQuizDocumentPlanTests(unittest.TestCase):
+    def test_report_only_goes_to_group(self):
+        plan = build_live_quiz_document_plan(True, False, "word")
+        self.assertEqual(plan["report_destination"], "group")
+        self.assertFalse(plan["include_question_bank_in_report"])
+        self.assertFalse(plan["send_separate_question_bank"])
+
+    def test_word_question_bank_is_in_same_report_and_routes_to_channel(self):
+        plan = build_live_quiz_document_plan(True, True, "word")
+        self.assertTrue(plan["include_question_bank_in_report"])
+        self.assertEqual(plan["report_destination"], "channel")
+        self.assertFalse(plan["send_separate_question_bank"])
+
+    def test_pdf_question_bank_is_separate_from_group_report(self):
+        plan = build_live_quiz_document_plan(True, True, "pdf")
+        self.assertFalse(plan["include_question_bank_in_report"])
+        self.assertEqual(plan["report_destination"], "group")
+        self.assertTrue(plan["send_separate_question_bank"])
+        self.assertEqual(plan["question_bank_format"], "pdf")
+
+    def test_question_bank_without_report_goes_to_channel_in_selected_format(self):
+        plan = build_live_quiz_document_plan(False, True, "pdf")
+        self.assertFalse(plan["report_enabled"])
+        self.assertEqual(plan["report_destination"], "group")
+        self.assertTrue(plan["send_separate_question_bank"])
+
+    def test_unknown_format_defaults_to_word(self):
+        plan = build_live_quiz_document_plan(True, True, "doc")
+        self.assertEqual(plan["question_bank_format"], "word")
+        self.assertTrue(plan["include_question_bank_in_report"])
 
 
 if __name__ == "__main__":
