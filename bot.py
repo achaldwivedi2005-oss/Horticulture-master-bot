@@ -68,6 +68,7 @@ from jitendra_series_seed import seed_jitendra_series
 from live_quiz_reporting import (
     build_live_quiz_ranking,
     build_live_quiz_unauthenticated_rows,
+    build_whatsapp_qr_png,
     normalize_word_report_branding,
     promote_unauthenticated_player,
     record_unauthenticated_answer,
@@ -6515,9 +6516,13 @@ def add_hyperlink(paragraph, text, url):
         paragraph.add_run(f"{text} ({url})")
 
 def add_hyperlinked_picture(paragraph, image_path, width, url):
-    """Add an image with an external hyperlink relationship in DOCX."""
-    if not image_path or not os.path.isfile(image_path):
+    """Add a path or in-memory image with an external hyperlink relationship in DOCX."""
+    if not image_path:
         return False
+    if isinstance(image_path, (str, bytes, os.PathLike)) and not os.path.isfile(image_path):
+        return False
+    if hasattr(image_path, "seek"):
+        image_path.seek(0)
     try:
         from docx.oxml import OxmlElement
         from docx.oxml.ns import qn
@@ -6790,17 +6795,19 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
             or document_url_for_target("student_report_card", "whatsapp")
             or WHATSAPP_LINK
         )
-        qr_path = get_document_asset_path("whatsapp_qr")
-        if qr_path and os.path.isfile(qr_path):
+        try:
+            qr_stream = BytesIO(build_whatsapp_qr_png(whatsapp_url))
             p_qr = doc.add_paragraph()
             p_qr.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            add_hyperlinked_picture(p_qr, qr_path, Inches(1.9), whatsapp_url)
+            add_hyperlinked_picture(p_qr, qr_stream, Inches(1.9), whatsapp_url)
             p_caption = doc.add_paragraph()
             p_caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
             qr_caption = p_caption.add_run("Scan the QR code to join the WhatsApp Group")
             qr_caption.bold = True
             qr_caption.font.size = Pt(10)
             qr_caption.font.color.rgb = RGBColor(0, 100, 0)
+        except Exception as qr_error:
+            logger.warning("Could not generate report WhatsApp QR: %s", qr_error)
         if report_cfg.get("watermark"):
             doc.add_paragraph(report_cfg["watermark"]).alignment = WD_ALIGN_PARAGRAPH.CENTER
         # Keep only the single approved credit at the bottom of report pages.
