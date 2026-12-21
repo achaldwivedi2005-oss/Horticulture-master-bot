@@ -6228,7 +6228,7 @@ async def finish_group(sid, context):
                 eligible = True
             else:
                 # Preserve already-scored players in older/interrupted sessions.
-                eligible = participant_id in ranking_by_uid
+                eligible = participant_id in players
             if not eligible:
                 continue
             player = players.get(participant_id, {})
