@@ -90,7 +90,8 @@ class WordReportBrandingTests(unittest.TestCase):
 
         self.assertEqual(settings["title"], "Horticulture Master")
         self.assertEqual(settings["header"], "")
-        self.assertEqual(settings["footer"], "Conducted by Horticulture Master")
+        self.assertEqual(settings["watermark"], "")
+        self.assertEqual(settings["footer"], "Conducted by Horticulture Master Team")
         self.assertEqual(settings["font"], "Calibri")
 
     def test_report_branding_never_contains_prime_or_star(self):
@@ -104,7 +105,8 @@ class WordReportBrandingTests(unittest.TestCase):
         self.assertNotIn("⭐", settings["title"])
         self.assertEqual(settings["title"], "Horticulture Master")
         self.assertEqual(settings["header"], "")
-        self.assertEqual(settings["footer"], "Conducted by Horticulture Master")
+        self.assertEqual(settings["watermark"], "")
+        self.assertEqual(settings["footer"], "Conducted by Horticulture Master Team")
 
 
 
