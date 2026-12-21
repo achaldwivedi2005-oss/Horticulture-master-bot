@@ -65,7 +65,7 @@ from question_studio import (
     BulkQuestionEditError, prepare_bulk_question_updates,
 )
 from jitendra_series_seed import seed_jitendra_series
-from live_quiz_reporting import build_live_quiz_ranking
+from live_quiz_reporting import build_live_quiz_ranking, normalize_word_report_branding
 
 # =========================================================
 # 📦 EXTERNAL DEPENDENCIES
@@ -3990,7 +3990,7 @@ DEFAULT_DOCUMENT_SETTINGS = {
         "word_question_bank": {"title": "Horticulture Master Prime Question Bank", "font": "Calibri", "font_size": 11, "heading_color": "006400", "body_color": "202020", "margin_inches": 0.7, "watermark": "", "header": "Horticulture Master Prime", "footer": "", "qr_caption": "Join Horticulture Master Official WhatsApp Group", "include_explanations": True, "include_answers": True},
         "pdf_question_bank": {"title": "Horticulture Master Prime Question Bank", "font": "Helvetica", "font_size": 11, "heading_color": "006400", "body_color": "202020", "margin_inches": 0.7, "watermark": "", "header": "Horticulture Master Prime", "footer": "", "qr_caption": "Join Horticulture Master Official WhatsApp Group", "include_explanations": True, "include_answers": True},
         # Matches the attached HM_Prime_Guava sample until the admin edits it.
-        "word_report": {"title": "Horticulture Master Prime", "font": "Calibri", "font_size": 11, "heading_color": "006400", "body_color": "202020", "margin_inches": 0.7, "watermark": "", "header": "Horticulture Master Prime", "footer": "Conducted by Horticulture Master Team", "qr_caption": "Join Horticulture Master Official WhatsApp Group"},
+        "word_report": {"title": "Horticulture Master", "font": "Calibri", "font_size": 11, "heading_color": "006400", "body_color": "202020", "margin_inches": 0.7, "watermark": "", "header": "", "footer": "Conducted by Horticulture Master", "qr_caption": "Join Horticulture Master Official WhatsApp Group"},
         "student_report_card": {"title": "Student Report Card", "font": "Calibri", "font_size": 11, "heading_color": "006400", "body_color": "202020", "margin_inches": 0.7, "watermark": "", "header": "Horticulture Master Prime", "footer": "Verified By Horticulture Master", "qr_caption": "Join Horticulture Master Official WhatsApp Group"},
     },
 }
@@ -4010,11 +4010,12 @@ def get_document_settings():
         current["types"].setdefault(doc_type, copy.deepcopy(defaults))
         for key, value in defaults.items():
             current["types"][doc_type].setdefault(key, value)
-    # Upgrade the untouched v34 report title to the supplied sample's default;
-    # any explicit title the admin already chose remains as-is.
+    # Persist the approved branding across existing installs, replacing the
+    # legacy Prime title, repeated header and Team suffix in saved settings.
     report_cfg = current["types"].get("word_report", {})
-    if report_cfg.get("title") == "Horticulture Master Prime Full Quiz Report":
-        report_cfg["title"] = DEFAULT_DOCUMENT_SETTINGS["types"]["word_report"]["title"]
+    approved_branding = normalize_word_report_branding(report_cfg)
+    if any(report_cfg.get(key) != value for key, value in approved_branding.items()):
+        report_cfg.update(approved_branding)
         needs_save = True
     return current
 
@@ -6511,7 +6512,7 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
     try:
         doc = Document()
         document_cfg = get_document_settings()
-        report_cfg = document_cfg["types"]["word_report"]
+        report_cfg = normalize_word_report_branding(document_cfg["types"]["word_report"])
         student_cfg = document_cfg["types"]["student_report_card"]
         assets = document_cfg["assets"]
         try:
@@ -6520,7 +6521,7 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
             section.top_margin = section.bottom_margin = section.left_margin = section.right_margin = Inches(margin)
             header = section.header
             header_para = header.paragraphs[0]
-            header_para.text = report_cfg.get("header", "Horticulture Master Prime")
+            header_para.text = ""
             header_para.style.font.color.rgb = RGBColor.from_string(report_cfg.get("heading_color", "006400"))
             header_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
         except Exception:
@@ -6544,7 +6545,7 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
                 pass
         p_title = doc.add_paragraph()
         p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        run_title = p_title.add_run(report_cfg.get("title", "Horticulture Master Prime Full Quiz Report") + " ⭐\n")
+        run_title = p_title.add_run("Horticulture Master\n")
         run_title.font.size = Pt(int(report_cfg.get("font_size", 11)) + 15)
         run_title.font.bold = True
         run_title.font.color.rgb = RGBColor.from_string(report_cfg.get("heading_color", "006400"))
@@ -6687,16 +6688,12 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None)
             if not link.get("enabled", True) or not ({"word_report", "student_report_card"} & set(link.get("targets", []))):
                 continue
             add_link_section(link.get("title", "Link"), "Open link", link.get("url", ""))
-        verified = doc.add_paragraph()
-        verified.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-        verified.add_run("Verified By\nHorticulture Master Team\n").bold = True
-        if stamp_file and os.path.isfile(stamp_file):
-            try: verified.add_run().add_picture(stamp_file, width=Inches(1.2))
-            except Exception: pass
         if report_cfg.get("watermark"):
             doc.add_paragraph(report_cfg["watermark"]).alignment = WD_ALIGN_PARAGRAPH.CENTER
-        if report_cfg.get("footer"):
-            doc.sections[0].footer.paragraphs[0].text = report_cfg["footer"]
+        # Keep only the single approved credit at the bottom of report pages.
+        footer_para = doc.sections[0].footer.paragraphs[0]
+        footer_para.text = "Conducted by Horticulture Master"
+        footer_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
         output = BytesIO()
         doc.save(output)
@@ -6813,7 +6810,7 @@ async def create_word_report(session, quiz, ranking, context):
             pass
         return
     topic_clean = re.sub(r'\W+', '_', quiz.get("topic", "Report"))[:20]
-    filename = f"HM_Prime_{topic_clean}.docx"
+    filename = f"Horticulture_Master_{topic_clean}.docx"
     output.name = filename
     await send_with_retry(
         context,
@@ -6821,10 +6818,10 @@ async def create_word_report(session, quiz, ranking, context):
         document=output,
         filename=filename,
         caption=(
-            f"📄 *Horticulture Master Prime — Full Report*\n\n"
+            f"📄 *Horticulture Master — Full Report*\n\n"
             f"👥 Participants: {len(ranking)}\n"
             f"🏆 Complete Leaderboard + Marking + Time included\n\n"
-            f"Conducted by *Horticulture Master Team*"
+            f"Conducted by *Horticulture Master*"
         ),
         parse_mode="Markdown",
         read_timeout=600, write_timeout=600, connect_timeout=120
