@@ -65,6 +65,7 @@ from question_studio import (
     BulkQuestionEditError, prepare_bulk_question_updates,
 )
 from jitendra_series_seed import seed_jitendra_series
+from live_quiz_reporting import build_live_quiz_ranking
 
 # =========================================================
 # 📦 EXTERNAL DEPENDENCIES
@@ -6243,55 +6244,7 @@ async def finish_group(sid, context):
                     retry_channel_verification(participant_id, profile)
                     for participant_id, profile in pending_channel_checks
                 ])
-        ranking_by_uid = {}
-        # Include every channel-verified participant, even if they did not answer
-        # any question. Non-subscribers and unverifiable users stay unranked.
-        for participant_id, profile in participant_registry.items():
-            participant_id = str(participant_id)
-            if not isinstance(profile, dict):
-                profile = {"name": str(profile or "")}
-            participant_name = str(profile.get("name") or "").strip()
-            if not participant_name:
-                continue
-            channel_required = profile.get("channel_required")
-            if channel_required is True:
-                eligible = (
-                    profile.get("channel_member") is True
-                    or profile.get("eligibility") == "eligible"
-                )
-            elif channel_required is False:
-                eligible = True
-            else:
-                # Preserve already-scored players in older/interrupted sessions.
-                eligible = participant_id in players
-            if not eligible:
-                continue
-            player = players.get(participant_id, {})
-            ranking_by_uid[participant_id] = {
-                "uid": participant_id,
-                "name": participant_name,
-                "score": float(player.get("score", 0) or 0),
-                "correct": int(player.get("correct", 0) or 0),
-                "wrong": int(player.get("wrong", 0) or 0),
-                "fast": int(player.get("fast_count", 0) or 0),
-                "time": float(player.get("time_taken", 0) or 0),
-            }
-        # Older interrupted sessions may not have a participant registry. Preserve
-        # their already-scored players rather than losing a result on restart.
-        for uid, player in players.items():
-            uid = str(uid)
-            if uid in participant_registry or uid in ranking_by_uid:
-                continue
-            ranking_by_uid[uid] = {
-                "uid": uid, "name": player.get("name", "Unknown"),
-                "score": float(player.get("score", 0) or 0),
-                "correct": int(player.get("correct", 0) or 0),
-                "wrong": int(player.get("wrong", 0) or 0),
-                "fast": int(player.get("fast_count", 0) or 0),
-                "time": float(player.get("time_taken", 0) or 0),
-            }
-        ranking = list(ranking_by_uid.values())
-        ranking.sort(key=lambda x: (-float(x.get("score", 0) or 0), float(x.get("time", 0) or 0)))
+        ranking = build_live_quiz_ranking(players, participant_registry)
         participant_count = len(ranking)
         if system_data.get("feat_ms_word_reports", True) and quiz.get("quiz_report_enabled", True):
             report_task = asyncio.create_task(create_word_report(session, quiz, ranking, context))
