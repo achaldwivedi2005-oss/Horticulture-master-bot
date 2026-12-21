@@ -6843,10 +6843,12 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
         platform_note_run = p_platform_note.add_run("Scan a QR code to join our official community.")
         platform_note_run.font.size = Pt(9)
 
+        # Use the verified official platform URLs supplied for the report-card QR codes.
+        # Do not let older saved document-customization URLs override these links.
         platform_links = build_official_platform_links(
-            document_url_for_target("word_report", "whatsapp") or WHATSAPP_LINK,
-            document_url_for_target("word_report", "group") or GROUP_LINK,
-            document_url_for_target("word_report", "channel") or CHANNEL_LINK,
+            WHATSAPP_LINK,
+            GROUP_LINK,
+            CHANNEL_LINK,
         )
         platform_table = doc.add_table(rows=1, cols=len(platform_links))
         platform_table.alignment = WD_TABLE_ALIGNMENT.CENTER
