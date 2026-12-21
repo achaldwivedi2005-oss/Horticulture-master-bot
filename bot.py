@@ -3516,8 +3516,9 @@ def render_leaderboard_view(view_id, mode="10", page=0):
     lines = list(snapshot.get("header", []))
     if lines and lines[-1] != "":
         lines.append("")
-    label = "All Participants" if mode == "all" else f"Top {mode}"
-    lines.append(f"🏆 *LEADERBOARD — {label}*")
+    is_live_quiz = snapshot.get("kind") == "live"
+    label = "LEADERBOARD" if is_live_quiz else ("All Participants" if mode == "all" else f"Top {mode}")
+    lines.append(f"🏆 *{label}*")
     if mode == "all" and total:
         lines.append(f"_Showing {start + 1}–{end} of {total} participants · Page {page + 1}/{pages}_")
     lines.append("")
@@ -3531,9 +3532,8 @@ def render_leaderboard_view(view_id, mode="10", page=0):
             streak_code = chr(96) + str(player.get("streak", 0)) + chr(96)
             lines.append(f"{medal} *{name}*\n   {escape_markdown(rank_title)} · XP: {xp_code} · 🔥 {streak_code}")
         else:
-            prime = " ⭐" if player.get("is_prime") else ""
             lines.append(
-                f"{medal} *{name}*{prime} — *{player.get('score', 0):g} pts*\n"
+                f"{medal} *{name}* — *{player.get('score', 0):g} pts*\n"
                 f"   ✅ {player.get('correct', 0)} · ❌ {player.get('wrong', 0)} · ⚡ {player.get('fast', 0)} · ⏱ {format_time(player.get('time', 0))}"
             )
         lines.append("")
@@ -3541,11 +3541,13 @@ def render_leaderboard_view(view_id, mode="10", page=0):
     if not total:
         lines.append("No participants are ranked yet.")
 
-    buttons = [[
-        InlineKeyboardButton("Top 10", callback_data=f"lbview|{view_id}|10|0"),
-        InlineKeyboardButton("Top 20", callback_data=f"lbview|{view_id}|20|0"),
-        InlineKeyboardButton("All", callback_data=f"lbview|{view_id}|all|0"),
-    ]]
+    buttons = []
+    if not is_live_quiz:
+        buttons.append([
+            InlineKeyboardButton("Top 10", callback_data=f"lbview|{view_id}|10|0"),
+            InlineKeyboardButton("Top 20", callback_data=f"lbview|{view_id}|20|0"),
+            InlineKeyboardButton("All", callback_data=f"lbview|{view_id}|all|0"),
+        ])
     if mode == "all" and pages > 1:
         nav = []
         if page > 0:
@@ -3554,7 +3556,7 @@ def render_leaderboard_view(view_id, mode="10", page=0):
             nav.append(InlineKeyboardButton("Next →", callback_data=f"lbview|{view_id}|all|{page + 1}"))
         if nav:
             buttons.append(nav)
-    return "\n".join(lines).strip(), InlineKeyboardMarkup(buttons)
+    return "\n".join(lines).strip(), (InlineKeyboardMarkup(buttons) if buttons else None)
 
 
 async def rank_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -6291,8 +6293,7 @@ async def finish_group(sid, context):
             report_task = asyncio.create_task(
                 create_word_report(session, quiz, ranking, context, unauthenticated_rows)
             )
-        if quiz.get("question_bank_enabled", False):
-            question_bank_task = asyncio.create_task(generate_word_doc(quiz, context, session["chat_id"]))
+        # The question bank is embedded in the full MS Word quiz report.
 
         for uid, p in players.items():
             uid_str = str(uid)
@@ -6380,20 +6381,16 @@ async def finish_group(sid, context):
         quiz_lb.sort(key=lambda x: x.get("score", 0), reverse=True)
         needs_save = True
 
-        # ---- LIVE QUIZ LEADERBOARD: Top 10 / Top 20 / All ----
-        for player in ranking:
-            user_profile = users_data.get(str(player.get("uid")), {})
-            prime_record = premium_members.get(str(player.get("uid")), {})
-            player["is_prime"] = bool(user_profile.get("stars_prime") or prime_record.get("status") == "active")
-
+        # ---- LIVE QUIZ LEADERBOARD: configured display limit, no mode selector ----
+        total_live_participants = len(ranking) + len(unauthenticated_rows)
         leaderboard_header = [
             "🏁 *QUIZ FINISHED!*",
             "",
-            "✨🌿 *Horticulture Master Prime* ⭐✨",
+            "🌿 *Horticulture Master*",
             f"📚 *{escape_markdown(quiz.get('subject', 'Uncategorized'))}* — *{escape_markdown(quiz.get('topic', 'General'))}*",
             f"❓ Questions: *{len(session['questions'])}*",
             f"⏱ Timer: *{quiz.get('timer', 30)}s* · Marking: *+{quiz.get('mark_correct', 4):g} / {quiz.get('mark_wrong', -1):g}*",
-            f"👥 Participants: *{participant_count}*",
+            f"👥 Total Participants: *{total_live_participants}*",
         ]
         store_leaderboard_view(
             sid,
@@ -6410,24 +6407,16 @@ async def finish_group(sid, context):
             reply_markup=leaderboard_markup,
         )
 
-        unverified = [
-            (participant_id, item) for participant_id, item in participant_registry.items()
-            if isinstance(item, dict)
-            and item.get("eligibility") in ("not_verified", "verification_unavailable")
-            and str(participant_id) not in {str(x["uid"]) for x in ranking}
-        ]
-        if unverified:
-            notice_lines = ["📢 *CHANNEL MEMBERSHIP — NOT RANKED*"]
-            for participant_id, item in unverified:
-                display_name = clean_markdown_name(item.get("name") or "Telegram user")
-                username = str(item.get("username") or "").strip().lstrip("@")
-                username_text = f" (@{escape_markdown(username)})" if username else ""
-                if item.get("eligibility") == "verification_unavailable":
-                    reason = "Channel membership could not be verified; score excluded."
-                else:
-                    reason = "Not subscribed to the official channel; score excluded."
-                notice_lines.append(f"• {display_name}{username_text} — _{reason}_")
-            await send_with_retry(context, session["chat_id"], text="\n".join(notice_lines), parse_mode="Markdown")
+        guest_names = []
+        ranked_ids = {str(x["uid"]) for x in ranking}
+        for participant_id, item in participant_registry.items():
+            if not isinstance(item, dict) or str(participant_id) in ranked_ids:
+                continue
+            if item.get("eligibility") in ("not_verified", "verification_unavailable"):
+                guest_names.append(clean_markdown_name(item.get("name") or "Telegram user"))
+        if guest_names:
+            guest_lines = ["👤 *GUEST MEMBER*"] + [f"• {name}" for name in guest_names]
+            await send_with_retry(context, session["chat_id"], text="\n".join(guest_lines), parse_mode="Markdown")
 
     except Exception as e:
         logger.error(f"Error during finish_group calculations: {e}")
@@ -6780,6 +6769,28 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
             r.font.color.rgb = RGBColor(0, 0, 0)
 
         doc.add_page_break()
+        doc.add_heading("DETAILED QUESTION BANK", level=1)
+        for question_number, question in enumerate(session_questions, 1):
+            doc.add_heading(f"Question {question_number}", level=2)
+            doc.add_paragraph(str(question.get("question", "")))
+            options = list(question.get("options") or [])
+            for option_index, option in enumerate(options):
+                doc.add_paragraph(f"{option_index + 1}. {option}")
+            try:
+                correct_index = int(question.get("correct", 0))
+            except (TypeError, ValueError):
+                correct_index = -1
+            if 0 <= correct_index < len(options):
+                answer_para = doc.add_paragraph()
+                answer_run = answer_para.add_run(f"Correct Answer: {options[correct_index]}")
+                answer_run.bold = True
+                answer_run.font.color.rgb = RGBColor(0, 100, 0)
+            if question.get("tag"):
+                doc.add_paragraph(f"Category/Tag: {question.get('tag')}")
+            if question.get("explanation"):
+                doc.add_paragraph(f"Explanation: {question.get('explanation')}")
+
+        doc.add_page_break()
         # Final branding page: display the brand artwork and make the QR image
         # itself the only WhatsApp hyperlink. Do not print a separate invite URL.
         p_brand = doc.add_paragraph()
@@ -6812,7 +6823,7 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
             doc.add_paragraph(report_cfg["watermark"]).alignment = WD_ALIGN_PARAGRAPH.CENTER
         # Keep only the single approved credit at the bottom of report pages.
         footer_para = doc.sections[0].footer.paragraphs[0]
-        footer_para.text = "Conducted by Horticulture Master"
+        footer_para.text = "Conducted by Horticulture Master Team"
         footer_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
         output = BytesIO()
@@ -6945,9 +6956,9 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
         caption=(
             f"📄 *Horticulture Master — Full Report*\n\n"
             f"👥 Total Participants: {len(ranking) + len(unauthenticated or [])}\n"
-            f"✅ Authenticated: {len(ranking)} · ⚠️ Unauthenticated: {len(unauthenticated or [])}\n"
-            f"🏆 Complete Score + Correct + Wrong + Fast + Time + Percent included\n\n"
-            f"Conducted by *Horticulture Master*"
+            f"📚 Category: {escape_markdown(quiz.get('subject', 'Uncategorized'))}\n"
+            f"🎯 Topic: {escape_markdown(quiz.get('topic', 'General'))}\n\n"
+            f"Conducted by *Horticulture Master Team*"
         ),
         parse_mode="Markdown",
         read_timeout=600, write_timeout=600, connect_timeout=120
