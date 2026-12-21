@@ -78,3 +78,156 @@ def normalize_word_report_branding(report_settings):
     settings["header"] = ""
     settings["footer"] = "Conducted by Horticulture Master"
     return settings
+
+
+
+def record_unauthenticated_answer(
+    session,
+    poll_id,
+    user_id,
+    user_name,
+    question_index,
+    question,
+    selected_index,
+    time_spent,
+    mark_correct=4,
+    mark_wrong=-1,
+    fast_threshold=5.0,
+    speed_bonus_enabled=True,
+):
+    """Save an unsubscribed participant's quiz metrics for the report only.
+
+    This intentionally does not award XP, coins, referrals, or user-history updates.
+    The answer is deduplicated using the same per-poll registry as authenticated
+    participants, so a Telegram poll update cannot be counted twice.
+    """
+    answered = session.setdefault("answered", {})
+    poll_users = answered.setdefault(poll_id, [])
+    if user_id in poll_users or str(user_id) in poll_users:
+        return False
+    poll_users.append(user_id)
+
+    uid = str(user_id)
+    report_players = session.setdefault("unauthenticated_players", {})
+    player = report_players.setdefault(uid, {
+        "name": str(user_name or "Unknown"),
+        "score": 0.0,
+        "correct": 0,
+        "wrong": 0,
+        "fast_count": 0,
+        "answered": 0,
+        "time_taken": 0.0,
+        "question_results": [],
+    })
+    player["name"] = str(user_name or player.get("name") or "Unknown")
+    player["answered"] = int(player.get("answered", 0) or 0) + 1
+    elapsed = max(0.0, float(time_spent or 0))
+    player["time_taken"] = float(player.get("time_taken", 0) or 0) + elapsed
+
+    options = list(question.get("options") or [])
+    try:
+        correct_index = int(question.get("correct", 0))
+    except (TypeError, ValueError):
+        correct_index = 0
+    selected_index = int(selected_index) if selected_index is not None else -1
+    is_correct = selected_index == correct_index
+    selected_option = options[selected_index] if 0 <= selected_index < len(options) else ""
+    correct_option = options[correct_index] if 0 <= correct_index < len(options) else ""
+    player.setdefault("question_results", []).append({
+        "number": int(question_index) + 1,
+        "question": str(question.get("question", "")),
+        "tag": str(question.get("tag", "")),
+        "selected_idx": selected_index,
+        "selected_option": selected_option,
+        "correct_idx": correct_index,
+        "correct_option": correct_option,
+        "correct": is_correct,
+        "seconds": round(elapsed, 2),
+        "explanation": str(question.get("explanation", "")),
+    })
+
+    if is_correct:
+        player["correct"] = int(player.get("correct", 0) or 0) + 1
+        player["score"] = float(player.get("score", 0) or 0) + float(mark_correct)
+        if speed_bonus_enabled and elapsed <= float(fast_threshold):
+            player["fast_count"] = int(player.get("fast_count", 0) or 0) + 1
+    else:
+        player["wrong"] = int(player.get("wrong", 0) or 0) + 1
+        player["score"] = float(player.get("score", 0) or 0) + float(mark_wrong)
+
+    return True
+
+
+def promote_unauthenticated_player(session, user_id):
+    """Move report-only metrics into the normal player record after verification."""
+    uid = str(user_id)
+    report_players = session.setdefault("unauthenticated_players", {})
+    report_player = report_players.pop(uid, None)
+    if not report_player:
+        return False
+
+    players = session.setdefault("players", {})
+    player = players.get(uid)
+    if not isinstance(player, dict):
+        players[uid] = report_player
+        return True
+
+    for key in ("score", "correct", "wrong", "fast_count", "answered", "time_taken"):
+        player[key] = (
+            float(player.get(key, 0) or 0) + float(report_player.get(key, 0) or 0)
+            if key in ("score", "time_taken")
+            else int(player.get(key, 0) or 0) + int(report_player.get(key, 0) or 0)
+        )
+    player.setdefault("question_results", [])
+    player["question_results"].extend(report_player.get("question_results", []))
+    if not player.get("name"):
+        player["name"] = report_player.get("name") or "Unknown"
+    return True
+
+
+def build_live_quiz_unauthenticated_rows(participant_registry, unauthenticated_players=None, scored_players=None):
+    """Return every non-member/unverifiable participant with their full report metrics."""
+    participant_registry = participant_registry if isinstance(participant_registry, dict) else {}
+    unauthenticated_players = unauthenticated_players if isinstance(unauthenticated_players, dict) else {}
+    scored_players = scored_players if isinstance(scored_players, dict) else {}
+    rows = []
+
+    for participant_id, profile in participant_registry.items():
+        uid = str(participant_id)
+        if not isinstance(profile, dict):
+            profile = {"name": str(profile or "")}
+        if profile.get("channel_required") is not True:
+            continue
+
+        member_status = profile.get("channel_member")
+        eligibility = str(profile.get("eligibility") or "")
+        if member_status is False or eligibility == "not_verified":
+            status = "Not subscribed"
+        elif member_status is None or eligibility == "verification_unavailable":
+            status = "Could not verify"
+        else:
+            continue
+
+        report_player = unauthenticated_players.get(uid, {})
+        scored_player = scored_players.get(uid, {})
+        report_player = report_player if isinstance(report_player, dict) else {}
+        scored_player = scored_player if isinstance(scored_player, dict) else {}
+
+        def combine(key, alternate=None):
+            left = report_player.get(key, 0) or 0
+            right = scored_player.get(alternate or key, 0) or 0
+            return left + right
+
+        rows.append({
+            "uid": uid,
+            "name": str(profile.get("name") or report_player.get("name") or scored_player.get("name") or "Unknown"),
+            "status": status,
+            "score": float(combine("score")),
+            "correct": int(combine("correct")),
+            "wrong": int(combine("wrong")),
+            "fast": int(combine("fast_count", "fast_count")),
+            "time": float(combine("time_taken", "time_taken")),
+        })
+
+    rows.sort(key=lambda row: (str(row.get("name", "")).casefold(), str(row.get("uid", ""))))
+    return rows
