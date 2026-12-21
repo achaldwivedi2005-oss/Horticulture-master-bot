@@ -1,6 +1,12 @@
 import unittest
 
-from live_quiz_reporting import build_live_quiz_ranking, normalize_word_report_branding
+from live_quiz_reporting import (
+    build_live_quiz_ranking,
+    build_live_quiz_unauthenticated_rows,
+    normalize_word_report_branding,
+    promote_unauthenticated_player,
+    record_unauthenticated_answer,
+)
 
 
 class LiveQuizRankingTests(unittest.TestCase):
@@ -98,6 +104,140 @@ class WordReportBrandingTests(unittest.TestCase):
         self.assertEqual(settings["title"], "Horticulture Master")
         self.assertEqual(settings["header"], "")
         self.assertEqual(settings["footer"], "Conducted by Horticulture Master")
+
+
+
+
+class UnauthenticatedLiveQuizReportTests(unittest.TestCase):
+    def test_unsubscribed_answers_keep_all_report_metrics_without_rewards(self):
+        session = {
+            "mark_correct": 4,
+            "mark_wrong": -1,
+            "answered": {},
+            "players": {},
+        }
+        question = {
+            "question": "Which fruit is Sapota?",
+            "options": ["Mango", "Sapota", "Apple", "Guava"],
+            "correct": 1,
+            "explanation": "Sapota is a tropical fruit.",
+        }
+
+        first = record_unauthenticated_answer(
+            session, "poll-1", 201, "Guest One", 0, question, 1, 3.2,
+            mark_correct=4, mark_wrong=-1, fast_threshold=5, speed_bonus_enabled=True,
+        )
+        second = record_unauthenticated_answer(
+            session, "poll-2", 201, "Guest One", 1, question, 0, 12.5,
+            mark_correct=4, mark_wrong=-1, fast_threshold=5, speed_bonus_enabled=True,
+        )
+        duplicate = record_unauthenticated_answer(
+            session, "poll-2", 201, "Guest One", 1, question, 0, 12.5,
+            mark_correct=4, mark_wrong=-1, fast_threshold=5, speed_bonus_enabled=True,
+        )
+
+        self.assertTrue(first)
+        self.assertTrue(second)
+        self.assertFalse(duplicate)
+        row = session["unauthenticated_players"]["201"]
+        self.assertEqual(row["score"], 3)
+        self.assertEqual(row["correct"], 1)
+        self.assertEqual(row["wrong"], 1)
+        self.assertEqual(row["fast_count"], 1)
+        self.assertAlmostEqual(row["time_taken"], 15.7, places=1)
+        self.assertEqual(row["answered"], 2)
+        self.assertEqual(session["players"], {})
+        self.assertEqual(row["question_results"][0]["correct_option"], "Sapota")
+
+    def test_unsubscribed_metrics_promote_when_member_is_verified(self):
+        session = {
+            "players": {},
+            "unauthenticated_players": {
+                "201": {
+                    "name": "Guest One", "score": 7, "correct": 2, "wrong": 1,
+                    "fast_count": 1, "answered": 3, "time_taken": 19.5,
+                    "question_results": [{"number": 1}],
+                }
+            },
+        }
+
+        promoted = promote_unauthenticated_player(session, 201)
+
+        self.assertTrue(promoted)
+        self.assertNotIn("201", session["unauthenticated_players"])
+        self.assertEqual(session["players"]["201"]["score"], 7)
+        self.assertEqual(session["players"]["201"]["correct"], 2)
+        self.assertEqual(session["players"]["201"]["wrong"], 1)
+        self.assertEqual(session["players"]["201"]["fast_count"], 1)
+        self.assertAlmostEqual(session["players"]["201"]["time_taken"], 19.5)
+        self.assertEqual(session["players"]["201"]["question_results"], [{"number": 1}])
+
+    def test_unauthenticated_rows_include_all_users_and_every_metric(self):
+        participants = {
+            str(uid): {
+                "name": f"Guest {uid}",
+                "channel_required": True,
+                "channel_member": False,
+                "eligibility": "not_verified",
+            }
+            for uid in range(1, 126)
+        }
+        participants["200"] = {
+            "name": "Verification unavailable",
+            "channel_required": True,
+            "channel_member": None,
+            "eligibility": "verification_unavailable",
+        }
+        participants["300"] = {
+            "name": "Subscribed",
+            "channel_required": True,
+            "channel_member": True,
+            "eligibility": "eligible",
+        }
+        unauth_players = {
+            str(uid): {
+                "score": uid,
+                "correct": 5,
+                "wrong": 2,
+                "fast_count": 3,
+                "time_taken": 22.5,
+            }
+            for uid in range(1, 126)
+        }
+        rows = build_live_quiz_unauthenticated_rows(participants, unauth_players)
+
+        self.assertEqual(len(rows), 126)
+        self.assertEqual({row["uid"] for row in rows}, {*(str(uid) for uid in range(1, 126)), "200"})
+        self.assertNotIn("300", {row["uid"] for row in rows})
+        first = next(row for row in rows if row["uid"] == "1")
+        self.assertEqual(first["name"], "Guest 1")
+        self.assertEqual(first["score"], 1)
+        self.assertEqual(first["correct"], 5)
+        self.assertEqual(first["wrong"], 2)
+        self.assertEqual(first["fast"], 3)
+        self.assertEqual(first["time"], 22.5)
+        unknown = next(row for row in rows if row["uid"] == "200")
+        self.assertEqual(unknown["status"], "Could not verify")
+
+    def test_zero_answer_unsubscribed_member_is_still_listed(self):
+        rows = build_live_quiz_unauthenticated_rows(
+            {
+                "201": {
+                    "name": "No answers",
+                    "channel_required": True,
+                    "channel_member": False,
+                    "eligibility": "not_verified",
+                }
+            },
+            {},
+        )
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["score"], 0)
+        self.assertEqual(rows[0]["correct"], 0)
+        self.assertEqual(rows[0]["wrong"], 0)
+        self.assertEqual(rows[0]["fast"], 0)
+        self.assertEqual(rows[0]["time"], 0)
 
 
 if __name__ == "__main__":
