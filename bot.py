@@ -11037,8 +11037,34 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         needs_save = True
         await query.answer(("Added to " if is_enabled else "Removed from ") + label)
-        query.data = f"miniappquiz|{quiz_id}"
-        await callback_handler(update, context)
+        # CallbackQuery.data is read-only in python-telegram-bot. Refresh the
+        # submenu directly instead of mutating the callback object and
+        # recursively invoking callback_handler.
+        section_labels = (
+            ("mini_quiz", "Mini Quiz"),
+            ("pyq", "PYQ"),
+            ("test_series", "Test Series"),
+            ("mock_test", "Mock Test"),
+        )
+        assigned = set(quiz.get("miniapp_assignments", []))
+        buttons = []
+        status_lines = [
+            "📱 *Mini App Sections*",
+            "",
+            "Choose where this saved quiz should appear. Each section can be managed independently.",
+            "",
+        ]
+        for section_key, section_label in section_labels:
+            added = section_key in assigned
+            status_lines.append(("✅ " if added else "○ ") + section_label)
+            button_text = ("✅ Added · Remove from " if added else "➕ Add to ") + section_label
+            buttons.append([InlineKeyboardButton(button_text, callback_data=f"miniappsection|{quiz_id}|{section_key}")])
+        buttons.append([InlineKeyboardButton("🔙 Edit Quiz", callback_data=f"editquiz|{quiz_id}")])
+        await query.edit_message_text(
+            "\\n".join(status_lines),
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(buttons),
+        )
         return
 
     if data.startswith("miniappact|"):
