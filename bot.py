@@ -9733,6 +9733,67 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("Send: Level Name | XP threshold\nExample: Expert | 800")
         return
 
+    if data in ("security_group_select", "security_scan_group_select", "security_verify_group_select", "security_permissions_group_select"):
+        if uid != ADMIN_ID: return
+        action = {"security_group_select": "dashboard", "security_scan_group_select": "scan",
+                  "security_verify_group_select": "verify", "security_permissions_group_select": "permissions"}[data]
+        groups = [(gid, info) for gid, info in saved_groups.items()
+                  if info.get("type") in ("group", "supergroup") and info.get("bot_status") == "active"]
+        if not groups:
+            await query.answer("No saved active groups. Add the bot to a group first.", show_alert=True)
+            return
+        buttons = [[InlineKeyboardButton("👥 " + str(info.get("title") or gid)[:42],
+                                         callback_data=f"security_select|{action}|{gid}")]
+                   for gid, info in sorted(groups, key=lambda item: str(item[1].get("title") or item[0]).lower())[:40]]
+        buttons.append([InlineKeyboardButton("🔙 Security Center", callback_data="security_dashboard")])
+        await query.edit_message_text("📢 Select the Telegram group for this security action:", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("security_select|"):
+        if uid != ADMIN_ID: return
+        parts = data.split("|", 2)
+        if len(parts) != 3: return
+        action, gid = parts[1], parts[2]
+        if gid not in saved_groups or saved_groups[gid].get("type") not in ("group", "supergroup"):
+            await query.answer("Group is not available.", show_alert=True)
+            return
+        system_data["security_group_id"] = gid
+        needs_save = True
+        await query.answer("Group selected")
+        if action == "scan":
+            await run_security_group_scan(context, gid, uid)
+        elif action == "verify":
+            await run_security_member_verification(context, gid, uid)
+        elif action == "permissions":
+            await run_security_permission_check(context, gid, uid)
+        else:
+            query.data = "security_dashboard"
+            await callback_handler(update, context)
+        return
+
+    if data == "security_new_member_toggle":
+        if uid != ADMIN_ID: return
+        enabled = not bool(system_data.get("security_new_member_verification", False))
+        system_data["security_new_member_verification"] = enabled
+        needs_save = True
+        await query.answer("New Member Verification " + ("ON" if enabled else "OFF"))
+        query.data = "security_dashboard"
+        await callback_handler(update, context)
+        return
+
+    if data.startswith("security_progress_hide|"):
+        if uid != ADMIN_ID: return
+        gid = data.split("|", 1)[1]
+        if str(query.message.chat_id) != gid:
+            await query.answer("Use this button in the selected group.", show_alert=True)
+            return
+        try:
+            await query.message.delete()
+            await query.answer("Scanning display hidden in this group.")
+        except Exception as exc:
+            await query.answer("Unable to hide: " + exc.__class__.__name__, show_alert=True)
+        return
+
     if data == "security_toggle":
         if uid != ADMIN_ID: return
         enabled = not bool(system_data.get("security_enabled", False))
