@@ -50,7 +50,7 @@ from threading import Thread, Lock, BoundedSemaphore
 from io import BytesIO
 from collections import deque
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatMemberUpdated, ChatMember, WebAppInfo, MenuButtonDefault, InputFile, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove, MessageEntity
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatMemberUpdated, ChatMember, ChatPermissions, WebAppInfo, MenuButtonDefault, InputFile, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove, MessageEntity
 from telegram.error import BadRequest, RetryAfter, Forbidden, NetworkError
 from telegram.ext import (
     Application, CommandHandler, MessageHandler, CallbackQueryHandler,
@@ -4246,6 +4246,209 @@ def clamav_status():
     except Exception as exc:
         return f"unavailable: {exc.__class__.__name__}"
 
+async def security_group_progress(context, gid, title, stage, percent, detail, message=None, admin_uid=None):
+    """Show scan progress in the selected group and keep controls in Admin's private chat."""
+    admin_uid = int(admin_uid or ADMIN_ID)
+    filled = max(0, min(10, int(percent / 10)))
+    bar = "▰" * filled + "▱" * (10 - filled)
+    body = (
+        "🛡️ HORTICULTURE MASTER SECURITY SCAN\n"
+        f"📢 Group: {title}\n\n"
+        f"🔄 {stage}\n"
+        f"{bar} {percent}%\n"
+        f"{detail}\n\n"
+        "Only Telegram-visible group information and tracked member IDs are checked."
+    )
+    hidden_progress = context.bot_data.setdefault("security_hidden_progress", set())
+    private_controls = context.bot_data.setdefault("security_private_progress", {})
+
+    if message is None:
+        # The selected group receives progress text only — no Hide button is posted there.
+        message = await context.bot.send_message(int(gid), body)
+        progress_key = f"{gid}:{message.message_id}"
+        try:
+            private_message = await context.bot.send_message(
+                admin_uid,
+                f"🛡️ *Security scan running*\n\n"
+                f"Group: *{escape_markdown(title)}*\n"
+                f"{bar} *{percent}%*\n"
+                f"{escape_markdown(stage)}\n"
+                f"{escape_markdown(detail)}",
+                parse_mode="Markdown",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton(
+                        "🙈 Hide Group Progress",
+                        callback_data=f"security_progress_hide|{gid}|{message.message_id}",
+                    )
+                ]]),
+            )
+            private_controls[progress_key] = {
+                "chat_id": admin_uid,
+                "message_id": private_message.message_id,
+            }
+        except Exception as exc:
+            logger.warning("Could not send private Security Center controls to Admin: %s", exc)
+        return message
+
+    progress_key = f"{gid}:{message.message_id}"
+    is_hidden = progress_key in hidden_progress
+
+    # While visible, update the selected group's progress message.
+    if not is_hidden:
+        try:
+            await context.bot.edit_message_text(
+                chat_id=int(gid),
+                message_id=message.message_id,
+                text=body,
+            )
+        except Exception as exc:
+            logger.warning("Group scan progress edit failed for %s: %s", progress_key, exc)
+
+    # The private Admin progress card keeps updating after the group message is hidden.
+    control = private_controls.get(progress_key)
+    if control:
+        private_text = (
+            f"🛡️ *Security scan {'hidden in group' if is_hidden else 'running'}*\n\n"
+            f"Group: *{escape_markdown(title)}*\n"
+            f"{bar} *{percent}%*\n"
+            f"{escape_markdown(stage)}\n"
+            f"{escape_markdown(detail)}"
+        )
+        markup = None if is_hidden else InlineKeyboardMarkup([[
+            InlineKeyboardButton(
+                "🙈 Hide Group Progress",
+                callback_data=f"security_progress_hide|{gid}|{message.message_id}",
+            )
+        ]])
+        try:
+            await context.bot.edit_message_text(
+                chat_id=int(control["chat_id"]),
+                message_id=int(control["message_id"]),
+                text=private_text,
+                parse_mode="Markdown",
+                reply_markup=markup,
+            )
+        except Exception as exc:
+            logger.warning("Private scan progress update failed for %s: %s", progress_key, exc)
+    return message
+
+
+async def run_security_group_scan(context, gid, admin_uid):
+    title = str(saved_groups.get(str(gid), {}).get("title") or gid)
+    progress = None
+    summary = {}
+    try:
+        progress = await security_group_progress(context, gid, title, "Initializing scanner", 5, "Preparing group security checks")
+        await asyncio.sleep(0.7)
+        scanner = await asyncio.to_thread(clamav_status)
+        progress = await security_group_progress(context, gid, title, "Checking ClamAV scanner", 20, "Scanner status checked", progress)
+        await asyncio.sleep(0.7)
+        chat = await context.bot.get_chat(int(gid))
+        bot_user = await context.bot.get_me()
+        bot_member = await context.bot.get_chat_member(int(gid), bot_user.id)
+        progress = await security_group_progress(context, gid, title, "Checking bot permissions", 40, f"Bot status: {bot_member.status}", progress)
+        await asyncio.sleep(0.7)
+        admins = await context.bot.get_chat_administrators(int(gid))
+        progress = await security_group_progress(context, gid, title, "Auditing administrators", 55, f"Found {len(admins)} admins", progress)
+        await asyncio.sleep(0.7)
+        members = system_data.get("known_group_members", {}).get(str(gid), {})
+        candidates = list(members.items()) if isinstance(members, dict) else []
+        total = len(candidates)
+        progress = await security_group_progress(context, gid, title, "Verifying tracked members", 60, f"Checking {total} tracked IDs", progress)
+        active = left = unknown = 0
+        for index, (member_id, profile) in enumerate(candidates, 1):
+            try:
+                result = await context.bot.get_chat_member(int(gid), int(member_id))
+                status = str(result.status)
+                profile["status"] = status
+                profile["last_verified"] = int(time.time())
+                if status in ("member", "administrator", "creator") or (status == "restricted" and bool(getattr(result, "is_member", False))):
+                    active += 1
+                elif status in ("left", "kicked", "banned"):
+                    left += 1
+                else:
+                    unknown += 1
+            except Exception:
+                unknown += 1
+            if total and (index == total or index % max(1, total // 8) == 0):
+                percent = 60 + int(35 * index / total)
+                progress = await security_group_progress(context, gid, title, "Verifying tracked members", percent, f"Checked {index}/{total} tracked IDs", progress)
+                await asyncio.sleep(0.35)
+        summary = {"scanner": scanner, "bot": str(bot_member.status), "admins": len(admins),
+                   "checked": len(candidates), "active": active, "left": left, "unknown": unknown}
+        add_security_log({"timestamp": datetime.datetime.now(IST_TZ).isoformat(), "chat_id": int(gid),
+                          "status": "group_scan_complete", **summary})
+        await security_group_progress(context, gid, title, "Security scan complete", 100,
+                                      f"Scanner: {scanner} | Admins: {len(admins)} | Active: {active} | Left: {left} | Unknown: {unknown}", progress)
+        await context.bot.send_message(
+            admin_uid,
+            "✅ GROUP SECURITY SCAN COMPLETE\n\n"
+            f"Group: {title}\nClamAV: {scanner}\nBot status: {bot_member.status}\n"
+            f"Admins: {len(admins)}\nTracked members checked: {len(candidates)}\n"
+            f"Active: {active} | Left/banned: {left} | Unknown: {unknown}\n\n"
+            "Telegram does not expose a complete historical member roster; only tracked IDs were checked."
+        )
+        global needs_save
+        needs_save = True
+    except Exception as exc:
+        logger.exception("Security group scan failed for %s", gid)
+        try:
+            if progress:
+                await security_group_progress(context, gid, title, "Scan could not complete", 100, f"Error: {exc.__class__.__name__}", progress)
+            await context.bot.send_message(admin_uid, f"Security scan failed for {title}: {exc.__class__.__name__}")
+        except Exception:
+            pass
+
+
+async def run_security_member_verification(context, gid, admin_uid):
+    title = str(saved_groups.get(str(gid), {}).get("title") or gid)
+    members = system_data.get("known_group_members", {}).get(str(gid), {})
+    candidates = list(members.items()) if isinstance(members, dict) else []
+    progress = await security_group_progress(context, gid, title, "Starting member verification", 5, "Preparing checks")
+    active = left = unknown = 0
+    for index, (member_id, profile) in enumerate(candidates, 1):
+        try:
+            result = await context.bot.get_chat_member(int(gid), int(member_id))
+            status = str(result.status)
+            profile["status"] = status
+            profile["last_verified"] = int(time.time())
+            if status in ("member", "administrator", "creator") or (status == "restricted" and bool(getattr(result, "is_member", False))):
+                active += 1
+            elif status in ("left", "kicked", "banned"):
+                left += 1
+            else:
+                unknown += 1
+        except Exception:
+            unknown += 1
+        if candidates and (index == len(candidates) or index % max(1, len(candidates) // 10) == 0):
+            progress = await security_group_progress(context, gid, title, "Verifying members", 5 + int(90 * index / len(candidates)), f"Checked {index}/{len(candidates)} tracked members", progress)
+            await asyncio.sleep(0.3)
+    await security_group_progress(context, gid, title, "Member verification complete", 100, f"Active: {active} | Left/banned: {left} | Unknown: {unknown}", progress)
+    add_security_log({"timestamp": datetime.datetime.now(IST_TZ).isoformat(), "chat_id": int(gid),
+                      "status": "member_verification_complete", "checked": len(candidates),
+                      "active": active, "left": left, "unknown": unknown})
+    await context.bot.send_message(admin_uid, f"MEMBER VERIFICATION COMPLETE\n\n{title}\nChecked: {len(candidates)}\nActive: {active}\nLeft/banned: {left}\nUnknown: {unknown}")
+    global needs_save
+    needs_save = True
+
+
+async def run_security_permission_check(context, gid, admin_uid):
+    title = str(saved_groups.get(str(gid), {}).get("title") or gid)
+    progress = await security_group_progress(context, gid, title, "Checking permissions", 15, "Reading bot permissions")
+    await asyncio.sleep(0.7)
+    bot_user = await context.bot.get_me()
+    member = await context.bot.get_chat_member(int(gid), bot_user.id)
+    admins = await context.bot.get_chat_administrators(int(gid))
+    details = (
+        f"Bot status: {member.status}\n"
+        f"Delete messages: {bool(getattr(member, 'can_delete_messages', False))}\n"
+        f"Restrict members: {bool(getattr(member, 'can_restrict_members', False))}\n"
+        f"Invite users: {bool(getattr(member, 'can_invite_users', False))}\n"
+        f"Administrators: {len(admins)}"
+    )
+    await security_group_progress(context, gid, title, "Permission audit complete", 100, details, progress)
+    await context.bot.send_message(admin_uid, f"GROUP PERMISSIONS\n\n{title}\n{details}")
+
 def add_security_log(entry):
     logs = system_data.setdefault("security_logs", [])
     logs.append(entry)
@@ -4506,14 +4709,53 @@ def track_known_group_member(chat, user, status="seen"):
 
 
 async def group_chat_member_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Track group join/leave updates that Telegram sends to the bot."""
+    """Track group membership and optionally challenge newly joined members."""
     change = update.chat_member
     if not change or change.chat.type not in ("group", "supergroup"):
         return
     member = change.new_chat_member
     user = getattr(member, "user", None)
-    if user:
-        track_known_group_member(change.chat, user, getattr(member, "status", "unknown"))
+    if not user:
+        return
+    new_status = getattr(member, "status", "unknown")
+    old_status = getattr(change.old_chat_member, "status", "left")
+    track_known_group_member(change.chat, user, new_status)
+    joined = new_status in ("member", "restricted") and old_status in ("left", "kicked", "banned")
+    if not joined or not system_data.get("security_new_member_verification", False):
+        return
+    if getattr(user, "is_bot", False) or user.id == ADMIN_ID:
+        return
+    first, second = random.randint(2, 8), random.randint(1, 9)
+    answer = first + second
+    gid = str(change.chat.id)
+    pending = context.bot_data.setdefault("security_join_challenges", {})
+    try:
+        group_info = await context.bot.get_chat(change.chat.id)
+        default_permissions = getattr(group_info, "permissions", None)
+        permission_data = default_permissions.to_dict() if default_permissions else None
+        pending[f"{gid}:{user.id}"] = {
+            "answer": answer,
+            "created_at": int(time.time()),
+            "default_permissions": permission_data,
+        }
+        await context.bot.restrict_chat_member(
+            chat_id=change.chat.id, user_id=user.id,
+            permissions=ChatPermissions(can_send_messages=False),
+        )
+        choices = list({answer, answer + 1, max(0, answer - 1)})
+        random.shuffle(choices)
+        await context.bot.send_message(
+            change.chat.id,
+            f"👋 Welcome {user.mention_html()}!\n\nSolve {first} + {second} to unlock group messaging.",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton(str(choice), callback_data=f"security_join_verify|{gid}|{user.id}|{choice}")
+                for choice in choices
+            ]]),
+        )
+    except Exception:
+        pending.pop(f"{gid}:{user.id}", None)
+        logger.exception("New member verification could not start in group %s", gid)
 
 
 async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -9611,20 +9853,30 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if uid != ADMIN_ID: return
         status = await asyncio.to_thread(clamav_status)
         stats = system_data.get("security_stats", {})
-        text = ("🛡️ *Horticulture Master Prime Security*\n\n"
-                f"Protection: {'ON' if system_data.get('security_enabled') else 'OFF'}\n"
-                f"Scanner: {escape_markdown(status)}\nMode: {system_data.get('security_mode', 'monitor_only')}\n"
-                f"Group: {system_data.get('security_group_id') or 'Not configured'}\n\n"
-                f"Scanned: {stats.get('scanned', 0)} · Confirmed: {stats.get('detected', 0)}\n"
-                f"Quarantined: {stats.get('quarantined', 0)} · Failed/inconclusive: {stats.get('failed', 0)}\n"
-                f"Logs: {len(system_data.get('security_logs', []))}\n\n"
-                "Default mode is Monitor Only. Scanner unavailable means protection is degraded; no files are treated as clean.")
+        selected_group = str(system_data.get("security_group_id") or "")
+        selected_title = saved_groups.get(selected_group, {}).get("title") or "Not selected"
+        verification_on = bool(system_data.get("security_new_member_verification", False))
+        text = (
+            "🛡️ *HORTICULTURE MASTER — SECURITY CENTER*\n"
+            "_Admin-only panel · Telegram chat interface_\n\n"
+            "*🛡️ Security Scanner Status*\n"
+            f"ClamAV Scanner: {escape_markdown(status)}\n"
+            f"Real-time Protection: *{'ON' if system_data.get('security_enabled') else 'OFF'}*\n"
+            f"Selected Group: *{escape_markdown(selected_title)}*\n"
+            f"Threats Detected: *{stats.get('detected', 0)}*\n"
+            f"Quarantine: *{stats.get('quarantined', 0)} files*\n"
+            f"Files Scanned: *{stats.get('scanned', 0)}* · Failed: *{stats.get('failed', 0)}*\n"
+            f"New Member Verification: *{'ON' if verification_on else 'OFF'}*\n"
+            f"Security Logs: *{len(system_data.get('security_logs', []))}*"
+        )
         buttons = [
-            [InlineKeyboardButton("Turn ON / OFF", callback_data="security_toggle")],
-            [InlineKeyboardButton("Set Group ID", callback_data="security_group_set"), InlineKeyboardButton("Change Mode", callback_data="security_mode_menu")],
-            [InlineKeyboardButton("Test Scanner", callback_data="security_test"), InlineKeyboardButton("Update Signatures", callback_data="security_update")],
-            [InlineKeyboardButton("View Logs", callback_data="security_logs"), InlineKeyboardButton("Quarantine", callback_data="security_quarantine")],
-            [InlineKeyboardButton("Edit ON Message", callback_data="security_message|security_activation_message"), InlineKeyboardButton("Edit OFF Message", callback_data="security_message|security_deactivation_message")],
+            [InlineKeyboardButton("🔍 Scan Group", callback_data="security_scan_group_select"), InlineKeyboardButton("👥 Verify Members", callback_data="security_verify_group_select")],
+            [InlineKeyboardButton("🔐 Check Permissions", callback_data="security_permissions_group_select")],
+            [InlineKeyboardButton("📋 Security Logs", callback_data="security_logs"), InlineKeyboardButton("🗂 Quarantine", callback_data="security_quarantine")],
+            [InlineKeyboardButton("🔄 Refresh Status", callback_data="security_dashboard")],
+            [InlineKeyboardButton("👤 New Member Verification: " + ("ON" if verification_on else "OFF"), callback_data="security_new_member_toggle")],
+            [InlineKeyboardButton("🛡️ Real-time Protection: " + ("ON" if system_data.get('security_enabled') else "OFF"), callback_data="security_toggle")],
+            [InlineKeyboardButton("⚙️ Group Selection", callback_data="security_group_select")],
             [InlineKeyboardButton("🔙 Admin Control", callback_data="admin_control")],
         ]
         await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
@@ -9654,6 +9906,125 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if uid != ADMIN_ID: return
         creation[uid] = {"mode": "wait_level_threshold"}
         await query.edit_message_text("Send: Level Name | XP threshold\nExample: Expert | 800")
+        return
+
+    if data in ("security_group_select", "security_scan_group_select", "security_verify_group_select", "security_permissions_group_select"):
+        if uid != ADMIN_ID: return
+        action = {"security_group_select": "dashboard", "security_scan_group_select": "scan",
+                  "security_verify_group_select": "verify", "security_permissions_group_select": "permissions"}[data]
+        groups = [(gid, info) for gid, info in saved_groups.items()
+                  if info.get("type") in ("group", "supergroup") and info.get("bot_status") == "active"]
+        if not groups:
+            await query.answer("No saved active groups. Add the bot to a group first.", show_alert=True)
+            return
+        buttons = [[InlineKeyboardButton("👥 " + str(info.get("title") or gid)[:42],
+                                         callback_data=f"security_select|{action}|{gid}")]
+                   for gid, info in sorted(groups, key=lambda item: str(item[1].get("title") or item[0]).lower())[:40]]
+        buttons.append([InlineKeyboardButton("🔙 Security Center", callback_data="security_dashboard")])
+        await query.edit_message_text("📢 Select the Telegram group for this security action:", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("security_select|"):
+        if uid != ADMIN_ID: return
+        parts = data.split("|", 2)
+        if len(parts) != 3: return
+        action, gid = parts[1], parts[2]
+        if gid not in saved_groups or saved_groups[gid].get("type") not in ("group", "supergroup"):
+            await query.answer("Group is not available.", show_alert=True)
+            return
+        system_data["security_group_id"] = gid
+        needs_save = True
+        await query.answer("Group selected")
+        if action == "scan":
+            await run_security_group_scan(context, gid, uid)
+        elif action == "verify":
+            await run_security_member_verification(context, gid, uid)
+        elif action == "permissions":
+            await run_security_permission_check(context, gid, uid)
+        else:
+            query.data = "security_dashboard"
+            await callback_handler(update, context)
+        return
+
+    if data == "security_new_member_toggle":
+        if uid != ADMIN_ID: return
+        enabled = not bool(system_data.get("security_new_member_verification", False))
+        system_data["security_new_member_verification"] = enabled
+        needs_save = True
+        await query.answer("New Member Verification " + ("ON" if enabled else "OFF"))
+        query.data = "security_dashboard"
+        await callback_handler(update, context)
+        return
+
+    if data.startswith("security_join_verify|"):
+        parts = data.split("|")
+        if len(parts) != 4: return
+        gid, target_uid, selected = parts[1], int(parts[2]), int(parts[3])
+        if query.from_user.id != target_uid:
+            await query.answer("This verification button belongs to another member.", show_alert=True)
+            return
+        pending = context.bot_data.setdefault("security_join_challenges", {})
+        key = f"{gid}:{target_uid}"
+        challenge = pending.get(key)
+        if not challenge or int(time.time()) - int(challenge.get("created_at", 0)) > 600:
+            pending.pop(key, None)
+            await query.answer("Verification expired. Please ask an admin for help.", show_alert=True)
+            return
+        if selected != int(challenge.get("answer", -1)):
+            await query.answer("Incorrect answer. Try again.", show_alert=True)
+            return
+        try:
+            permission_data = challenge.get("default_permissions")
+            if permission_data:
+                restore_permissions = ChatPermissions.de_json(permission_data, context.bot)
+            else:
+                group_info = await context.bot.get_chat(int(gid))
+                restore_permissions = getattr(group_info, "permissions", None) or ChatPermissions.all_permissions()
+            await context.bot.restrict_chat_member(
+                chat_id=int(gid), user_id=target_uid,
+                permissions=restore_permissions,
+            )
+            pending.pop(key, None)
+            await query.edit_message_text("✅ Verification complete. You can now send messages.")
+            await query.answer("Member verified.")
+        except Exception as exc:
+            await query.answer("Could not unrestrict member: " + exc.__class__.__name__, show_alert=True)
+        return
+
+    if data.startswith("security_progress_hide|"):
+        if uid != ADMIN_ID: return
+        if not query.message or query.message.chat.type != "private":
+            await query.answer("Use the Hide button in the Admin's private bot chat.", show_alert=True)
+            return
+        parts = data.split("|", 2)
+        if len(parts) != 3:
+            await query.answer("Invalid progress reference.", show_alert=True)
+            return
+        gid, progress_message_id = parts[1], parts[2]
+        progress_key = f"{gid}:{progress_message_id}"
+        hidden_progress = context.bot_data.setdefault("security_hidden_progress", set())
+        hidden_progress.add(progress_key)
+        private_controls = context.bot_data.setdefault("security_private_progress", {})
+        private_controls[progress_key] = {
+            "chat_id": query.message.chat_id,
+            "message_id": query.message.message_id,
+        }
+        try:
+            await context.bot.delete_message(
+                chat_id=int(gid),
+                message_id=int(progress_message_id),
+            )
+            await query.answer("Group progress hidden. Scan continues in this private chat.")
+            try:
+                await query.edit_message_text(
+                    "🙈 *Group progress hidden*\n\n"
+                    "The security scan is still running. Further progress updates will appear here.",
+                    parse_mode="Markdown",
+                )
+            except Exception:
+                pass
+        except Exception as exc:
+            await query.answer("Could not hide group progress: " + exc.__class__.__name__, show_alert=True)
         return
 
     if data == "security_toggle":
