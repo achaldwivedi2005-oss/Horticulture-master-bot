@@ -69,3 +69,12 @@ def build_live_quiz_ranking(players, participant_registry):
         )
     )
     return ranking
+
+
+def normalize_word_report_branding(report_settings):
+    """Apply the approved Horticulture Master-only brand to live quiz reports."""
+    settings = dict(report_settings or {})
+    settings["title"] = "Horticulture Master"
+    settings["header"] = ""
+    settings["footer"] = "Conducted by Horticulture Master"
+    return settings
