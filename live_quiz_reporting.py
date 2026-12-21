@@ -268,3 +268,28 @@ def build_whatsapp_qr_png(url, scale=4, quiet_zone=10):
         return pixmap.tobytes("png")
     finally:
         pdf_doc.close()
+
+
+
+def build_live_quiz_document_plan(report_enabled, question_bank_enabled, question_bank_format="word"):
+    """Choose where quiz reports and optional question banks are delivered.
+
+    A Word question bank is embedded in the quiz report when reports are enabled.
+    PDF question banks remain a separate channel attachment; report-only files go
+    to the live quiz group. When reports are disabled, either bank format is sent
+    as a standalone channel attachment.
+    """
+    report_enabled = bool(report_enabled)
+    question_bank_enabled = bool(question_bank_enabled)
+    output_format = str(question_bank_format or "word").strip().lower()
+    if output_format not in ("word", "pdf"):
+        output_format = "word"
+    combined_word_report = report_enabled and question_bank_enabled and output_format == "word"
+    return {
+        "report_enabled": report_enabled,
+        "question_bank_enabled": question_bank_enabled,
+        "question_bank_format": output_format,
+        "include_question_bank_in_report": combined_word_report,
+        "report_destination": "channel" if combined_word_report else "group",
+        "send_separate_question_bank": question_bank_enabled and not combined_word_report,
+    }
