@@ -380,7 +380,7 @@ class CompactQuestionBankDocxTests(unittest.TestCase):
         self.assertIn("Correct Answer: Mango", rendered)
         self.assertIn("Category/Tag: Pomology", rendered)
         self.assertIn("Explanation: Mango is commonly called the king of fruits.", rendered)
-        self.assertIn("Correct Answer: Guava", rendered)
+        self.assertIn("Correct Answer: Myrtaceae", rendered)
 
 
 if __name__ == "__main__":
