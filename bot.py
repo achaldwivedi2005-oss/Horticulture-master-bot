@@ -6161,6 +6161,22 @@ async def send_group_question(sid, context):
                         session["extend_msg_id"] = ext.message_id
                     except Exception:
                         pass
+
+                try:
+                    admin_control = await context.bot.send_message(
+                        session["chat_id"],
+                        f"🛠 Admin control · Q{idx + 1}/{len(questions)}",
+                        reply_markup=InlineKeyboardMarkup([[
+                            InlineKeyboardButton(
+                                "🔴 ADMIN Marked" if q.get("admin_marked") is True else "☑️ Admin Tick",
+                                callback_data=f"admin_tick|{sid}|{idx}",
+                            )
+                        ]]),
+                    )
+                    session.setdefault("admin_control_msg_ids", {})[str(idx)] = admin_control.message_id
+                    session.setdefault("sent_msgs", []).append(admin_control.message_id)
+                except Exception as admin_control_error:
+                    logger.debug("Could not add live quiz admin tick for Q%s: %s", idx + 1, admin_control_error.__class__.__name__)
                 break
             except RetryAfter as e:
                 logger.warning(f"Flood control {e.retry_after}s")
@@ -6846,7 +6862,7 @@ def document_url_for_target(target, title_contains):
     defaults = {"whatsapp": WHATSAPP_LINK, "channel": CHANNEL_LINK, "group": GROUP_LINK}
     return defaults.get(title_contains.lower(), "")
 
-def sync_create_word_report(quiz, session_questions, ranking, participants=None, unauthenticated=None, include_question_bank=False):
+def sync_create_word_report(quiz, session_questions, ranking, participants=None, unauthenticated=None, include_question_bank=False, prime_member_uids=None):
     try:
         from docx import Document
         from docx.shared import Inches, Pt, RGBColor
@@ -6859,6 +6875,7 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
         document_cfg = get_document_settings()
         report_cfg = normalize_word_report_branding(document_cfg["types"]["word_report"])
         unauthenticated = list(unauthenticated or [])
+        prime_member_uids = {str(uid) for uid in (prime_member_uids or [])}
         total_participants = len(ranking) + len(unauthenticated)
         all_report_rows = list(ranking) + list(unauthenticated)
         assets = document_cfg["assets"]
@@ -6946,20 +6963,32 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
             set_cell_background(table.rows[0].cells[i], "006400")
 
         total_questions = max(len(session_questions), 1)
+        medal_row_shades = {1: "FEF9E7", 2: "F2F4F4", 3: "FDF2E9"}
         for rank, p in enumerate(ranking, 1):
             cells = table.add_row().cells
             percentage = round((p["correct"] / total_questions) * 100, 2)
             values = [str(rank), str(p["name"]), str(p["score"]), str(p["correct"]), str(p["wrong"]), str(p["fast"]), format_time(p['time']), f"{percentage}%"]
+            row_shade = medal_row_shades.get(rank) or ("F5F5F5" if rank % 2 == 0 else "")
+            is_prime_member = str(p.get("uid") or "") in prime_member_uids
             for i, val in enumerate(values):
                 para = cells[i].paragraphs[0]
                 para.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 run = para.add_run(val)
                 run.font.size = Pt(9)
+                if i == 1 and is_prime_member:
+                    run.font.bold = True
+                    run.font.color.rgb = RGBColor(23, 107, 69)
+                    badge_para = cells[i].add_paragraph()
+                    badge_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    badge_run = badge_para.add_run("PRIME MEMBER")
+                    badge_run.bold = True
+                    badge_run.font.size = Pt(6.5)
+                    badge_run.font.color.rgb = RGBColor(168, 121, 0)
                 if i == 2:
                     run.font.bold = True
                     run.font.color.rgb = RGBColor(0, 100, 0)
-                if rank % 2 == 0:
-                    set_cell_background(cells[i], "F5F5F5")
+                if row_shade:
+                    set_cell_background(cells[i], row_shade)
 
         # Keep question content out of the quiz report. Question banks are delivered
         # separately only when the quiz's Question Bank setting is enabled.
@@ -7078,8 +7107,19 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
 
 
 
+        if include_question_bank:
+            doc.add_page_break()
+            doc.add_heading("DETAILED QUESTION BANK", level=1)
+            bank_count = append_compact_question_bank(doc, session_questions)
+            signature = get_document_asset_path("question_signature")
+            if signature and os.path.isfile(signature):
+                p_sig = doc.add_paragraph()
+                p_sig.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                p_sig.add_run().add_picture(signature, width=Inches(1.8))
+            logger.info("LIVE_QUIZ_WORD_QUESTION_BANK_RENDERED questions=%s", bank_count)
+
         doc.add_page_break()
-        # Final platform page: Team branding first, then three direct platform QRs.
+        # Final platform page: keep the official QRs after the complete report and question bank.
         team_branding_file = (
             get_document_asset_path("report_branding")
             or get_document_asset_path("verified_signature")
@@ -7132,16 +7172,6 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
             caption_run.bold = True
             caption_run.font.size = Pt(9)
             caption_run.font.color.rgb = RGBColor(0, 100, 0)
-        if include_question_bank:
-            doc.add_page_break()
-            doc.add_heading("DETAILED QUESTION BANK", level=1)
-            bank_count = append_compact_question_bank(doc, session_questions)
-            signature = get_document_asset_path("question_signature")
-            if signature and os.path.isfile(signature):
-                p_sig = doc.add_paragraph()
-                p_sig.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-                p_sig.add_run().add_picture(signature, width=Inches(1.5))
-            logger.info("LIVE_QUIZ_WORD_QUESTION_BANK_RENDERED questions=%s", bank_count)
 
         if report_cfg.get("watermark"):
             doc.add_paragraph(report_cfg["watermark"]).alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -7253,10 +7283,40 @@ def sync_create_student_report_card(uid):
         logger.error("Student report card generation failed: %s", exc)
         return None
 
+def get_active_miniapp_prime_uids():
+    """Return only currently active Mini App Prime members for report styling."""
+    try:
+        now_ts = int(time.time())
+        with connect_database(DB_FILE, timeout=5.0) as db:
+            if not USE_POSTGRES:
+                db.row_factory = sqlite3.Row
+            rows = db.execute(
+                "SELECT uid, expires_at FROM miniapp_prime_members WHERE status=?",
+                ("active",),
+            ).fetchall()
+        active_uids = set()
+        for row in rows:
+            try:
+                uid = row["uid"]
+                expires_at = row["expires_at"]
+            except (TypeError, KeyError, IndexError):
+                uid, expires_at = row[0], row[1]
+            try:
+                if int(expires_at or 0) > now_ts:
+                    active_uids.add(str(uid))
+            except (TypeError, ValueError):
+                continue
+        return active_uids
+    except Exception as exc:
+        logger.warning("Could not read Mini App Prime members for quiz report styling: %s", exc.__class__.__name__)
+        return set()
+
+
 async def create_word_report(session, quiz, ranking, context, unauthenticated=None, include_question_bank=False, destination_chat_id=None):
     report_started_at = time.monotonic()
     participant_roster = session.get("participants", {})
     unauthenticated = list(unauthenticated or [])
+    prime_member_uids = await asyncio.to_thread(get_active_miniapp_prime_uids)
     use_pdf_report = bool(
         include_question_bank
         and str(quiz.get("question_bank_format", "word") or "word").strip().lower() == "pdf"
@@ -7282,6 +7342,7 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
             official_links,
             True,
             get_document_asset_path("question_signature"),
+            prime_member_uids,
         )
         extension = "pdf"
     else:
@@ -7293,6 +7354,7 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
             participant_roster,
             unauthenticated,
             bool(include_question_bank),
+            prime_member_uids,
         )
         extension = "docx"
 
@@ -8628,6 +8690,46 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await is_banned(uid):
         return
     data = query.data or ""
+    if data.startswith("admin_tick|"):
+        if uid != ADMIN_ID:
+            await query.answer("Only the Horticulture Master admin can mark questions.", show_alert=True)
+            return
+        parts = data.split("|", 2)
+        if len(parts) != 3:
+            return
+        sid, raw_index = parts[1], parts[2]
+        session = group_sessions.get(sid)
+        if not session or not session.get("running"):
+            await query.answer("This live quiz is no longer running.", show_alert=True)
+            return
+        try:
+            question_index = int(raw_index)
+        except (TypeError, ValueError):
+            return
+        questions = session.get("questions") or []
+        if not 0 <= question_index < len(questions):
+            await query.answer("Question not found in this quiz.", show_alert=True)
+            return
+        question = questions[question_index]
+        if not isinstance(question, dict):
+            return
+        marked = question.get("admin_marked") is not True
+        question["admin_marked"] = marked
+        needs_save = True
+        button_label = "🔴 ADMIN Marked" if marked else "☑️ Admin Tick"
+        try:
+            await query.edit_message_reply_markup(
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton(
+                        button_label,
+                        callback_data=f"admin_tick|{sid}|{question_index}",
+                    )
+                ]])
+            )
+        except Exception as exc:
+            logger.warning("Could not refresh admin tick button for Q%s: %s", question_index + 1, exc.__class__.__name__)
+        await query.answer("Question marked ADMIN for the report." if marked else "ADMIN mark removed.")
+        return
     if data.startswith("qrep|"):
         if uid != ADMIN_ID:
             if query.message:
