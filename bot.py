@@ -7251,6 +7251,7 @@ def sync_create_student_report_card(uid):
         return None
 
 async def create_word_report(session, quiz, ranking, context, unauthenticated=None, include_question_bank=False, destination_chat_id=None):
+    report_started_at = time.monotonic()
     participant_roster = session.get("participants", {})
     unauthenticated = list(unauthenticated or [])
     use_pdf_report = bool(
@@ -7292,6 +7293,22 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
         )
         extension = "docx"
 
+    generation_seconds = time.monotonic() - report_started_at
+    output_bytes = None
+    if output:
+        try:
+            output_bytes = output.getbuffer().nbytes
+        except Exception:
+            pass
+    logger.info(
+        "LIVE_QUIZ_REPORT_GENERATION_FINISHED format=%s topic=%s seconds=%.2f bytes=%s generated=%s",
+        "PDF" if use_pdf_report else "Word",
+        quiz.get("topic", "Unknown"),
+        generation_seconds,
+        output_bytes,
+        bool(output),
+    )
+
     target_chat_id = destination_chat_id or session["chat_id"]
     if not output:
         logger.error(
@@ -7321,6 +7338,7 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
         f"🎯 Topic: *{escape_markdown(topic)}*\n\n"
         f"Conducted by *Horticulture Master Team*"
     )
+    upload_started_at = time.monotonic()
     delivered = await send_with_retry(
         context,
         target_chat_id,
@@ -7331,6 +7349,15 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
         read_timeout=600,
         write_timeout=600,
         connect_timeout=120,
+    )
+    upload_seconds = time.monotonic() - upload_started_at
+    logger.info(
+        "LIVE_QUIZ_REPORT_UPLOAD_FINISHED format=%s topic=%s seconds=%.2f bytes=%s delivered=%s",
+        "PDF" if use_pdf_report else "Word",
+        quiz.get("topic", "Unknown"),
+        upload_seconds,
+        output_bytes,
+        bool(delivered),
     )
     if not delivered:
         logger.error(
