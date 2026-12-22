@@ -112,6 +112,7 @@ async function aiProviderStudio(){if(!isAdmin)return;setPage('<button class="bac
   if(!window.hmQuizData.length){el.innerHTML='<div class="hm-empty-folder"><div class="hm-empty-icon">📂</div><b>No saved Bot quizzes found</b><p class="muted">Create or import a quiz in the Telegram bot first.</p></div>';document.getElementById("hmQuizSummary").textContent="0 quizzes";return}
   let totalQuestions=window.hmQuizData.reduce((n,q)=>n+(Number(q.questions)||0),0);
   document.getElementById("hmQuizSummary").innerHTML='<span class="hm-count-chip">'+window.hmQuizData.length+' quizzes</span><span class="hm-count-chip">'+totalQuestions.toLocaleString()+' questions</span><span class="hm-count-chip">'+Object.keys(window.hmQuizData.reduce((g,q)=>{g[String(q.subject||"Uncategorized")]=1;return g},{})).length+' subject folders</span>';
+  if(window.hmQuizSearchPreset){let searchField=document.getElementById("hmQuizSearch");if(searchField)searchField.value=String(window.hmQuizSearchPreset);window.hmQuizSearchPreset="";}
   renderMyQuizFolders();
  }catch(e){let el=document.getElementById("myquizadmin");if(el)el.textContent=e.message}
 }
@@ -123,7 +124,7 @@ function renderMyQuizFolders(){
  let query=(document.getElementById("hmQuizSearch")?.value||"").trim().toLowerCase(),groups={};
  (window.hmQuizData||[]).forEach(q=>{let folder=String(q.subject||"Uncategorized").trim()||"Uncategorized";(groups[folder]||(groups[folder]=[])).push(q)});
  let html=Object.keys(groups).sort((a,b)=>a.localeCompare(b)).map(folder=>{
-  let quizzes=groups[folder].filter(q=>!query||[q.title,q.subject,q.id].some(v=>String(v||"").toLowerCase().includes(query)));
+  let quizzes=groups[folder].filter(q=>!query||[q.title,q.subject,q.id].some(v=>String(v||"").toLowerCase().includes(query))||(q.question_index||[]).some(item=>[item.id,item.question,item.source_question_id,(item.options||[]).join(" ")].some(v=>String(v||"").toLowerCase().includes(query))));
   if(!quizzes.length)return "";
   return '<details class="hm-subject-folder"><summary class="hm-subject-summary"><span class="hm-folder-icon">📁</span><span class="hm-subject-name">'+esc(folder)+'</span><span class="hm-folder-count">'+quizzes.length+' quizzes</span><span class="hm-chevron">⌄</span></summary><div class="hm-subject-content">'+quizzes.map(renderMyQuizFolder).join("")+'</div></details>';
  }).join("");
