@@ -7074,7 +7074,9 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
             f"• Keep learning and keep growing!"
         )
         for r in note_p.runs:
-            r.fo        if include_question_bank:
+            r.font.color.rgb = RGBColor(0, 0, 0)
+
+        if include_question_bank:
             doc.add_page_break()
             doc.add_heading("DETAILED QUESTION BANK", level=1)
             bank_count = append_compact_question_bank(doc, session_questions)
@@ -7084,8 +7086,6 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
                 p_sig.alignment = WD_ALIGN_PARAGRAPH.RIGHT
                 p_sig.add_run().add_picture(signature, width=Inches(1.5))
             logger.info("LIVE_QUIZ_WORD_QUESTION_BANK_RENDERED questions=%s", bank_count)
-: {question.get('explanation')}")
-
 
         doc.add_page_break()
         # Final platform page: Team branding first, then three direct platform QRs.
