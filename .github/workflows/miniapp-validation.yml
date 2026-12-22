@@ -31,3 +31,17 @@ jobs:
           Path("/tmp/miniapp.js").write_text(match.group(1), encoding="utf-8")
           PY
           node --check /tmp/miniapp.js
+      - name: Check public Admin UI and Handbook scripts
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          html = Path("public/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script\\b[^>]*>(.*?)</script>", html, re.S | re.I)
+          if not scripts:
+              raise SystemExit("No inline script found in public/index.html")
+          for index, script in enumerate(scripts):
+              Path(f"/tmp/public-index-{index}.js").write_text(script, encoding="utf-8")
+          PY
+          for script in /tmp/public-index-*.js; do node --check "$script"; done
+          node --check miniapp_handbook_series.js
