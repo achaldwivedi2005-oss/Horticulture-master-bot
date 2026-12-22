@@ -255,6 +255,16 @@ class WhatsAppQrTests(unittest.TestCase):
         self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertGreater(len(png), 1000)
 
+    def test_repeated_official_qr_png_requests_use_the_cache(self):
+        build_whatsapp_qr_png.cache_clear()
+        try:
+            first = build_whatsapp_qr_png("https://t.me/horticulture_master_cache_test")
+            second = build_whatsapp_qr_png("https://t.me/horticulture_master_cache_test")
+            self.assertIs(first, second)
+            self.assertEqual(build_whatsapp_qr_png.cache_info().hits, 1)
+        finally:
+            build_whatsapp_qr_png.cache_clear()
+
     def test_qr_generation_rejects_empty_url(self):
         with self.assertRaises(ValueError):
             build_whatsapp_qr_png("")
