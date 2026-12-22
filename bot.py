@@ -13573,6 +13573,22 @@ createEffects();loadHome();
                 if not admin_path and (kind!=wanted or (kind=="test_series" and locks.get(category,False))): continue
                 if not admin_path and item.get("source_quiz_id") and item.get("is_locked",False): continue
                 item["id"]=row["test_id"]; item["status"]=row["status"]; item["test_type"]=kind
+                if admin_path:
+                    test_questions=item.get("questions",[]) if isinstance(item.get("questions"),list) else []
+                    used_ids=set(); changed_ids=False
+                    for question_item in test_questions:
+                        if not isinstance(question_item,dict): continue
+                        question_id=str(question_item.get("question_id") or question_item.get("id") or "").strip()
+                        if not question_id or question_id.isdigit() or question_id in used_ids:
+                            question_id="HMQ-"+uuid.uuid4().hex[:12].upper()
+                            changed_ids=True
+                        question_item["id"]=question_id
+                        question_item["question_id"]=question_id
+                        used_ids.add(question_id)
+                    if changed_ids:
+                        item["questions"]=test_questions
+                        with self._db() as db:
+                            db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(item,ensure_ascii=False),str(int(time.time())),str(row["test_id"])))
                 if kind=="test_series" and not item.get("is_handbook_series") and not item.get("access_tier_admin_set"): tier="premium"
                 else: tier=item.get("access_tier") or ("premium" if item.get("source_quiz_id") and item.get("prime_only",True) else ("premium" if kind=="test_series" else "public"))
                 item["access_tier"]=tier
