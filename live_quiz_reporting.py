@@ -274,6 +274,73 @@ def build_whatsapp_qr_png(url, scale=4, quiet_zone=10):
 
 
 
+def append_compact_question_bank(document, questions):
+    """Append a compact, readable Word question bank with fewer XML paragraphs.
+
+    Keeping each question in one paragraph significantly reduces the number of
+    DOCX XML nodes for large banks while preserving separate visual lines,
+    highlighted correct answers, tags, and explanations.
+    """
+    from docx.shared import Pt, RGBColor
+
+    count = 0
+    for question_number, question in enumerate(questions or [], 1):
+        if not isinstance(question, dict):
+            continue
+        paragraph = document.add_paragraph()
+        paragraph.paragraph_format.space_after = Pt(7)
+
+        heading = paragraph.add_run(f"Question {question_number}: ")
+        heading.bold = True
+        question_run = paragraph.add_run(
+            str(question.get("question") or question.get("text") or "")
+        )
+        question_run.bold = True
+
+        options = list(question.get("options") or [])
+        for option_index, option in enumerate(options):
+            paragraph.add_run().add_break()
+            paragraph.add_run(f"{option_index + 1}. {option}")
+
+        correct = question.get("correct", question.get("answer"))
+        correct_values = correct if isinstance(correct, (list, tuple, set)) else [correct]
+        correct_indices = set()
+        for value in correct_values:
+            if isinstance(value, str):
+                normalized = value.strip()
+                if len(normalized) == 1 and normalized.upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+                    value = ord(normalized.upper()) - 65
+            try:
+                answer_index = int(value)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= answer_index < len(options):
+                correct_indices.add(answer_index)
+
+        if correct_indices:
+            answer_text = ", ".join(str(options[index]) for index in sorted(correct_indices))
+            paragraph.add_run().add_break()
+            answer_run = paragraph.add_run(f"Correct Answer: {answer_text}")
+            answer_run.bold = True
+            answer_run.font.color.rgb = RGBColor(0, 100, 0)
+
+        tag = str(question.get("tag") or "").strip()
+        if tag:
+            paragraph.add_run().add_break()
+            tag_run = paragraph.add_run(f"Category/Tag: {tag}")
+            tag_run.italic = True
+
+        explanation = str(question.get("explanation") or "").strip()
+        if explanation:
+            paragraph.add_run().add_break()
+            explanation_run = paragraph.add_run(f"Explanation: {explanation}")
+            explanation_run.italic = True
+            explanation_run.font.color.rgb = RGBColor(100, 100, 100)
+
+        count += 1
+    return count
+
+
 def build_live_quiz_document_plan(report_enabled, question_bank_enabled, question_bank_format="word"):
     """Choose whether the selected question bank is combined with the quiz report.
 
