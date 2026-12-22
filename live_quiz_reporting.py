@@ -1,5 +1,7 @@
 """Pure helpers for building live-quiz report and leaderboard rows."""
 
+from functools import lru_cache
+
 
 def build_live_quiz_ranking(players, participant_registry):
     """Return ranked, channel-eligible participants, including verified zero-score users.
@@ -234,6 +236,7 @@ def build_live_quiz_unauthenticated_rows(participant_registry, unauthenticated_p
     return rows
 
 
+@lru_cache(maxsize=32)
 def build_whatsapp_qr_png(url, scale=4, quiet_zone=10):
     """Generate a scannable PNG QR that encodes the supplied official platform URL."""
     url = str(url or "").strip()
