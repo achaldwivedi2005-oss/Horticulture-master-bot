@@ -10,6 +10,7 @@ from live_quiz_reporting import (
     promote_unauthenticated_player,
     record_unauthenticated_answer,
     serialize_telegram_entities,
+    append_compact_question_bank,
 )
 
 
@@ -255,6 +256,16 @@ class WhatsAppQrTests(unittest.TestCase):
         self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertGreater(len(png), 1000)
 
+    def test_repeated_official_qr_png_requests_use_the_cache(self):
+        build_whatsapp_qr_png.cache_clear()
+        try:
+            first = build_whatsapp_qr_png("https://t.me/horticulture_master_cache_test")
+            second = build_whatsapp_qr_png("https://t.me/horticulture_master_cache_test")
+            self.assertIs(first, second)
+            self.assertEqual(build_whatsapp_qr_png.cache_info().hits, 1)
+        finally:
+            build_whatsapp_qr_png.cache_clear()
+
     def test_qr_generation_rejects_empty_url(self):
         with self.assertRaises(ValueError):
             build_whatsapp_qr_png("")
@@ -338,6 +349,38 @@ class TelegramEndMessageEntityTests(unittest.TestCase):
 
     def test_empty_entities_return_an_empty_list(self):
         self.assertEqual(serialize_telegram_entities([]), [])
+
+
+class CompactQuestionBankDocxTests(unittest.TestCase):
+    def test_large_bank_uses_one_paragraph_per_question_and_preserves_content(self):
+        from docx import Document
+
+        document = Document()
+        count = append_compact_question_bank(document, [
+            {
+                "question": "Which fruit is known as the king of fruits?",
+                "options": ["Apple", "Mango", "Guava", "Banana"],
+                "correct": "B",
+                "tag": "Pomology",
+                "explanation": "Mango is commonly called the king of fruits.",
+            },
+            {
+                "question": "Which family contains guava?",
+                "options": ["Rutaceae", "Myrtaceae", "Rosaceae"],
+                "correct": 1,
+                "explanation": "Guava belongs to Myrtaceae.",
+            },
+        ])
+
+        self.assertEqual(count, 2)
+        self.assertEqual(len(document.paragraphs), 2)
+        rendered = "\\n".join(paragraph.text for paragraph in document.paragraphs)
+        self.assertIn("Question 1:", rendered)
+        self.assertIn("2. Mango", rendered)
+        self.assertIn("Correct Answer: Mango", rendered)
+        self.assertIn("Category/Tag: Pomology", rendered)
+        self.assertIn("Explanation: Mango is commonly called the king of fruits.", rendered)
+        self.assertIn("Correct Answer: Myrtaceae", rendered)
 
 
 if __name__ == "__main__":

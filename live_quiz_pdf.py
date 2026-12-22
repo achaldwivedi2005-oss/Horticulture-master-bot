@@ -93,6 +93,7 @@ def sync_create_pdf_report(
     team_branding_path=None,
     platform_links=None,
     include_question_bank=True,
+    question_signature_path=None,
 ):
     """Create one PDF containing the live report card, optional QBank and direct platform links."""
     try:
@@ -324,6 +325,76 @@ def sync_create_pdf_report(
             ),
         ])
 
+        story.append(PageBreak())
+        if team_branding_path and os.path.isfile(team_branding_path):
+            branding = RLImage(team_branding_path, width=2.0 * inch, height=2.0 * inch, kind="proportional")
+            branding.hAlign = "CENTER"
+            story.extend([branding, Spacer(1, 8)])
+        story.append(Paragraph("JOIN OFFICIAL PLATFORM", section_style))
+        story.append(Paragraph(
+            "Scan the QR code or tap it in this PDF to open the official group or channel link.",
+            ParagraphStyle(
+                "HMPJoinNote", parent=body_style, alignment=TA_CENTER,
+                fontSize=9, leading=12, spaceAfter=12,
+            ),
+        ))
+
+        links = list(platform_links or [])
+        qr_cells = []
+        class ClickableQR(RLImage):
+            def __init__(self, image_bytes, target_url, size):
+                super().__init__(BytesIO(image_bytes), width=size, height=size, kind="proportional")
+                self.target_url = target_url
+                self.hAlign = "CENTER"
+
+            def draw(self):
+                RLImage.draw(self)
+                self.canv.linkURL(
+                    self.target_url,
+                    (0, 0, self.drawWidth, self.drawHeight),
+                    relative=1,
+                    thickness=0,
+                )
+
+        for link in links:
+            url = str(link.get("url") or "").strip()
+            label = str(link.get("label") or "Official Link")
+            if not url:
+                continue
+            try:
+                qr_png = build_whatsapp_qr_png(url)
+                qr_image = ClickableQR(qr_png, url, 1.22 * inch)
+                link_caption = Paragraph(
+                    f"<link href='{escape(url)}' color='#006400'><b>{escape(label)}</b></link>",
+                    ParagraphStyle(
+                        "HMPQRLabel", parent=body_style,
+                        alignment=TA_CENTER, fontSize=8.5, leading=10.5,
+                    ),
+                )
+                qr_cells.append([qr_image, Spacer(1, 4), link_caption])
+            except Exception:
+                qr_cells.append([Paragraph(
+                    f"<link href='{escape(url)}' color='#006400'><b>{escape(label)}</b></link>",
+                    ParagraphStyle("HMPQRFallback", parent=body_style, alignment=TA_CENTER),
+                )])
+
+        if qr_cells:
+            qr_table = Table(
+                [[cell for cell in qr_cells]],
+                colWidths=[document.width / len(qr_cells)] * len(qr_cells),
+                hAlign="CENTER",
+            )
+            qr_table.setStyle(TableStyle([
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 3),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]))
+            story.append(qr_table)
+
+
         if include_question_bank:
             story.append(PageBreak())
             story.append(Paragraph("Horticulture Master Question Bank", qbank_heading_style))
@@ -408,82 +479,24 @@ def sync_create_pdf_report(
                 block.append(Spacer(1, 6))
                 story.append(KeepTogether(block))
 
-        story.append(PageBreak())
-        if team_branding_path and os.path.isfile(team_branding_path):
-            branding = RLImage(team_branding_path, width=2.0 * inch, height=2.0 * inch, kind="proportional")
-            branding.hAlign = "CENTER"
-            story.extend([branding, Spacer(1, 8)])
-        story.append(Paragraph("JOIN OFFICIAL PLATFORM", section_style))
-        story.append(Paragraph(
-            "Scan the QR code or tap it in this PDF to open the official group or channel link.",
-            ParagraphStyle(
-                "HMPJoinNote", parent=body_style, alignment=TA_CENTER,
-                fontSize=9, leading=12, spaceAfter=12,
-            ),
-        ))
 
-        links = list(platform_links or [])
-        qr_cells = []
-        class ClickableQR(RLImage):
-            def __init__(self, image_bytes, target_url, size):
-                super().__init__(BytesIO(image_bytes), width=size, height=size, kind="proportional")
-                self.target_url = target_url
-                self.hAlign = "CENTER"
-
-            def draw(self):
-                RLImage.draw(self)
-                self.canv.linkURL(
-                    self.target_url,
-                    (0, 0, self.drawWidth, self.drawHeight),
-                    relative=1,
-                    thickness=0,
-                )
-
-        for link in links:
-            url = str(link.get("url") or "").strip()
-            label = str(link.get("label") or "Official Link")
-            if not url:
-                continue
-            try:
-                qr_png = build_whatsapp_qr_png(url)
-                qr_image = ClickableQR(qr_png, url, 1.22 * inch)
-                link_caption = Paragraph(
-                    f"<link href='{escape(url)}' color='#006400'><b>{escape(label)}</b></link>",
-                    ParagraphStyle(
-                        "HMPQRLabel", parent=body_style,
-                        alignment=TA_CENTER, fontSize=8.5, leading=10.5,
-                    ),
-                )
-                qr_cells.append([qr_image, Spacer(1, 4), link_caption])
-            except Exception:
-                qr_cells.append([Paragraph(
-                    f"<link href='{escape(url)}' color='#006400'><b>{escape(label)}</b></link>",
-                    ParagraphStyle("HMPQRFallback", parent=body_style, alignment=TA_CENTER),
-                )])
-
-        if qr_cells:
-            qr_table = Table(
-                [[cell for cell in qr_cells]],
-                colWidths=[document.width / len(qr_cells)] * len(qr_cells),
-                hAlign="CENTER",
+        if include_question_bank and question_signature_path and os.path.isfile(question_signature_path):
+            signature_image = RLImage(
+                question_signature_path,
+                width=1.4 * inch,
+                height=0.5 * inch,
+                kind="proportional",
             )
-            qr_table.setStyle(TableStyle([
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 3),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 3),
-                ("TOPPADDING", (0, 0), (-1, -1), 4),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-            ]))
-            story.append(qr_table)
+            signature_image.hAlign = "RIGHT"
+            story.append(KeepTogether([Spacer(1, 0.15 * inch), signature_image]))
 
-        def decorate_page(canvas, page_number):
+        def decorate_page(canvas, page_document):
             canvas.saveState()
             canvas.setFillColor(green)
             canvas.setFont(regular_font, 8)
-            canvas.drawCentredString(page_width / 2, 0.35 * inch, "Conducted by Horticulture Master Team")
+            canvas.drawString(margin, 0.35 * inch, "Conducted by Horticulture Master Team")
             canvas.setFillColor(colors.HexColor("#555555"))
-            canvas.drawRightString(page_width - margin, 0.35 * inch, str(page_number))
+            canvas.drawRightString(page_width - margin, 0.35 * inch, str(page_document.page))
             canvas.restoreState()
 
         document.build(story, onFirstPage=decorate_page, onLaterPages=decorate_page)

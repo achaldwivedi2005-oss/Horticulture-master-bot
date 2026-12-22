@@ -1,3 +1,6 @@
+import base64
+import os
+import tempfile
 import unittest
 
 import fitz
@@ -44,16 +47,23 @@ class CombinedLiveQuizPdfTests(unittest.TestCase):
             {"label": "Telegram Channel", "url": "https://t.me/example_channel"},
         ]
 
-        pdf = sync_create_pdf_report(
-            quiz,
-            questions,
-            ranking,
-            [],
-            None,
-            None,
-            links,
-            True,
-        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            signature_path = os.path.join(temp_dir, "question-signature.png")
+            with open(signature_path, "wb") as signature_file:
+                signature_file.write(base64.b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nm4kAAAAASUVORK5CYII="
+                ))
+            pdf = sync_create_pdf_report(
+                quiz,
+                questions,
+                ranking,
+                [],
+                None,
+                None,
+                links,
+                True,
+                signature_path,
+            )
         self.assertIsNotNone(pdf)
         data = pdf.getvalue()
         self.assertTrue(data.startswith(b"%PDF"))
@@ -68,6 +78,12 @@ class CombinedLiveQuizPdfTests(unittest.TestCase):
             self.assertIn("WhatsApp Group", text)
             self.assertIn("Telegram Group", text)
             self.assertIn("Telegram Channel", text)
+            self.assertNotIn("SimpleDocTemplate", text)
+            self.assertLess(text.index("FULL QUIZ REPORT CARD"), text.index("JOIN OFFICIAL PLATFORM"))
+            self.assertLess(text.index("JOIN OFFICIAL PLATFORM"), text.index("Horticulture Master Question Bank"))
+            for page in document:
+                self.assertIn("Conducted by Horticulture Master Team", page.get_text())
+            self.assertTrue(document[-1].get_images(full=True), "Admin signature image should finish the question bank")
             links_found = [link for page in document for link in page.get_links()]
             targets = {link.get("uri") for link in links_found if link.get("uri")}
             self.assertTrue({item["url"] for item in links}.issubset(targets))
