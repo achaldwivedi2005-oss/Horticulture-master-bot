@@ -767,3 +767,68 @@ def prepare_bulk_question_updates(rows: list[Any], payload: dict[str, Any]) -> d
         "golden_updated": golden is not None,
         "is_golden": golden,
     }
+
+
+def normalize_practice_question_for_import(raw_question: Any, question_type: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Normalize and validate one Question Bank item without writing it to storage.
+
+    Returns the normalized question and a comparable object for duplicate checks.
+    Flashcards use their Front/Back pair; MCQ-like types require options and a
+    correct answer index. True/False accepts boolean or text answers as well.
+    """
+    if not isinstance(raw_question, dict):
+        raise ValueError("Question must be an object.")
+    q = dict(raw_question)
+    kind = str(question_type or "mcq").strip().lower()
+
+    if kind == "flashcard":
+        front = str(q.get("front") or q.get("question") or q.get("text") or "").strip()
+        back = str(q.get("back") or q.get("answer") or "").strip()
+        if not front or not back:
+            raise ValueError("Flashcards require both Front and Back.")
+        q.update({"front": front, "back": back, "question": front})
+        return q, {"question": front, "options": [back]}
+
+    question = str(q.get("question") or q.get("text") or "").strip()
+    if not question:
+        raise ValueError("Question text is required.")
+
+    options = q.get("options")
+    if kind == "truefalse" and not options:
+        options = ["True", "False"]
+    if not isinstance(options, list) or len(options) < 2 or any(not str(option).strip() for option in options):
+        raise ValueError("At least two non-empty options are required.")
+
+    correct = q.get("correct", q.get("answer", q.get("answer_key")))
+    if kind == "truefalse":
+        if isinstance(correct, bool):
+            correct = 0 if correct else 1
+        elif isinstance(correct, str) and correct.strip().lower() in ("true", "false"):
+            correct = 0 if correct.strip().lower() == "true" else 1
+    elif isinstance(correct, str) and len(correct.strip()) == 1 and correct.strip().upper() in "ABCDE":
+        correct = ord(correct.strip().upper()) - 65
+    elif isinstance(correct, list):
+        correct = [
+            ord(value.strip().upper()) - 65 if isinstance(value, str) and len(value.strip()) == 1 and value.strip().upper() in "ABCDE" else value
+            for value in correct
+        ]
+
+    if q.get("answer_missing") or not isinstance(correct, (int, list)) or isinstance(correct, bool):
+        raise ValueError("Correct answer is missing or invalid.")
+    if isinstance(correct, list):
+        valid_correct = bool(correct) and all(
+            isinstance(value, int) and not isinstance(value, bool) and 0 <= value < len(options)
+            for value in correct
+        )
+    else:
+        valid_correct = 0 <= correct < len(options)
+    if not valid_correct:
+        raise ValueError("Correct answer must refer to an available option.")
+
+    q.update({
+        "question": question,
+        "options": [str(option).strip() for option in options],
+        "correct": correct,
+    })
+    q.pop("answer_missing", None)
+    return q, q
