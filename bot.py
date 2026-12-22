@@ -379,6 +379,7 @@ IST_TZ = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 creation = {}
 group_sessions = {}
 leaderboard_views = {}
+background_report_tasks = set()
 quizzes = {}
 saved_groups = {}
 users_data = {}
@@ -6571,27 +6572,38 @@ async def finish_group(sid, context):
         if delivery_plan["report_destination"] == "channel" and channel_delivery_enabled:
             report_destination = CHANNEL_USERNAME
 
-        # Exact delivery order: final leaderboard, then the MS Word report.
+        # The leaderboard has already been published. Generate and upload the
+        # potentially large Word/PDF attachment in the background so later quiz
+        # completion messages and auto-continue scheduling are not held up.
         if report_enabled:
-            logger.info("LIVE_QUIZ_REPORT_GENERATION_STARTED sid=%s destination=%s", sid, report_destination)
-            try:
-                report_sent = await create_word_report(
-                    session,
-                    quiz,
-                    ranking,
-                    context,
-                    unauthenticated_rows,
-                    include_question_bank=delivery_plan["include_question_bank_in_report"],
-                    destination_chat_id=report_destination,
-                )
-                logger.info(
-                    "LIVE_QUIZ_REPORT_DELIVERY_FINISHED sid=%s elapsed=%.2fs delivered=%s",
+            report_session = {
+                "chat_id": session["chat_id"],
+                "questions": copy.deepcopy(session["questions"]),
+                "participants": copy.deepcopy(participant_registry),
+            }
+            report_quiz = copy.deepcopy(quiz)
+            report_ranking = copy.deepcopy(ranking)
+            report_unauthenticated = copy.deepcopy(unauthenticated_rows)
+            report_task = asyncio.create_task(
+                deliver_live_quiz_report_background(
                     sid,
-                    time.monotonic() - finish_started_at,
-                    bool(report_sent),
+                    report_session,
+                    report_quiz,
+                    report_ranking,
+                    context,
+                    report_unauthenticated,
+                    report_destination,
                 )
-            except Exception:
-                logger.exception("LIVE_QUIZ_REPORT_DELIVERY_CRASHED sid=%s", sid)
+            )
+            background_report_tasks.add(report_task)
+            report_task.add_done_callback(background_report_tasks.discard)
+            logger.info(
+                "LIVE_QUIZ_REPORT_BACKGROUND_SCHEDULED sid=%s destination=%s questions=%s participants=%s",
+                sid,
+                report_destination,
+                len(report_session["questions"]),
+                total_live_participants,
+            )
 
         guest_names = []
         ranked_ids = {str(x["uid"]) for x in ranking}
@@ -7128,7 +7140,7 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
             qr_paragraph = cell.paragraphs[0]
             qr_paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
             try:
-                qr_stream = BytesIO(build_whatsapp_qr_png(platform["url"]))
+                qr_stream = BytesIO(build_whatsapp_qr_png(platform["url"], scale=3))
                 if not add_hyperlinked_picture(qr_paragraph, qr_stream, Inches(1.15), platform["url"]):
                     qr_paragraph.add_run("QR unavailable")
             except Exception as qr_error:
@@ -7374,6 +7386,36 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
             pass
         return False
     return True
+
+
+async def deliver_live_quiz_report_background(
+    sid, session, quiz, ranking, context, unauthenticated, destination_chat_id
+):
+    """Generate and upload a live-quiz report without blocking quiz completion."""
+    started_at = time.monotonic()
+    try:
+        delivered = await create_word_report(
+            session,
+            quiz,
+            ranking,
+            context,
+            unauthenticated,
+            include_question_bank=bool(
+                quiz.get("question_bank_enabled", False)
+            ) and (
+                str(quiz.get("question_bank_format", "word") or "word").strip().lower()
+                in {"word", "pdf"}
+            ),
+            destination_chat_id=destination_chat_id,
+        )
+        logger.info(
+            "LIVE_QUIZ_REPORT_BACKGROUND_FINISHED sid=%s elapsed=%.2fs delivered=%s",
+            sid,
+            time.monotonic() - started_at,
+            bool(delivered),
+        )
+    except Exception:
+        logger.exception("LIVE_QUIZ_REPORT_BACKGROUND_CRASHED sid=%s", sid)
 
 
 def watermark_pil_image(img_bytes):
