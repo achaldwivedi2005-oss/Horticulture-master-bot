@@ -7277,6 +7277,7 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
             team_branding_file,
             official_links,
             True,
+            get_document_asset_path("question_signature"),
         )
         extension = "pdf"
     else:
