@@ -13423,22 +13423,26 @@ createEffects();loadHome();
         if path == "/api/admin/practice-sets":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             with self._db() as db:
-                rows=db.execute("SELECT topic,access_tier,COUNT(*) AS total,SUM(is_golden) AS golden_count FROM practice_questions WHERE question_type='mcq' GROUP BY topic,access_tier ORDER BY topic").fetchall()
-                qs=db.execute("SELECT question_id,topic,question_json,is_golden FROM practice_questions WHERE question_type='mcq' ORDER BY topic,created_at DESC").fetchall()
+                rows=db.execute("SELECT topic,question_type,access_tier,COUNT(*) AS total,SUM(is_golden) AS golden_count FROM practice_questions GROUP BY topic,question_type,access_tier ORDER BY topic,question_type").fetchall()
+                qs=db.execute("SELECT question_id,topic,question_type,question_json,is_golden,access_tier FROM practice_questions ORDER BY topic,created_at ASC").fetchall()
             sets={}
             for x in rows:
-                item=sets.setdefault(x["topic"],{"topic":x["topic"],"count":0,"access_tier":x["access_tier"],"golden_count":0})
-                item["count"]+=int(x["total"]); item["golden_count"]+=int(x["golden_count"] or 0)
+                item=sets.setdefault(x["topic"],{"topic":x["topic"],"count":0,"access_tier":x["access_tier"],"golden_count":0,"question_types":[],"counts_by_type":{},"questions":[]})
+                item["count"]+=int(x["total"])
+                item["golden_count"]+=int(x["golden_count"] or 0)
+                qtype=str(x["question_type"] or "mcq")
+                if qtype not in item["question_types"]: item["question_types"].append(qtype)
+                item["counts_by_type"][qtype]=item["counts_by_type"].get(qtype,0)+int(x["total"])
                 if x["access_tier"]=="premium": item["access_tier"]="premium"
             for x in qs:
                 item=sets.get(x["topic"])
-                if item is not None and "questions" not in item: item["questions"]=[]
-                if item is not None:
-                    try: q=json.loads(x["question_json"] or "{}")
-                    except Exception: q={}
-                    item["questions"].append({"id":x["question_id"],"text":str(q.get("question") or q.get("text") or q.get("front") or "")[:180],"is_golden":bool(x["is_golden"]),"question":q})
+                if item is None: continue
+                try: q=json.loads(x["question_json"] or "{}")
+                except Exception: q={}
+                item["questions"].append({"id":x["question_id"],"text":str(q.get("question") or q.get("text") or q.get("front") or "")[:180],"is_golden":bool(x["is_golden"]),"access_tier":x["access_tier"],"question_type":str(x["question_type"] or "mcq"),"question":q})
             for item in sets.values():
-                item["questions"].sort(key=lambda entry: entry.get("question",{}).get("order_index",1000000000))
+                item["question_types"].sort()
+                item["questions"].sort(key=lambda entry: (entry.get("question",{}).get("order_index",1000000000),entry.get("id","")))
             self._json(200,{"sets":list(sets.values())}); return
         if path == "/api/practice/topics":
             with self._db() as db:
@@ -14642,18 +14646,50 @@ createEffects();loadHome();
                     golden=1 if body.get("is_golden") else 0
                     cur=db.execute("UPDATE practice_questions SET is_golden=? WHERE question_id=?",(golden,qid))
                     self._json(200,{"updated":cur.rowcount,"question_id":qid,"is_golden":bool(golden)}); return
-                if action=="edit":
+                if action=="tag":
                     qid=str(body.get("question_id","")).strip()[:80]
-                    question=str(body.get("question","")).strip()[:5000]
-                    options=body.get("options")
-                    correct=body.get("correct")
-                    if not qid or not question or not isinstance(options,list) or len(options)<2 or not isinstance(correct,int) or not 0<=correct<len(options):
-                        self._json(400,{"error":"invalid_question_edit"}); return
+                    tag=str(body.get("tag","")).strip()[:100]
+                    if not qid: self._json(400,{"error":"question_id_required"}); return
                     row=db.execute("SELECT question_json FROM practice_questions WHERE question_id=?",(qid,)).fetchone()
                     if not row: self._json(404,{"error":"question_not_found"}); return
                     try: q=json.loads(row["question_json"] or "{}")
                     except Exception: q={}
-                    q.update({"question":question,"options":[str(x).strip() for x in options],"correct":correct,"explanation":str(body.get("explanation","")).strip()[:8000]})
+                    if tag: q["tag"]=tag
+                    else: q.pop("tag",None)
+                    cur=db.execute("UPDATE practice_questions SET question_json=? WHERE question_id=?",(json.dumps(q,ensure_ascii=False),qid))
+                    self._json(200,{"updated":cur.rowcount,"question_id":qid,"tag":tag}); return
+                if action=="edit":
+                    qid=str(body.get("question_id","")).strip()[:80]
+                    qtype=str(body.get("question_type","mcq")).strip().lower()
+                    if not qid: self._json(400,{"error":"question_id_required"}); return
+                    row=db.execute("SELECT question_json,question_type FROM practice_questions WHERE question_id=?",(qid,)).fetchone()
+                    if not row: self._json(404,{"error":"question_not_found"}); return
+                    saved_type=str(row["question_type"] or qtype)
+                    try: q=json.loads(row["question_json"] or "{}")
+                    except Exception: q={}
+                    if saved_type=="flashcard":
+                        front=str(body.get("front",body.get("question",q.get("front","")))).strip()[:5000]
+                        back=str(body.get("back",q.get("back",""))).strip()[:8000]
+                        if not front or not back:
+                            self._json(400,{"error":"invalid_flashcard_edit","message":"Both front and back are required."}); return
+                        q.update({"front":front,"back":back,"question":front})
+                    elif saved_type=="origin":
+                        question=str(body.get("question",q.get("question",""))).strip()[:5000]
+                        crop=str(body.get("crop",q.get("crop",""))).strip()[:300]
+                        origin=str(body.get("origin",q.get("origin",""))).strip()[:300]
+                        options=body.get("options",q.get("options",[]))
+                        correct=body.get("correct",q.get("correct"))
+                        if not question or not isinstance(options,list) or len(options)<2 or not isinstance(correct,int) or isinstance(correct,bool) or not 0<=correct<len(options):
+                            self._json(400,{"error":"invalid_origin_edit","message":"Question, at least two options and one correct answer are required."}); return
+                        q.update({"question":question,"crop":crop,"origin":origin,"options":[str(x).strip() for x in options],"correct":correct})
+                    else:
+                        question=str(body.get("question","")).strip()[:5000]
+                        options=body.get("options")
+                        correct=body.get("correct")
+                        if saved_type=="truefalse" and not options: options=["True","False"]
+                        if not question or not isinstance(options,list) or len(options)<2 or not isinstance(correct,int) or isinstance(correct,bool) or not 0<=correct<len(options):
+                            self._json(400,{"error":"invalid_question_edit","message":"Question, at least two options and one valid answer are required."}); return
+                        q.update({"question":question,"options":[str(x).strip() for x in options],"correct":correct,"explanation":str(body.get("explanation","")).strip()[:8000]})
                     for key in ("source_question_id","book_tag","book_author","book_edition","chapter_tag","source_tag","tag"):
                         if key in body:
                             value=str(body.get(key) or "").strip()[:300]
@@ -14661,7 +14697,7 @@ createEffects();loadHome();
                             else: q.pop(key,None)
                     q.pop("answer_missing",None)
                     cur=db.execute("UPDATE practice_questions SET question_json=? WHERE question_id=?",(json.dumps(q,ensure_ascii=False),qid))
-                    self._json(200,{"updated":cur.rowcount,"question_id":qid}); return
+                    self._json(200,{"updated":cur.rowcount,"question_id":qid,"question_type":saved_type}); return
                 if action=="delete":
                     qid=str(body.get("question_id","")).strip()[:80]
                     if not qid: self._json(400,{"error":"question_id_required"}); return
@@ -14673,20 +14709,21 @@ createEffects();loadHome();
             topic=str(body.get("topic","")).strip()[:80]
             exam=str(body.get("exam","")).strip()[:40]
             year=body.get("year")
-            qtype=str(body.get("question_type","mcq"))
+            qtype=str(body.get("question_type","mcq")).strip().lower()
             tier=str(body.get("access_tier","premium")).lower()
             mark_golden=1 if body.get("is_golden") else 0
+            preview_only=bool(body.get("preview_only",False))
             qs=body.get("questions",[])
+            if not isinstance(qs,list): qs=[]
             if body.get("manual_text") and not qs and isinstance(body.get("manual_text"),str):
-                raw_text=body.get("manual_text","")
-                qs = _parse_practice_question_text(raw_text)
+                qs=_parse_practice_question_text(body.get("manual_text",""))
             extracted=""
             if body.get("file_base64"):
                 try:
                     raw=base64.b64decode(str(body.get("file_base64")),validate=True)
                     name=str(body.get("file_name","")).lower()
                     if name.endswith(".pdf"):
-                        extracted = extract_pdf_text(raw)
+                        extracted=extract_pdf_text(raw)
                         if not extracted.strip() and HAS_FITZ and HAS_OCR:
                             pdf=fitz.open(stream=raw,filetype="pdf"); parts=[]
                             for page in pdf:
@@ -14694,14 +14731,15 @@ createEffects();loadHome();
                                 parts.append(pytesseract.image_to_string(img))
                             extracted="\n".join(parts)
                     elif name.endswith(".docx"):
-                        extracted = extract_docx_text(raw)
+                        extracted=extract_docx_text(raw)
                     elif name.endswith(".json"):
                         parsed=json.loads(raw.decode("utf-8-sig"))
                         qs=parsed if isinstance(parsed,list) else parsed.get("questions",[])
-                        extracted=""
-                    else: extracted=raw.decode("utf-8-sig",errors="replace")
-                    if not isinstance(qs,list) or not qs:
-                        qs = _parse_practice_question_text(extracted)
+                        if not isinstance(qs,list): raise ValueError("JSON must contain a question array.")
+                    else:
+                        extracted=raw.decode("utf-8-sig",errors="replace")
+                    if not qs and extracted.strip():
+                        qs=_parse_practice_question_text(extracted)
                 except Exception as exc:
                     self._json(400,{"error":"file_import_failed","message":str(exc)[:180]}); return
             ai_mode=str(body.get("ai_mode","")).strip().lower()
@@ -14709,12 +14747,12 @@ createEffects();loadHome();
             if ai_mode in ("extract","generate","book_generate"):
                 if ai_mode in ("extract","book_generate") and not source_text.strip():
                     self._json(400,{"error":"source_file_required","message":"Upload a PDF or Word source first."}); return
-                active_ai_provider=ai_provider_for_category("test_series" if kind=="test_series" else "mock_test")
+                active_ai_provider=ai_provider_for_category("question_bank")
                 if not active_ai_provider or not ai_provider_key(active_ai_provider):
                     self._json(400,{"error":"generation_unavailable","message":"Choose an AI provider and save its API key in the Admin AI Provider Studio."}); return
                 existing_for_prompt=[]
                 with self._db() as db:
-                    for erow in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC LIMIT 5000").fetchall():
+                    for erow in db.execute("SELECT question_json FROM practice_questions WHERE question_type=? ORDER BY created_at DESC LIMIT 5000",(qtype,)).fetchall():
                         try: existing_for_prompt.append(json.loads(erow["question_json"] or "{}"))
                         except Exception: pass
                 for eq in quizzes.values():
@@ -14731,7 +14769,7 @@ createEffects();loadHome();
                             "If the source has no answer key for a question, leave its answer missing. "
                             "Return plain text blocks: Q1. question; A) option ...; Answer: A only when source proves it; "
                             "Question ID: ... only if present; Explanation: ... only if present. "
-                            "Do not add a preface or any provider/model mention.\\nSOURCE:\\n"+source_text[:60000])
+                            "Do not add a preface or any provider/model mention.\nSOURCE:\n"+source_text[:60000])
                         extracted_text=sync_call_ai_provider(active_ai_provider,prompt,max_chars=60000).strip()
                         qs=_parse_practice_question_text(extracted_text)
                     else:
@@ -14747,10 +14785,9 @@ createEffects();loadHome();
                     logger.exception("Question Studio processing failed")
                     self._json(400,{"error":"question_processing_failed","message":str(exc)[:220]}); return
             if tier not in ("public","premium") or not topic or not isinstance(qs,list) or not 1<=len(qs)<=1000 or qtype not in ("mcq","flashcard","truefalse","origin"):
-                self._json(400,{"error":"invalid_question_bank","hint":"Use question blocks with numbered questions, A-D options and Answer: A, or upload a JSON array."}); return
-            if year not in (None,"") and (not isinstance(year,int) or year<1900 or year>2100):
+                self._json(400,{"error":"invalid_question_bank","hint":"Check the topic, question type and question count (1–1000)."}); return
+            if year not in (None,"") and (not isinstance(year,int) or isinstance(year,bool) or year<1900 or year>2100):
                 self._json(400,{"error":"invalid_year"}); return
-            now=str(int(time.time())); saved=0; duplicate_skipped=0; missing_answer_count=0
             book_tag=str(body.get("book_tag","")).strip()[:160]
             book_author=str(body.get("book_author","")).strip()[:120]
             book_edition=str(body.get("book_edition","")).strip()[:80]
@@ -14763,38 +14800,75 @@ createEffects();loadHome();
             if not usage_categories: usage_categories=["question_bank"]
             with self._db() as db:
                 existing=[]
-                for existing_row in db.execute("SELECT question_json FROM practice_questions WHERE question_type='mcq' ORDER BY created_at DESC").fetchall():
+                for existing_row in db.execute("SELECT question_json FROM practice_questions WHERE question_type=? ORDER BY created_at DESC",(qtype,)).fetchall():
                     try: existing.append(json.loads(existing_row["question_json"] or "{}"))
                     except Exception: pass
-                for existing_quiz in quizzes.values():
-                    existing.extend(existing_quiz.get("questions",[]))
-                for test_row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC").fetchall():
-                    try: existing.extend(json.loads(test_row["data"] or "{}").get("questions",[]))
-                    except Exception: pass
-                for q in qs:
-                    if not isinstance(q,dict) or not (q.get("question") or q.get("text") or q.get("front") or (qtype=="origin" and q.get("crop") and q.get("origin"))):
-                        continue
-                    if qtype=="truefalse" and not q.get("options"): q["options"]=["True","False"]
-                    if qtype in ("mcq","truefalse","origin") and (not isinstance(q.get("options"),list) or not q.get("options")):
-                        continue
-                    if q.get("answer_missing") or not isinstance(q.get("correct"),(int,list)):
+                if qtype=="mcq":
+                    for existing_quiz in quizzes.values():
+                        existing.extend(existing_quiz.get("questions",[]))
+                    for test_row in db.execute("SELECT data FROM mock_tests ORDER BY updated_at DESC").fetchall():
+                        try: existing.extend(json.loads(test_row["data"] or "{}").get("questions",[]))
+                        except Exception: pass
+            ready=[]; rejected=[]; duplicate_skipped=0; missing_answer_count=0
+            for index,raw_q in enumerate(qs,1):
+                if not isinstance(raw_q,dict):
+                    rejected.append({"index":index,"reason":"Question must be an object."}); continue
+                q=dict(raw_q)
+                if qtype=="flashcard":
+                    front=str(q.get("front") or q.get("question") or q.get("text") or "").strip()
+                    back=str(q.get("back") or q.get("answer") or q.get("explanation") or "").strip()
+                    if not front or not back:
+                        rejected.append({"index":index,"question":front[:180],"reason":"Flashcards require both Front and Back."}); continue
+                    q.update({"front":front,"back":back})
+                    q.setdefault("question",front)
+                    duplicate_probe={"question":front,"options":[back]}
+                else:
+                    question=str(q.get("question") or q.get("text") or "").strip()
+                    options=q.get("options")
+                    if not question:
+                        rejected.append({"index":index,"question":"","reason":"Question text is required."}); continue
+                    if qtype=="truefalse" and not options:
+                        options=["True","False"]
+                    if not isinstance(options,list) or len(options)<2 or any(not str(option).strip() for option in options):
+                        rejected.append({"index":index,"question":question[:180],"reason":"At least two non-empty options are required."}); continue
+                    correct=q.get("correct",q.get("answer",q.get("answer_key")))
+                    if q.get("answer_missing") or not isinstance(correct,(int,list)) or isinstance(correct,bool):
                         missing_answer_count+=1
-                        continue
-                    if book_tag: q["book_tag"]=book_tag
-                    if book_author: q["book_author"]=book_author
-                    if book_edition: q["book_edition"]=book_edition
-                    if chapter_tag: q["chapter_tag"]=chapter_tag
-                    if source_tag: q["source_tag"]=source_tag
-                    q["usage_categories"]=usage_categories
-                    duplicate, duplicate_ref, duplicate_score = is_duplicate(q, existing, threshold=0.90)
-                    if duplicate:
-                        duplicate_skipped+=1
-                        continue
-                    if qtype=="origin" and not (q.get("crop") and q.get("origin")): continue
+                        rejected.append({"index":index,"question":question[:180],"reason":"Correct answer is missing or invalid."}); continue
+                    if isinstance(correct,list):
+                        valid_correct=bool(correct) and all(isinstance(value,int) and not isinstance(value,bool) and 0<=value<len(options) for value in correct)
+                    else:
+                        valid_correct=0<=correct<len(options)
+                    if not valid_correct:
+                        rejected.append({"index":index,"question":question[:180],"reason":"Correct answer must refer to an available option."}); continue
+                    q.update({"question":question,"options":[str(option).strip() for option in options],"correct":correct})
+                    q.pop("answer_missing",None)
+                    duplicate_probe=q
+                if book_tag: q["book_tag"]=book_tag
+                if book_author: q["book_author"]=book_author
+                if book_edition: q["book_edition"]=book_edition
+                if chapter_tag: q["chapter_tag"]=chapter_tag
+                if source_tag: q["source_tag"]=source_tag
+                q["usage_categories"]=usage_categories
+                duplicate,duplicate_ref,duplicate_score=is_duplicate(duplicate_probe,existing,threshold=0.90)
+                if duplicate:
+                    duplicate_skipped+=1
+                    rejected.append({"index":index,"question":str(q.get("question") or q.get("front") or "")[:180],"reason":"Duplicate question/card.","duplicate_of":duplicate_ref})
+                    continue
+                ready.append(q)
+                existing.append(duplicate_probe)
+            if preview_only:
+                self._json(200,{"preview":True,"topic":topic,"question_type":qtype,"preview_count":len(ready),"parsed_count":len(qs),"valid_count":len(ready),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"rejected":rejected,"questions":ready,"access_tier":tier,"is_golden":bool(mark_golden),"book_tag":book_tag,"chapter_tag":chapter_tag,"usage_categories":usage_categories}); return
+            if rejected:
+                self._json(422,{"error":"question_validation_failed","message":"Some questions are invalid or duplicates. Review the draft and preview again before publishing.","parsed_count":len(qs),"valid_count":len(ready),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"rejected":rejected}); return
+            if not ready:
+                self._json(400,{"error":"no_valid_questions","message":"No valid questions are ready to publish."}); return
+            now=str(int(time.time())); saved=0
+            with self._db() as db:
+                for q in ready:
                     db.execute("INSERT INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,topic,exam or None,int(year) if year not in (None,"") else None,qtype,json.dumps(q,ensure_ascii=False),now,tier,mark_golden))
                     saved+=1
-                    existing.append(q)
-            self._json(201,{"saved":saved,"topic":topic,"question_type":qtype,"access_tier":tier,"is_golden":bool(mark_golden),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"parsed_count":len(qs),"book_tag":book_tag,"chapter_tag":chapter_tag,"usage_categories":usage_categories}); return
+            self._json(201,{"saved":saved,"topic":topic,"question_type":qtype,"access_tier":tier,"is_golden":bool(mark_golden),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"parsed_count":len(qs),"valid_count":len(ready),"book_tag":book_tag,"chapter_tag":chapter_tag,"usage_categories":usage_categories}); return
         if path == "/api/practice/complete":
             try:
                 score=int(body.get("score",0)); total=int(body.get("total",0))
