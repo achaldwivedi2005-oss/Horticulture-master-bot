@@ -13541,7 +13541,22 @@ createEffects();loadHome();
                 if str(q.get("owner"))!=uid and not self._is_admin(user): continue
                 state=linked.get(str(qid),{})
                 assigned=q.get("miniapp_assignments") if isinstance(q.get("miniapp_assignments"),list) else (["test_series"] if state.get("enabled") else [])
-                items.append({"id":str(qid),"title":str(q.get("topic") or q.get("subject") or "My Quiz"),"subject":str(q.get("subject") or "General Horticulture"),"questions":len(q.get("questions",[])),"assigned_sections":assigned,"timer":int(q.get("timer",40) or 40),"mark_correct":float(q.get("mark_correct",4) if q.get("mark_correct") is not None else 4),"mark_wrong":float(q.get("mark_wrong",-1) if q.get("mark_wrong") is not None else -1),"shuffle":str(q.get("shuffle","none")),"mode":str(q.get("mode","live")),"schedule_time":str(q.get("schedule_time","Off") or "Off"),"auto_delete":int(q.get("auto_delete",0) or 0),"question_tags":[str(x.get("tag","") or "") for x in q.get("questions",[])],**state})
+                question_index=[]
+                quiz_questions=q.get("questions",[]) if isinstance(q.get("questions"),list) else []
+                ids_changed=False
+                for question_number,question_item in enumerate(quiz_questions,1):
+                    if not isinstance(question_item,dict): continue
+                    internal_id=str(question_item.get("question_id") or "").strip()
+                    if not internal_id:
+                        internal_id="HMQ-"+uuid.uuid4().hex[:12].upper()
+                        question_item["question_id"]=internal_id
+                        ids_changed=True
+                    question_index.append({"id":internal_id,"question":str(question_item.get("question") or question_item.get("text") or question_item.get("front") or "")[:500],"options":[str(option)[:250] for option in question_item.get("options",[])[:8]] if isinstance(question_item.get("options"),list) else [],"source_question_id":str(question_item.get("source_question_id") or "")[:100]})
+                if ids_changed:
+                    with self._db() as db:
+                        db.execute("UPDATE quizzes SET data=? WHERE quiz_id=?",(json.dumps(q,ensure_ascii=False),str(qid)))
+                    needs_save=True
+                items.append({"id":str(qid),"title":str(q.get("topic") or q.get("subject") or "My Quiz"),"subject":str(q.get("subject") or "General Horticulture"),"questions":len(quiz_questions),"question_index":question_index,"question_ids":[item["id"] for item in question_index],"assigned_sections":assigned,"timer":int(q.get("timer",40) or 40),"mark_correct":float(q.get("mark_correct",4) if q.get("mark_correct") is not None else 4),"mark_wrong":float(q.get("mark_wrong",-1) if q.get("mark_wrong") is not None else -1),"shuffle":str(q.get("shuffle","none")),"mode":str(q.get("mode","live")),"schedule_time":str(q.get("schedule_time","Off") or "Off"),"auto_delete":int(q.get("auto_delete",0) or 0),"question_tags":[str(x.get("tag","") or "") for x in quiz_questions if isinstance(x,dict)],**state})
             self._json(200,{"quizzes":items}); return
         if path in ("/api/mock/tests","/api/admin/mock-tests"):
             admin_path=path.startswith("/api/admin/")
@@ -14209,10 +14224,17 @@ createEffects();loadHome();
                         unique_questions.append(q); existing_questions.append(q)
             questions=unique_questions
             if not questions: self._json(400,{"error":"all_questions_duplicate","duplicate_skipped":duplicate_skipped}); return
-            for q in questions:
+            used_question_ids=set()
+            for question_number,q in enumerate(questions,1):
                 if not isinstance(q,dict) or not isinstance(q.get("options"),list) or len(q.get("options",[]))<2 or not isinstance(q.get("correct"),(int,list)): self._json(400,{"error":"invalid_question"}); return
                 if isinstance(q.get("correct"),int) and not 0<=q["correct"]<len(q["options"]): self._json(400,{"error":"invalid_answer_index"}); return
                 if isinstance(q.get("correct"),list) and any(not isinstance(x,int) or x<0 or x>=len(q["options"]) for x in q["correct"]): self._json(400,{"error":"invalid_answer_index"}); return
+                internal_id=str(q.get("question_id") or q.get("id") or "").strip()
+                if not internal_id or internal_id.isdigit() or internal_id in used_question_ids:
+                    internal_id="HMQ-"+uuid.uuid4().hex[:12].upper()
+                q["id"]=internal_id
+                q["question_id"]=internal_id
+                used_question_ids.add(internal_id)
             now=str(int(time.time())); tid=str(body.get("test_id") or ""); existing_data={}
             if path.endswith("/update"):
                 with self._db() as db:
@@ -14488,8 +14510,33 @@ createEffects();loadHome();
                         document.add_paragraph(str(data.get("series_group") or "")+" · Set "+str(data.get("set_number") or ""))
                     document.add_paragraph("Question Bank · Total Questions: "+str(len(questions)))
                     for index,q in enumerate(questions,1):
-                        document.add_heading("Q"+str(index)+". "+str(q.get("question") or q.get("text") or ""),2)
-                        if q.get("source_question_id") or q.get("question_id"): document.add_paragraph("Question ID: "+str(q.get("source_question_id") or q.get("question_id")))
+                        question_text=str(q.get("question") or q.get("text") or "")
+                        matching_data=q.get("matching_rows") if isinstance(q.get("matching_rows"),list) else []
+                        matching_info=None
+                        if not matching_data and question_text:
+                            try: matching_info=extract_matching_structure(question_text)
+                            except Exception: matching_info=None
+                            if matching_info and matching_info.get("matching_rows"):
+                                question_text=str(matching_info.get("question") or question_text)
+                                matching_data=matching_info.get("matching_rows") or []
+                        question_lines=question_text.replace("\\r\\n","\\n").replace("\\r","\\n").split("\\n")
+                        document.add_heading("Q"+str(index)+". "+(question_lines[0] if question_lines else ""),2)
+                        for extra_line in question_lines[1:]:
+                            if extra_line.strip(): document.add_paragraph(extra_line)
+                        question_id=str(q.get("question_id") or q.get("id") or q.get("source_question_id") or "").strip()
+                        if question_id: document.add_paragraph("Question ID: "+question_id)
+                        if matching_data:
+                            table=document.add_table(rows=1,cols=2)
+                            table.style="Table Grid"
+                            table.rows[0].cells[0].text=str((matching_info or {}).get("list1_title") or q.get("list1_title") or "List I")
+                            table.rows[0].cells[1].text=str((matching_info or {}).get("list2_title") or q.get("list2_title") or "List II")
+                            for row_index,row in enumerate(matching_data):
+                                row=row if isinstance(row,dict) else {}
+                                left_marker=str(row.get("left_marker") or chr(65+row_index))
+                                right_marker=str(row.get("right_marker") or (row_index+1))
+                                cells=table.add_row().cells
+                                cells[0].text=left_marker+". "+str(row.get("left") or row.get("list1") or "")
+                                cells[1].text=right_marker+". "+str(row.get("right") or row.get("list2") or "")
                         for meta_key,meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("topic","Topic"),("tag","Question tag"),("format_family","Question format"),("exam_level","Exam level"),("source_tag","Source tag")):
                             if q.get(meta_key): document.add_paragraph(meta_label+": "+str(q[meta_key]))
                         for oi,opt in enumerate(q.get("options",[])): document.add_paragraph(chr(65+oi)+". "+str(opt))
@@ -14500,6 +14547,8 @@ createEffects();loadHome();
                         p=document.add_paragraph(); p.add_run("Correct Answer: ").bold=True; p.add_run(answer)
                         if q.get("explanation"):
                             p=document.add_paragraph(); p.add_run("Explanation: ").bold=True; p.add_run(str(q["explanation"]))
+                        reference_text=str(q.get("reference") or q.get("book_reference") or "").strip()
+                        if reference_text: document.add_paragraph("Reference: "+reference_text)
                         if data.get("is_handbook_series"):
                             source_type=str(q.get("source_type") or q.get("source_mode") or "").lower()
                             is_official=source_type=="official_statistics" or bool(q.get("source_title") and q.get("source_date"))
@@ -14540,7 +14589,7 @@ createEffects();loadHome();
                     document.save(output); filename=safe_title+"_Question_Bank.docx"; mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 else:
                     if not HAS_REPORTLAB: raise ValueError("PDF export is unavailable")
-                    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, KeepTogether
+                    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, KeepTogether, Table, TableStyle
                     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
                     from reportlab.lib.pagesizes import A4
                     from reportlab.lib import colors
@@ -14549,8 +14598,33 @@ createEffects();loadHome();
                     styles.add(ParagraphStyle(name="HMAnswer",parent=styles["BodyText"],textColor=colors.darkgreen,spaceAfter=4))
                     story=[Paragraph("HORTICULTURE MASTER",styles["Title"]),Paragraph(escape(title),styles["Heading1"]),Paragraph("Question Bank · Total Questions: "+str(len(questions)),styles["BodyText"]),Spacer(1,12)]
                     for index,q in enumerate(questions,1):
-                        block=[Paragraph("Q"+str(index)+". "+escape(str(q.get("question") or q.get("text") or "")),styles["HMQuestion"])]
-                        if q.get("source_question_id"): block.append(Paragraph("Question ID: "+escape(str(q["source_question_id"])),styles["Italic"]))
+                        question_text=str(q.get("question") or q.get("text") or "")
+                        matching_data=q.get("matching_rows") if isinstance(q.get("matching_rows"),list) else []
+                        matching_info=None
+                        if not matching_data and question_text:
+                            try: matching_info=extract_matching_structure(question_text)
+                            except Exception: matching_info=None
+                            if matching_info and matching_info.get("matching_rows"):
+                                question_text=str(matching_info.get("question") or question_text)
+                                matching_data=matching_info.get("matching_rows") or []
+                        question_html=escape(question_text).replace("\\r\\n","<br/>").replace("\\r","<br/>").replace("\\n","<br/>")
+                        block=[Paragraph("Q"+str(index)+". "+question_html,styles["HMQuestion"])]
+                        question_id=str(q.get("question_id") or q.get("id") or q.get("source_question_id") or "").strip()
+                        if question_id: block.append(Paragraph("Question ID: "+escape(question_id),styles["Italic"]))
+                        if matching_data:
+                            matching_table_data=[[
+                                Paragraph(escape(str((matching_info or {}).get("list1_title") or q.get("list1_title") or "List I")),styles["BodyText"]),
+                                Paragraph(escape(str((matching_info or {}).get("list2_title") or q.get("list2_title") or "List II")),styles["BodyText"]),
+                            ]]
+                            for row_index,row in enumerate(matching_data):
+                                row=row if isinstance(row,dict) else {}
+                                left_marker=str(row.get("left_marker") or chr(65+row_index))
+                                right_marker=str(row.get("right_marker") or (row_index+1))
+                                matching_table_data.append([
+                                    Paragraph(escape(left_marker+". "+str(row.get("left") or row.get("list1") or "")),styles["BodyText"]),
+                                    Paragraph(escape(right_marker+". "+str(row.get("right") or row.get("list2") or "")),styles["BodyText"]),
+                                ])
+                            block.append(Table(matching_table_data,colWidths=[225,225],repeatRows=1,style=TableStyle([("GRID",(0,0),(-1,-1),0.5,colors.HexColor("#A8B9A8")),("BACKGROUND",(0,0),(-1,0),colors.HexColor("#EAF2E8")),("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),6),("RIGHTPADDING",(0,0),(-1,-1),6),("TOPPADDING",(0,0),(-1,-1),5),("BOTTOMPADDING",(0,0),(-1,-1),5)])))
                         for oi,opt in enumerate(q.get("options",[])): block.append(Paragraph(chr(65+oi)+". "+escape(str(opt)),styles["BodyText"]))
                         correct=q.get("correct",q.get("answer"))
                         if isinstance(correct,int): answer=chr(65+correct) if 0<=correct<len(q.get("options",[])) else "Not set"
@@ -14558,6 +14632,8 @@ createEffects();loadHome();
                         else: answer=str(correct or "Not set")
                         block.append(Paragraph("<b>Correct Answer:</b> "+escape(answer),styles["HMAnswer"]))
                         if q.get("explanation"): block.append(Paragraph("<b>Explanation:</b> "+escape(str(q["explanation"])),styles["BodyText"]))
+                        reference_text=str(q.get("reference") or q.get("book_reference") or q.get("page_reference") or "").strip()
+                        if reference_text: block.append(Paragraph("<b>Reference:</b> "+escape(reference_text),styles["Italic"]))
                         for meta_key,meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
                             if q.get(meta_key): block.append(Paragraph("<i>"+meta_label+":</i> "+escape(str(q[meta_key])),styles["Italic"]))
                         story.append(KeepTogether(block))
@@ -14690,7 +14766,7 @@ createEffects();loadHome();
                         if not question or not isinstance(options,list) or len(options)<2 or not isinstance(correct,int) or isinstance(correct,bool) or not 0<=correct<len(options):
                             self._json(400,{"error":"invalid_question_edit","message":"Question, at least two options and one valid answer are required."}); return
                         q.update({"question":question,"options":[str(x).strip() for x in options],"correct":correct,"explanation":str(body.get("explanation","")).strip()[:8000]})
-                    for key in ("source_question_id","book_tag","book_author","book_edition","chapter_tag","source_tag","tag"):
+                    for key in ("source_question_id","book_tag","book_author","book_edition","chapter_tag","source_tag","tag","reference","book_reference","page_reference","source_reference"):
                         if key in body:
                             value=str(body.get(key) or "").strip()[:300]
                             if value: q[key]=value
@@ -14840,12 +14916,15 @@ createEffects();loadHome();
                 self._json(422,{"error":"question_validation_failed","message":"Some questions are invalid or duplicates. Review the draft and preview again before publishing.","parsed_count":len(qs),"valid_count":len(ready),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"rejected":rejected}); return
             if not ready:
                 self._json(400,{"error":"no_valid_questions","message":"No valid questions are ready to publish."}); return
-            now=str(int(time.time())); saved=0
+            now=str(int(time.time())); saved=0; question_ids=[]
             with self._db() as db:
                 for q in ready:
-                    db.execute("INSERT INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,topic,exam or None,int(year) if year not in (None,"") else None,qtype,json.dumps(q,ensure_ascii=False),now,tier,mark_golden))
+                    question_id="HMQ-"+uuid.uuid4().hex[:12].upper()
+                    q["question_id"]=question_id
+                    db.execute("INSERT INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",(question_id,topic,exam or None,int(year) if year not in (None,"") else None,qtype,json.dumps(q,ensure_ascii=False),now,tier,mark_golden))
+                    question_ids.append({"id":question_id,"question":str(q.get("question") or q.get("front") or q.get("crop") or "")[:160]})
                     saved+=1
-            self._json(201,{"saved":saved,"topic":topic,"question_type":qtype,"access_tier":tier,"is_golden":bool(mark_golden),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"parsed_count":len(qs),"valid_count":len(ready),"book_tag":book_tag,"chapter_tag":chapter_tag,"usage_categories":usage_categories}); return
+            self._json(201,{"saved":saved,"question_ids":question_ids,"topic":topic,"question_type":qtype,"access_tier":tier,"is_golden":bool(mark_golden),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"parsed_count":len(qs),"valid_count":len(ready),"book_tag":book_tag,"chapter_tag":chapter_tag,"usage_categories":usage_categories}); return
         if path == "/api/practice/complete":
             try:
                 score=int(body.get("score",0)); total=int(body.get("total",0))
