@@ -14672,7 +14672,7 @@ createEffects();loadHome();
                         back=str(body.get("back",q.get("back",""))).strip()[:8000]
                         if not front or not back:
                             self._json(400,{"error":"invalid_flashcard_edit","message":"Both front and back are required."}); return
-                        q.update({"front":front,"back":back,"question":front})
+                        q.update({"front":front,"back":back,"question":front,"explanation":str(body.get("explanation",q.get("explanation",""))).strip()[:8000]})
                     elif saved_type=="origin":
                         question=str(body.get("question",q.get("question",""))).strip()[:5000]
                         crop=str(body.get("crop",q.get("crop",""))).strip()[:300]
@@ -14681,7 +14681,7 @@ createEffects();loadHome();
                         correct=body.get("correct",q.get("correct"))
                         if not question or not isinstance(options,list) or len(options)<2 or not isinstance(correct,int) or isinstance(correct,bool) or not 0<=correct<len(options):
                             self._json(400,{"error":"invalid_origin_edit","message":"Question, at least two options and one correct answer are required."}); return
-                        q.update({"question":question,"crop":crop,"origin":origin,"options":[str(x).strip() for x in options],"correct":correct})
+                        q.update({"question":question,"crop":crop,"origin":origin,"options":[str(x).strip() for x in options],"correct":correct,"explanation":str(body.get("explanation",q.get("explanation",""))).strip()[:8000]})
                     else:
                         question=str(body.get("question","")).strip()[:5000]
                         options=body.get("options")
