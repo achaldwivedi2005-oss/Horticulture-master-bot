@@ -7076,16 +7076,7 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
         for r in note_p.runs:
             r.font.color.rgb = RGBColor(0, 0, 0)
 
-        if include_question_bank:
-            doc.add_page_break()
-            doc.add_heading("DETAILED QUESTION BANK", level=1)
-            bank_count = append_compact_question_bank(doc, session_questions)
-            signature = get_document_asset_path("question_signature")
-            if signature and os.path.isfile(signature):
-                p_sig = doc.add_paragraph()
-                p_sig.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-                p_sig.add_run().add_picture(signature, width=Inches(1.5))
-            logger.info("LIVE_QUIZ_WORD_QUESTION_BANK_RENDERED questions=%s", bank_count)
+
 
         doc.add_page_break()
         # Final platform page: Team branding first, then three direct platform QRs.
@@ -7141,6 +7132,17 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
             caption_run.bold = True
             caption_run.font.size = Pt(9)
             caption_run.font.color.rgb = RGBColor(0, 100, 0)
+        if include_question_bank:
+            doc.add_page_break()
+            doc.add_heading("DETAILED QUESTION BANK", level=1)
+            bank_count = append_compact_question_bank(doc, session_questions)
+            signature = get_document_asset_path("question_signature")
+            if signature and os.path.isfile(signature):
+                p_sig = doc.add_paragraph()
+                p_sig.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                p_sig.add_run().add_picture(signature, width=Inches(1.5))
+            logger.info("LIVE_QUIZ_WORD_QUESTION_BANK_RENDERED questions=%s", bank_count)
+
         if report_cfg.get("watermark"):
             doc.add_paragraph(report_cfg["watermark"]).alignment = WD_ALIGN_PARAGRAPH.CENTER
         # Keep only the single approved credit at the bottom of report pages.
