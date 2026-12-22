@@ -6592,6 +6592,7 @@ async def finish_group(sid, context):
                     report_ranking,
                     context,
                     report_unauthenticated,
+                    delivery_plan["include_question_bank_in_report"],
                     report_destination,
                 )
             )
@@ -7389,7 +7390,7 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
 
 
 async def deliver_live_quiz_report_background(
-    sid, session, quiz, ranking, context, unauthenticated, destination_chat_id
+    sid, session, quiz, ranking, context, unauthenticated, include_question_bank, destination_chat_id
 ):
     """Generate and upload a live-quiz report without blocking quiz completion."""
     started_at = time.monotonic()
@@ -7400,12 +7401,7 @@ async def deliver_live_quiz_report_background(
             ranking,
             context,
             unauthenticated,
-            include_question_bank=bool(
-                quiz.get("question_bank_enabled", False)
-            ) and (
-                str(quiz.get("question_bank_format", "word") or "word").strip().lower()
-                in {"word", "pdf"}
-            ),
+            include_question_bank=bool(include_question_bank),
             destination_chat_id=destination_chat_id,
         )
         logger.info(
