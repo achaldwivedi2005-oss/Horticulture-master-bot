@@ -7,7 +7,7 @@ from docx.shared import RGBColor
 from question_studio import (
     parse_question_text, is_duplicate, build_generation_prompt, extract_docx_text,
     BulkQuestionEditError, prepare_bulk_question_updates, normalize_sequence_question,
-    validate_generated_questions,
+    validate_generated_questions, normalize_practice_question_for_import,
 )
 
 
@@ -458,6 +458,55 @@ Explanation: Each litchi belt favors adapted cultivars."""
         self.assertEqual(question["correct"], 0)
         self.assertIn("Shahi", question["matching_rows"][0]["left"])
         self.assertIn("West Bengal", question["matching_rows"][0]["right"])
+
+
+    def test_manual_flashcard_requires_front_and_back_and_needs_no_correct_answer(self):
+        question, duplicate_probe = normalize_practice_question_for_import(
+            {"front": "What is parthenocarpy?", "back": "Fruit development without fertilization."},
+            "flashcard",
+        )
+        self.assertEqual(question["question"], "What is parthenocarpy?")
+        self.assertEqual(question["front"], "What is parthenocarpy?")
+        self.assertEqual(question["back"], "Fruit development without fertilization.")
+        self.assertEqual(duplicate_probe["options"], ["Fruit development without fertilization."])
+        with self.assertRaisesRegex(ValueError, "Front and Back"):
+            normalize_practice_question_for_import({"front": "Question only"}, "flashcard")
+
+    def test_true_false_accepts_boolean_answer_and_adds_standard_options(self):
+        question, _ = normalize_practice_question_for_import(
+            {"question": "Guava is a berry.", "correct": True}, "truefalse"
+        )
+        self.assertEqual(question["options"], ["True", "False"])
+        self.assertEqual(question["correct"], 0)
+        question, _ = normalize_practice_question_for_import(
+            {"question": "Mango is a pome.", "correct": False}, "truefalse"
+        )
+        self.assertEqual(question["correct"], 1)
+
+    def test_mcq_answer_letter_is_normalized_and_validated(self):
+        question, _ = normalize_practice_question_for_import(
+            {"question": "Which is a berry?", "options": ["Apple", "Guava", "Mango", "Banana"], "correct": "B"},
+            "mcq",
+        )
+        self.assertEqual(question["correct"], 1)
+        with self.assertRaisesRegex(ValueError, "Correct answer"):
+            normalize_practice_question_for_import(
+                {"question": "Which is a berry?", "options": ["Apple", "Guava"], "answer_missing": True},
+                "mcq",
+            )
+
+    def test_origin_question_requires_options_and_a_valid_correct_answer(self):
+        question, _ = normalize_practice_question_for_import(
+            {"question": "Which is the centre of origin of mango?", "crop": "Mango", "origin": "Indo-Burma", "options": ["Indo-Burma", "Brazil", "China", "Japan"], "correct": 0},
+            "origin",
+        )
+        self.assertEqual(question["correct"], 0)
+        self.assertEqual(question["crop"], "Mango")
+        with self.assertRaisesRegex(ValueError, "options"):
+            normalize_practice_question_for_import(
+                {"question": "Which is the centre of origin of mango?", "crop": "Mango", "origin": "Indo-Burma", "options": [], "correct": 0},
+                "origin",
+            )
 
 if __name__ == "__main__":
     unittest.main()
