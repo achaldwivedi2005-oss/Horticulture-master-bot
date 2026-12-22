@@ -62,7 +62,7 @@ from telegram.request import HTTPXRequest
 from question_studio import (
     parse_question_text, extract_pdf_text, extract_docx_text, extract_matching_structure,
     build_generation_prompt, validate_generated_questions, is_duplicate, normalize_sequence_question,
-    BulkQuestionEditError, prepare_bulk_question_updates,
+    BulkQuestionEditError, prepare_bulk_question_updates, normalize_practice_question_for_import,
 )
 from jitendra_series_seed import seed_jitendra_series
 from live_quiz_reporting import (
@@ -14811,39 +14811,16 @@ createEffects();loadHome();
                         except Exception: pass
             ready=[]; rejected=[]; duplicate_skipped=0; missing_answer_count=0
             for index,raw_q in enumerate(qs,1):
-                if not isinstance(raw_q,dict):
-                    rejected.append({"index":index,"reason":"Question must be an object."}); continue
-                q=dict(raw_q)
-                if qtype=="flashcard":
-                    front=str(q.get("front") or q.get("question") or q.get("text") or "").strip()
-                    back=str(q.get("back") or q.get("answer") or q.get("explanation") or "").strip()
-                    if not front or not back:
-                        rejected.append({"index":index,"question":front[:180],"reason":"Flashcards require both Front and Back."}); continue
-                    q.update({"front":front,"back":back})
-                    q.setdefault("question",front)
-                    duplicate_probe={"question":front,"options":[back]}
-                else:
-                    question=str(q.get("question") or q.get("text") or "").strip()
-                    options=q.get("options")
-                    if not question:
-                        rejected.append({"index":index,"question":"","reason":"Question text is required."}); continue
-                    if qtype=="truefalse" and not options:
-                        options=["True","False"]
-                    if not isinstance(options,list) or len(options)<2 or any(not str(option).strip() for option in options):
-                        rejected.append({"index":index,"question":question[:180],"reason":"At least two non-empty options are required."}); continue
-                    correct=q.get("correct",q.get("answer",q.get("answer_key")))
-                    if q.get("answer_missing") or not isinstance(correct,(int,list)) or isinstance(correct,bool):
-                        missing_answer_count+=1
-                        rejected.append({"index":index,"question":question[:180],"reason":"Correct answer is missing or invalid."}); continue
-                    if isinstance(correct,list):
-                        valid_correct=bool(correct) and all(isinstance(value,int) and not isinstance(value,bool) and 0<=value<len(options) for value in correct)
-                    else:
-                        valid_correct=0<=correct<len(options)
-                    if not valid_correct:
-                        rejected.append({"index":index,"question":question[:180],"reason":"Correct answer must refer to an available option."}); continue
-                    q.update({"question":question,"options":[str(option).strip() for option in options],"correct":correct})
-                    q.pop("answer_missing",None)
-                    duplicate_probe=q
+                try:
+                    q,duplicate_probe=normalize_practice_question_for_import(raw_q,qtype)
+                except ValueError as exc:
+                    reason=str(exc)
+                    if "Correct answer" in reason: missing_answer_count+=1
+                    question_label=""
+                    if isinstance(raw_q,dict):
+                        question_label=str(raw_q.get("question") or raw_q.get("front") or raw_q.get("crop") or "")[:180]
+                    rejected.append({"index":index,"question":question_label,"reason":reason})
+                    continue
                 if book_tag: q["book_tag"]=book_tag
                 if book_author: q["book_author"]=book_author
                 if book_edition: q["book_edition"]=book_edition
