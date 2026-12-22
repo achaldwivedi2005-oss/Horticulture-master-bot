@@ -6,9 +6,11 @@ on:
       - feature/question-studio-dec2026
       - cloudflare-staging
       - cloudflare-production
+      - deploy/question-manager-cloudflare-production
   pull_request:
     branches:
       - main
+      - cloudflare-production
 jobs:
   syntax:
     runs-on: ubuntu-latest
