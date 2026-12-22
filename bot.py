@@ -8676,6 +8676,17 @@ def _question_report_apply(report_id, action, payload=None):
 async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global needs_save, system_data
     query = update.callback_query
+    uid = query.from_user.id
+    data = query.data or ""
+    # The Admin Tick control is visible in the group, but only the configured
+    # Horticulture Master admin can use it.
+    if data.startswith("admin_tick|") and uid != ADMIN_ID:
+        try:
+            await query.answer("Only the Horticulture Master admin can mark questions.", show_alert=True)
+        except BadRequest:
+            pass
+        return
+
     # Acknowledge immediately so Telegram's short callback deadline is not
     # consumed by database checks, network requests, or concurrent handlers.
     try:
@@ -8686,21 +8697,15 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         raise
 
-    uid = query.from_user.id
     if await is_banned(uid):
         return
-    data = query.data or ""
     if data.startswith("admin_tick|"):
-        if uid != ADMIN_ID:
-            await query.answer("Only the Horticulture Master admin can mark questions.", show_alert=True)
-            return
         parts = data.split("|", 2)
         if len(parts) != 3:
             return
         sid, raw_index = parts[1], parts[2]
         session = group_sessions.get(sid)
         if not session or not session.get("running"):
-            await query.answer("This live quiz is no longer running.", show_alert=True)
             return
         try:
             question_index = int(raw_index)
@@ -8708,7 +8713,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         questions = session.get("questions") or []
         if not 0 <= question_index < len(questions):
-            await query.answer("Question not found in this quiz.", show_alert=True)
             return
         question = questions[question_index]
         if not isinstance(question, dict):
@@ -8728,7 +8732,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         except Exception as exc:
             logger.warning("Could not refresh admin tick button for Q%s: %s", question_index + 1, exc.__class__.__name__)
-        await query.answer("Question marked ADMIN for the report." if marked else "ADMIN mark removed.")
         return
     if data.startswith("qrep|"):
         if uid != ADMIN_ID:
