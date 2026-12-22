@@ -14279,7 +14279,8 @@ createEffects();loadHome();
                     else:
                         status="draft"
                         db.execute("INSERT INTO mock_tests(test_id,status,data,created_at,updated_at) VALUES(?,'draft',?,?,?)",(tid,json.dumps(data,ensure_ascii=False),now,now))
-            self._json(200 if path.endswith("/update") else 201,{"test_id":tid,"status":status,"questions":len(questions),"duplicate_skipped":duplicate_skipped,"book_tag":book_tag}); return
+            question_ids=[{"id":str(q.get("question_id") or q.get("id") or ""), "question":str(q.get("question") or q.get("text") or q.get("front") or "")[:160]} for q in questions]
+            self._json(200 if path.endswith("/update") else 201,{"test_id":tid,"status":status,"questions":len(questions),"question_ids":question_ids,"duplicate_skipped":duplicate_skipped,"book_tag":book_tag}); return
         if path == "/api/admin/miniapp-prime/activate":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             target=str(body.get("uid","")).strip()
