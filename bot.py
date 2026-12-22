@@ -66,6 +66,7 @@ from question_studio import (
 )
 from jitendra_series_seed import seed_jitendra_series
 from live_quiz_reporting import (
+    append_compact_question_bank,
     build_live_quiz_ranking,
     build_live_quiz_document_plan,
     build_live_quiz_unauthenticated_rows,
@@ -7073,30 +7074,17 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
             f"• Keep learning and keep growing!"
         )
         for r in note_p.runs:
-            r.font.color.rgb = RGBColor(0, 0, 0)
-
-        if include_question_bank:
+            r.fo        if include_question_bank:
             doc.add_page_break()
             doc.add_heading("DETAILED QUESTION BANK", level=1)
-            for question_number, question in enumerate(session_questions, 1):
-                doc.add_heading(f"Question {question_number}", level=2)
-                doc.add_paragraph(str(question.get("question", "")))
-                options = list(question.get("options") or [])
-                for option_index, option in enumerate(options):
-                    doc.add_paragraph(f"{option_index + 1}. {option}")
-                try:
-                    correct_index = int(question.get("correct", 0))
-                except (TypeError, ValueError):
-                    correct_index = -1
-                if 0 <= correct_index < len(options):
-                    answer_para = doc.add_paragraph()
-                    answer_run = answer_para.add_run(f"Correct Answer: {options[correct_index]}")
-                    answer_run.bold = True
-                    answer_run.font.color.rgb = RGBColor(0, 100, 0)
-                if question.get("tag"):
-                    doc.add_paragraph(f"Category/Tag: {question.get('tag')}")
-                if question.get("explanation"):
-                    doc.add_paragraph(f"Explanation: {question.get('explanation')}")
+            bank_count = append_compact_question_bank(doc, session_questions)
+            signature = get_document_asset_path("question_signature")
+            if signature and os.path.isfile(signature):
+                p_sig = doc.add_paragraph()
+                p_sig.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                p_sig.add_run().add_picture(signature, width=Inches(1.5))
+            logger.info("LIVE_QUIZ_WORD_QUESTION_BANK_RENDERED questions=%s", bank_count)
+: {question.get('explanation')}")
 
 
         doc.add_page_break()
