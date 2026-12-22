@@ -14535,7 +14535,7 @@ createEffects();loadHome();
                             if matching_info and matching_info.get("matching_rows"):
                                 question_text=str(matching_info.get("question") or question_text)
                                 matching_data=matching_info.get("matching_rows") or []
-                        question_lines=question_text.replace("\\r\\n","\\n").replace("\\r","\\n").split("\\n")
+                        question_lines=question_text.replace("\r\n","\n").replace("\r","\n").split("\n")
                         document.add_heading("Q"+str(index)+". "+(question_lines[0] if question_lines else ""),2)
                         for extra_line in question_lines[1:]:
                             if extra_line.strip(): document.add_paragraph(extra_line)
@@ -14623,7 +14623,7 @@ createEffects();loadHome();
                             if matching_info and matching_info.get("matching_rows"):
                                 question_text=str(matching_info.get("question") or question_text)
                                 matching_data=matching_info.get("matching_rows") or []
-                        question_html=escape(question_text).replace("\\r\\n","<br/>").replace("\\r","<br/>").replace("\\n","<br/>")
+                        question_html=escape(question_text).replace("\r\n","<br/>").replace("\r","<br/>").replace("\n","<br/>")
                         block=[Paragraph("Q"+str(index)+". "+question_html,styles["HMQuestion"])]
                         question_id=str(q.get("question_id") or q.get("id") or q.get("source_question_id") or "").strip()
                         if question_id: block.append(Paragraph("Question ID: "+escape(question_id),styles["Italic"]))
