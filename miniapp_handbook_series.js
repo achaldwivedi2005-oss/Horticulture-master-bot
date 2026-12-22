@@ -128,9 +128,10 @@
     const seen=new Set();
     root.querySelectorAll("button[data-test]").forEach(button=>{
       const id=button.dataset.test;if(!id||seen.has(id))return;seen.add(id);
-      const row=button.closest(".testrow");if(!row||row.querySelector(".hm-metadata-button"))return;
+      const row=button.closest(".hm-test-admin-card,.testrow");if(!row||row.querySelector(".hm-metadata-button"))return;
       const b=document.createElement("button");b.className="btn secondary hm-metadata-button";b.textContent="Series metadata";
-      b.dataset.test=id;b.addEventListener("click",()=>window.hmEditSeriesMetadata(id));row.appendChild(b);
+      b.dataset.test=id;b.addEventListener("click",()=>window.hmEditSeriesMetadata(id));
+      const actions=row.querySelector(".hm-test-admin-actions");(actions||row).appendChild(b);
     });
   }
   window.hmEditSeriesMetadata=async function(id){
@@ -148,21 +149,8 @@
   };
   const oldAdmin=window.adminPanel;
   if(typeof oldAdmin==="function")window.adminPanel=function(){oldAdmin();setTimeout(addAdminImportPanel,0);setTimeout(addAdminImportPanel,250);setTimeout(addMetadataButtons,800);};
-  const oldEditQuestion=window.editTestQuestion;
-  if(typeof oldEditQuestion==="function")window.editTestQuestion=function(index){
-    oldEditQuestion(index);
-    const s=window.hmEditingTest,q=s?.questions?.[Number(index)];if(!q)return;
-    const book=prompt("Book reference",q.book_reference||q.book_tag||"ICAR, Handbook of Horticulture, Volume I");if(book===null)return;
-    const page=prompt("Printed page reference",q.page_reference||"");if(page===null)return;
-    const sourceTitle=prompt("Official statistics source title (leave blank for Handbook question)",q.source_title||"");if(sourceTitle===null)return;
-    const sourceDate=prompt("Official release/publication date",q.source_date||"");if(sourceDate===null)return;
-    const source=prompt("Official statistics/source URL or reference",q.source_reference||"");if(source===null)return;
-    q.book_reference=book;q.page_reference=page;
-    if(sourceTitle)q.source_title=sourceTitle;else delete q.source_title;
-    if(sourceDate)q.source_date=sourceDate;else delete q.source_date;
-    if(source)q.source_reference=source;else delete q.source_reference;
-    editTestQuestionsRender();
-  };
+  // The current Test editor exposes the optional book/page/source reference fields directly.
+  // Do not wrap it with a second prompt sequence: that used to interrupt the new modal editor.
   const oldCard=window.renderTestCard;
   if(typeof oldCard==="function")window.renderTestCard=function(t){
     let html=oldCard(t),book=!!t.is_handbook_series||String(t.series_badge||"").toUpperCase().includes("HANDBOOK")||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE");
