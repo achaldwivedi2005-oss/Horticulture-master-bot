@@ -94,6 +94,7 @@ def sync_create_pdf_report(
     platform_links=None,
     include_question_bank=True,
     question_signature_path=None,
+    prime_member_uids=None,
 ):
     """Create one PDF containing the live report card, optional QBank and direct platform links."""
     try:
@@ -191,6 +192,7 @@ def sync_create_pdf_report(
         ranking = list(ranking or [])
         unauthenticated = list(unauthenticated or [])
         questions = list(session_questions or [])
+        prime_member_uids = {str(uid) for uid in (prime_member_uids or [])}
         total_participants = len(ranking) + len(unauthenticated)
         total_questions = max(1, len(questions))
         category = str(quiz.get("subject") or quiz.get("category") or "Uncategorized")
@@ -251,21 +253,31 @@ def sync_create_pdf_report(
         leaderboard_headers = ["Rank", "Name", "Score", "Correct", "Wrong", "Fast", "Time", "Accuracy"]
         leaderboard_data = [[Paragraph(f"<b>{escape(x)}</b>", table_header_style) for x in leaderboard_headers]]
         for rank, player in enumerate(ranking, 1):
+            is_admin_row = player.get("is_admin") is True
             correct = int(player.get("correct", 0) or 0)
             percent = round(correct / total_questions * 100, 1)
+            player_name = "ADMIN" if is_admin_row else escape(str(player.get("name") or "Unknown"))
+            if str(player.get("uid") or "") in prime_member_uids:
+                name_cell = Paragraph(
+                    f"<font color='#176B45'><b>{player_name}</b></font><br/>"
+                    "<font size='6.5' color='#A87900'><b>PRIME MEMBER</b></font>",
+                    table_cell_style,
+                )
+            else:
+                name_cell = Paragraph(player_name, table_cell_style)
             leaderboard_data.append([
-                Paragraph(str(rank), table_cell_style),
-                Paragraph(escape(str(player.get("name") or "Unknown")), table_cell_style),
-                Paragraph(f"<b>{float(player.get('score', 0) or 0):g}</b>", table_cell_style),
-                Paragraph(str(correct), table_cell_style),
-                Paragraph(str(int(player.get("wrong", 0) or 0)), table_cell_style),
-                Paragraph(str(int(player.get("fast", 0) or 0)), table_cell_style),
-                Paragraph(_format_time(player.get("time", 0)), table_cell_style),
-                Paragraph(f"{percent:g}%", table_cell_style),
+                Paragraph("—" if is_admin_row else str(rank), table_cell_style),
+                name_cell,
+                Paragraph("—" if is_admin_row else f"<b>{float(player.get('score', 0) or 0):g}</b>", table_cell_style),
+                Paragraph("—" if is_admin_row else str(correct), table_cell_style),
+                Paragraph("—" if is_admin_row else str(int(player.get("wrong", 0) or 0)), table_cell_style),
+                Paragraph("—" if is_admin_row else str(int(player.get("fast", 0) or 0)), table_cell_style),
+                Paragraph("—" if is_admin_row else _format_time(player.get("time", 0)), table_cell_style),
+                Paragraph("—" if is_admin_row else f"{percent:g}%", table_cell_style),
             ])
         col_widths = [0.38 * inch, 1.42 * inch, 0.58 * inch, 0.59 * inch, 0.53 * inch, 0.48 * inch, 0.68 * inch, document.width - 4.66 * inch]
         leaderboard = Table(leaderboard_data, colWidths=col_widths, repeatRows=1, hAlign="LEFT")
-        leaderboard.setStyle(TableStyle([
+        leaderboard_styles = [
             ("BACKGROUND", (0, 0), (-1, 0), green),
             ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#B7C5B7")),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -274,7 +286,14 @@ def sync_create_pdf_report(
             ("TOPPADDING", (0, 0), (-1, -1), 5),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, light_gray]),
-        ]))
+        ]
+        medal_shades = {1: "#FEF9E7", 2: "#F2F4F4", 3: "#FDF2E9"}
+        for rank, shade in medal_shades.items():
+            if rank <= len(ranking) and ranking[rank - 1].get("is_admin") is not True:
+                leaderboard_styles.append(
+                    ("BACKGROUND", (0, rank), (-1, rank), colors.HexColor(shade))
+                )
+        leaderboard.setStyle(TableStyle(leaderboard_styles))
         story.append(leaderboard)
 
         if unauthenticated:
@@ -325,12 +344,119 @@ def sync_create_pdf_report(
             ),
         ])
 
+        if include_question_bank:
+            story.append(PageBreak())
+            story.append(Paragraph("Horticulture Master Question Bank", qbank_heading_style))
+            story.append(Paragraph(
+                f"<b>Category:</b> {escape(category)} &nbsp;&nbsp; "
+                f"<b>Topic:</b> {escape(topic)} &nbsp;&nbsp; "
+                f"<b>Total Questions:</b> {len(questions)}",
+                body_style,
+            ))
+            story.append(Spacer(1, 8))
+            try:
+                from question_studio import extract_matching_structure
+            except Exception:
+                extract_matching_structure = None
+
+            for number, question in enumerate(questions, 1):
+                if not isinstance(question, dict):
+                    continue
+                question_text = str(question.get("question") or question.get("text") or "")
+                matching_rows = question.get("matching_rows") or []
+                matching = None
+                if not matching_rows and extract_matching_structure:
+                    try:
+                        matching = extract_matching_structure(question_text)
+                    except Exception:
+                        matching = None
+                    if matching and matching.get("matching_rows"):
+                        question_text = str(matching.get("question") or question_text)
+                        matching_rows = matching.get("matching_rows") or []
+
+                admin_label = (
+                    "<font color='#8B0000'><b>ADMIN</b></font> &nbsp; "
+                    if question.get("admin_marked") is True else ""
+                )
+                block = [Paragraph(
+                    f"{admin_label}Q{number}. {escape(question_text).replace(chr(10), '<br/>')}",
+                    question_style,
+                )]
+                if question.get("tag"):
+                    block.append(Paragraph(f"<b>Tag:</b> {escape(str(question.get('tag')))}", small_style))
+                if question.get("source_question_id"):
+                    block.append(Paragraph(f"<b>Question ID:</b> {escape(str(question.get('source_question_id')))}", small_style))
+
+                if matching_rows:
+                    list1_title = question.get("list1_title") or (matching or {}).get("list1_title") or "List I"
+                    list2_title = question.get("list2_title") or (matching or {}).get("list2_title") or "List II"
+                    matching_data = [[
+                        Paragraph(escape(str(list1_title)), matching_head_style),
+                        Paragraph(escape(str(list2_title)), matching_head_style),
+                    ]]
+                    for row_index, row in enumerate(matching_rows):
+                        row = row if isinstance(row, dict) else {}
+                        left_marker = str(row.get("left_marker") or chr(65 + row_index))
+                        right_marker = str(row.get("right_marker") or (row_index + 1))
+                        left_text = str(row.get("left") or row.get("list1") or "")
+                        right_text = str(row.get("right") or row.get("list2") or "")
+                        matching_data.append([
+                            Paragraph(escape(left_marker + ". " + left_text), body_style),
+                            Paragraph(escape(right_marker + ". " + right_text), body_style),
+                        ])
+                    matching_table = Table(
+                        matching_data,
+                        colWidths=[document.width * 0.5, document.width * 0.5],
+                        repeatRows=1,
+                    )
+                    matching_table.setStyle(TableStyle([
+                        ("BACKGROUND", (0, 0), (-1, 0), pale_green),
+                        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#A8B9A8")),
+                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 7),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                        ("TOPPADDING", (0, 0), (-1, -1), 5),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                    ]))
+                    block.extend([matching_table, Spacer(1, 5)])
+
+                correct_indices = _answer_indices(question)
+                for index, option in enumerate(question.get("options") or []):
+                    label = f"{chr(65 + index)}) {escape(str(option))}"
+                    if index in correct_indices:
+                        label = f"<font color='#008000'><b>{label} ✓</b></font>"
+                    block.append(Paragraph(label, option_style))
+                explanation = str(question.get("explanation") or "").strip()
+                if explanation and explanation != "No explanation provided.":
+                    block.append(Paragraph(
+                        f"<i>Explanation: {escape(explanation).replace(chr(10), '<br/>')}</i>",
+                        explanation_style,
+                    ))
+                block.append(Spacer(1, 6))
+                story.append(KeepTogether(block))
+
+
+        if include_question_bank and question_signature_path and os.path.isfile(question_signature_path):
+            signature_image = RLImage(
+                question_signature_path,
+                width=1.7 * inch,
+                height=0.61 * inch,
+                kind="proportional",
+            )
+            signature_image.hAlign = "RIGHT"
+            story.append(KeepTogether([Spacer(1, 0.15 * inch), signature_image]))
+
         story.append(PageBreak())
         if team_branding_path and os.path.isfile(team_branding_path):
             branding = RLImage(team_branding_path, width=2.0 * inch, height=2.0 * inch, kind="proportional")
             branding.hAlign = "CENTER"
             story.extend([branding, Spacer(1, 8)])
-        story.append(Paragraph("JOIN OFFICIAL PLATFORM", section_style))
+        join_title_style = ParagraphStyle(
+            "HMPJoinTitle", parent=section_style,
+            alignment=TA_CENTER, fontSize=17, leading=20,
+            spaceBefore=4, spaceAfter=8,
+        )
+        story.append(Paragraph("JOIN OFFICIAL PLATFORM", join_title_style))
         story.append(Paragraph(
             "Scan the QR code or tap it in this PDF to open the official group or channel link.",
             ParagraphStyle(
@@ -394,101 +520,6 @@ def sync_create_pdf_report(
             ]))
             story.append(qr_table)
 
-
-        if include_question_bank:
-            story.append(PageBreak())
-            story.append(Paragraph("Horticulture Master Question Bank", qbank_heading_style))
-            story.append(Paragraph(
-                f"<b>Category:</b> {escape(category)} &nbsp;&nbsp; "
-                f"<b>Topic:</b> {escape(topic)} &nbsp;&nbsp; "
-                f"<b>Total Questions:</b> {len(questions)}",
-                body_style,
-            ))
-            story.append(Spacer(1, 8))
-            try:
-                from question_studio import extract_matching_structure
-            except Exception:
-                extract_matching_structure = None
-
-            for number, question in enumerate(questions, 1):
-                if not isinstance(question, dict):
-                    continue
-                question_text = str(question.get("question") or question.get("text") or "")
-                matching_rows = question.get("matching_rows") or []
-                matching = None
-                if not matching_rows and extract_matching_structure:
-                    try:
-                        matching = extract_matching_structure(question_text)
-                    except Exception:
-                        matching = None
-                    if matching and matching.get("matching_rows"):
-                        question_text = str(matching.get("question") or question_text)
-                        matching_rows = matching.get("matching_rows") or []
-
-                block = [Paragraph(f"Q{number}. {escape(question_text).replace(chr(10), '<br/>')}", question_style)]
-                if question.get("tag"):
-                    block.append(Paragraph(f"<b>Tag:</b> {escape(str(question.get('tag')))}", small_style))
-                if question.get("source_question_id"):
-                    block.append(Paragraph(f"<b>Question ID:</b> {escape(str(question.get('source_question_id')))}", small_style))
-
-                if matching_rows:
-                    list1_title = question.get("list1_title") or (matching or {}).get("list1_title") or "List I"
-                    list2_title = question.get("list2_title") or (matching or {}).get("list2_title") or "List II"
-                    matching_data = [[
-                        Paragraph(escape(str(list1_title)), matching_head_style),
-                        Paragraph(escape(str(list2_title)), matching_head_style),
-                    ]]
-                    for row_index, row in enumerate(matching_rows):
-                        row = row if isinstance(row, dict) else {}
-                        left_marker = str(row.get("left_marker") or chr(65 + row_index))
-                        right_marker = str(row.get("right_marker") or (row_index + 1))
-                        left_text = str(row.get("left") or row.get("list1") or "")
-                        right_text = str(row.get("right") or row.get("list2") or "")
-                        matching_data.append([
-                            Paragraph(escape(left_marker + ". " + left_text), body_style),
-                            Paragraph(escape(right_marker + ". " + right_text), body_style),
-                        ])
-                    matching_table = Table(
-                        matching_data,
-                        colWidths=[document.width * 0.5, document.width * 0.5],
-                        repeatRows=1,
-                    )
-                    matching_table.setStyle(TableStyle([
-                        ("BACKGROUND", (0, 0), (-1, 0), pale_green),
-                        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#A8B9A8")),
-                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                        ("LEFTPADDING", (0, 0), (-1, -1), 7),
-                        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
-                        ("TOPPADDING", (0, 0), (-1, -1), 5),
-                        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-                    ]))
-                    block.extend([matching_table, Spacer(1, 5)])
-
-                correct_indices = _answer_indices(question)
-                for index, option in enumerate(question.get("options") or []):
-                    label = f"{chr(65 + index)}) {escape(str(option))}"
-                    if index in correct_indices:
-                        label = f"<font color='#008000'><b>{label} ✓</b></font>"
-                    block.append(Paragraph(label, option_style))
-                explanation = str(question.get("explanation") or "").strip()
-                if explanation and explanation != "No explanation provided.":
-                    block.append(Paragraph(
-                        f"<i>Explanation: {escape(explanation).replace(chr(10), '<br/>')}</i>",
-                        explanation_style,
-                    ))
-                block.append(Spacer(1, 6))
-                story.append(KeepTogether(block))
-
-
-        if include_question_bank and question_signature_path and os.path.isfile(question_signature_path):
-            signature_image = RLImage(
-                question_signature_path,
-                width=1.4 * inch,
-                height=0.5 * inch,
-                kind="proportional",
-            )
-            signature_image.hAlign = "RIGHT"
-            story.append(KeepTogether([Spacer(1, 0.15 * inch), signature_image]))
 
         def decorate_page(canvas, page_document):
             canvas.saveState()

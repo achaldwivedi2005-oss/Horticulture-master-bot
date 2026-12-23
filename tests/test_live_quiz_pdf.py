@@ -23,6 +23,7 @@ class CombinedLiveQuizPdfTests(unittest.TestCase):
                 "question": "Which part of jackfruit is edible?",
                 "options": ["Arils", "Roots", "Bark", "Leaves"],
                 "correct": 0,
+                "admin_marked": True,
                 "explanation": "The fleshy arils are eaten.",
             },
             {
@@ -79,14 +80,51 @@ class CombinedLiveQuizPdfTests(unittest.TestCase):
             self.assertIn("Telegram Group", text)
             self.assertIn("Telegram Channel", text)
             self.assertNotIn("SimpleDocTemplate", text)
-            self.assertLess(text.index("FULL QUIZ REPORT CARD"), text.index("JOIN OFFICIAL PLATFORM"))
-            self.assertLess(text.index("JOIN OFFICIAL PLATFORM"), text.index("Horticulture Master Question Bank"))
+            self.assertLess(text.index("FULL QUIZ REPORT CARD"), text.index("Horticulture Master Question Bank"))
+            self.assertLess(text.index("Horticulture Master Question Bank"), text.index("JOIN OFFICIAL PLATFORM"))
+            self.assertIn("ADMIN", text)
+            self.assertIn("JOIN OFFICIAL PLATFORM", document[-1].get_text())
             for page in document:
                 self.assertIn("Conducted by Horticulture Master Team", page.get_text())
-            self.assertTrue(document[-1].get_images(full=True), "Admin signature image should finish the question bank")
+            self.assertTrue(document[-2].get_images(full=True), "Admin signature should finish the question bank before the QR page")
+            self.assertTrue(document[-1].get_images(full=True), "Official platform QR images must be on the final page")
             links_found = [link for page in document for link in page.get_links()]
             targets = {link.get("uri") for link in links_found if link.get("uri")}
             self.assertTrue({item["url"] for item in links}.issubset(targets))
+        finally:
+            document.close()
+
+
+    def test_prime_badge_is_rendered_only_for_explicit_active_prime_uids(self):
+        links = [
+            {"label": "WhatsApp Group", "url": "https://chat.whatsapp.com/prime-test"},
+            {"label": "Telegram Group", "url": "https://t.me/prime_test_group"},
+            {"label": "Telegram Channel", "url": "https://t.me/prime_test_channel"},
+        ]
+        ranking = [
+            {"uid": "prime-1", "name": "Prime Learner", "score": 10, "correct": 2, "wrong": 0, "fast": 1, "time": 8},
+            {"uid": "regular-1", "name": "Regular Learner", "score": 8, "correct": 2, "wrong": 0, "fast": 0, "time": 12},
+        ]
+        pdf = sync_create_pdf_report(
+            {"subject": "Fruit Science", "topic": "Prime badge check"},
+            [],
+            ranking,
+            [],
+            None,
+            None,
+            links,
+            False,
+            None,
+            {"prime-1"},
+        )
+        self.assertIsNotNone(pdf)
+        document = fitz.open(stream=pdf.getvalue(), filetype="pdf")
+        try:
+            text = "\\n".join(page.get_text() for page in document)
+            self.assertIn("Prime Learner", text)
+            self.assertIn("Regular Learner", text)
+            self.assertEqual(text.count("PRIME MEMBER"), 1)
+            self.assertIn("JOIN OFFICIAL PLATFORM", document[-1].get_text())
         finally:
             document.close()
 

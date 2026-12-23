@@ -4254,12 +4254,12 @@ async def security_group_progress(context, gid, title, stage, percent, detail, m
     filled = max(0, min(10, int(percent / 10)))
     bar = "▰" * filled + "▱" * (10 - filled)
     body = (
-        "🛡️ HORTICULTURE MASTER SECURITY SCAN\n"
+        "🛡️ HORTICULTURE MASTER SECURITY OPERATION\n"
         f"📢 Group: {title}\n\n"
-        f"🔄 {stage}\n"
+        f"⚙️ {stage}\n"
         f"{bar} {percent}%\n"
-        f"{detail}\n\n"
-        "Only Telegram-visible group information and tracked member IDs are checked."
+        f"📌 {detail}\n\n"
+        "Live progress · Group members can see status only; admin controls stay private."
     )
     hidden_progress = context.bot_data.setdefault("security_hidden_progress", set())
     private_controls = context.bot_data.setdefault("security_private_progress", {})
@@ -4271,7 +4271,7 @@ async def security_group_progress(context, gid, title, stage, percent, detail, m
         try:
             private_message = await context.bot.send_message(
                 admin_uid,
-                f"🛡️ *Security scan running*\n\n"
+                f"🛡️ *Security operation running*\n\n"
                 f"Group: *{escape_markdown(title)}*\n"
                 f"{bar} *{percent}%*\n"
                 f"{escape_markdown(stage)}\n"
@@ -4310,7 +4310,7 @@ async def security_group_progress(context, gid, title, stage, percent, detail, m
     control = private_controls.get(progress_key)
     if control:
         private_text = (
-            f"🛡️ *Security scan {'hidden in group' if is_hidden else 'running'}*\n\n"
+            f"🛡️ *Security operation {'hidden in group' if is_hidden else 'running'}*\n\n"
             f"Group: *{escape_markdown(title)}*\n"
             f"{bar} *{percent}%*\n"
             f"{escape_markdown(stage)}\n"
@@ -4809,6 +4809,33 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     st = creation.get(uid)
     if not st:
+        return
+
+    if uid == ADMIN_ID and st.get("mode") == "wait_security_member_search":
+        term = str(message.text or "").strip().lstrip("@").casefold()
+        gid = str(st.get("group_id") or "")
+        creation.pop(uid, None)
+        members = system_data.get("known_group_members", {}).get(gid, {})
+        matches = []
+        if isinstance(members, dict):
+            for member_id, profile in members.items():
+                name = str(profile.get("name") or "")
+                username = str(profile.get("username") or "")
+                if term and (term in str(member_id).casefold() or term in name.casefold() or term in username.casefold()):
+                    matches.append((member_id, profile))
+        matches = matches[:25]
+        title = saved_groups.get(gid, {}).get("title") or gid
+        lines = [f"🔎 *MEMBER SEARCH — {escape_markdown(str(title))}*", f"Query: {escape_markdown(term)}", ""]
+        for member_id, profile in matches:
+            username = str(profile.get("username") or "")
+            lines.append(f"• *{escape_markdown(str(profile.get('name') or 'Unknown'))}*")
+            lines.append(f"  ID: `{escape_markdown(str(member_id))}` · @{escape_markdown(username) if username else 'no username'}")
+        if not matches:
+            lines.append("No matching tracked member found.")
+        lines.append("\\n_Note: search covers known/tracked members only; Telegram bots cannot fetch every group member on demand._")
+        await message.reply_text("\n".join(lines), parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("👥 Back to Member Directory", callback_data=f"security_members|{gid}|0")],
+                [InlineKeyboardButton("🔙 Security Center", callback_data="security_dashboard")]]))
         return
 
     if uid == ADMIN_ID and st.get("mode") == "wait_admin_group_id_lookup":
@@ -6161,6 +6188,22 @@ async def send_group_question(sid, context):
                         session["extend_msg_id"] = ext.message_id
                     except Exception:
                         pass
+
+                try:
+                    admin_control = await context.bot.send_message(
+                        session["chat_id"],
+                        f"🛠 Admin control · Q{idx + 1}/{len(questions)}",
+                        reply_markup=InlineKeyboardMarkup([[
+                            InlineKeyboardButton(
+                                "🔴 ADMIN Marked" if q.get("admin_marked") is True else "☑️ Admin Tick",
+                                callback_data=f"admin_tick|{sid}|{idx}",
+                            )
+                        ]]),
+                    )
+                    session.setdefault("admin_control_msg_ids", {})[str(idx)] = admin_control.message_id
+                    session.setdefault("sent_msgs", []).append(admin_control.message_id)
+                except Exception as admin_control_error:
+                    logger.debug("Could not add live quiz admin tick for Q%s: %s", idx + 1, admin_control_error.__class__.__name__)
                 break
             except RetryAfter as e:
                 logger.warning(f"Flood control {e.retry_after}s")
@@ -6227,6 +6270,19 @@ async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
         "username": getattr(answer.user, "username", None) or "",
         "first_seen": participant_entry.get("first_seen", time.time()),
     })
+    # The configured admin may vote for visibility/testing, but is never scored.
+    # Keep one explicit report row labelled ADMIN with dashes for every metric.
+    if uid == ADMIN_ID:
+        participant_entry.update({
+            "name": "ADMIN",
+            "is_admin": True,
+            "channel_required": False,
+            "channel_member": None,
+            "eligibility": "admin",
+        })
+        needs_save = True
+        return
+
     if system_data.get("feat_channel_force", True):
         member_status = await channel_membership_status(context, uid)
         participant_entry["channel_required"] = True
@@ -6846,7 +6902,7 @@ def document_url_for_target(target, title_contains):
     defaults = {"whatsapp": WHATSAPP_LINK, "channel": CHANNEL_LINK, "group": GROUP_LINK}
     return defaults.get(title_contains.lower(), "")
 
-def sync_create_word_report(quiz, session_questions, ranking, participants=None, unauthenticated=None, include_question_bank=False):
+def sync_create_word_report(quiz, session_questions, ranking, participants=None, unauthenticated=None, include_question_bank=False, prime_member_uids=None):
     try:
         from docx import Document
         from docx.shared import Inches, Pt, RGBColor
@@ -6859,6 +6915,7 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
         document_cfg = get_document_settings()
         report_cfg = normalize_word_report_branding(document_cfg["types"]["word_report"])
         unauthenticated = list(unauthenticated or [])
+        prime_member_uids = {str(uid) for uid in (prime_member_uids or [])}
         total_participants = len(ranking) + len(unauthenticated)
         all_report_rows = list(ranking) + list(unauthenticated)
         assets = document_cfg["assets"]
@@ -6946,20 +7003,37 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
             set_cell_background(table.rows[0].cells[i], "006400")
 
         total_questions = max(len(session_questions), 1)
+        medal_row_shades = {1: "FEF9E7", 2: "F2F4F4", 3: "FDF2E9"}
         for rank, p in enumerate(ranking, 1):
             cells = table.add_row().cells
+            is_admin_row = p.get("is_admin") is True
             percentage = round((p["correct"] / total_questions) * 100, 2)
-            values = [str(rank), str(p["name"]), str(p["score"]), str(p["correct"]), str(p["wrong"]), str(p["fast"]), format_time(p['time']), f"{percentage}%"]
+            values = (
+                ["—", "ADMIN", "—", "—", "—", "—", "—", "—"]
+                if is_admin_row else
+                [str(rank), str(p["name"]), str(p["score"]), str(p["correct"]), str(p["wrong"]), str(p["fast"]), format_time(p['time']), f"{percentage}%"]
+            )
+            row_shade = "" if is_admin_row else (medal_row_shades.get(rank) or ("F5F5F5" if rank % 2 == 0 else ""))
+            is_prime_member = not is_admin_row and str(p.get("uid") or "") in prime_member_uids
             for i, val in enumerate(values):
                 para = cells[i].paragraphs[0]
                 para.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 run = para.add_run(val)
                 run.font.size = Pt(9)
+                if i == 1 and is_prime_member:
+                    run.font.bold = True
+                    run.font.color.rgb = RGBColor(23, 107, 69)
+                    badge_para = cells[i].add_paragraph()
+                    badge_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    badge_run = badge_para.add_run("PRIME MEMBER")
+                    badge_run.bold = True
+                    badge_run.font.size = Pt(6.5)
+                    badge_run.font.color.rgb = RGBColor(168, 121, 0)
                 if i == 2:
                     run.font.bold = True
                     run.font.color.rgb = RGBColor(0, 100, 0)
-                if rank % 2 == 0:
-                    set_cell_background(cells[i], "F5F5F5")
+                if row_shade:
+                    set_cell_background(cells[i], row_shade)
 
         # Keep question content out of the quiz report. Question banks are delivered
         # separately only when the quiz's Question Bank setting is enabled.
@@ -7078,8 +7152,19 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
 
 
 
+        if include_question_bank:
+            doc.add_page_break()
+            doc.add_heading("DETAILED QUESTION BANK", level=1)
+            bank_count = append_compact_question_bank(doc, session_questions)
+            signature = get_document_asset_path("question_signature")
+            if signature and os.path.isfile(signature):
+                p_sig = doc.add_paragraph()
+                p_sig.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                p_sig.add_run().add_picture(signature, width=Inches(1.8))
+            logger.info("LIVE_QUIZ_WORD_QUESTION_BANK_RENDERED questions=%s", bank_count)
+
         doc.add_page_break()
-        # Final platform page: Team branding first, then three direct platform QRs.
+        # Final platform page: keep the official QRs after the complete report and question bank.
         team_branding_file = (
             get_document_asset_path("report_branding")
             or get_document_asset_path("verified_signature")
@@ -7132,16 +7217,6 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
             caption_run.bold = True
             caption_run.font.size = Pt(9)
             caption_run.font.color.rgb = RGBColor(0, 100, 0)
-        if include_question_bank:
-            doc.add_page_break()
-            doc.add_heading("DETAILED QUESTION BANK", level=1)
-            bank_count = append_compact_question_bank(doc, session_questions)
-            signature = get_document_asset_path("question_signature")
-            if signature and os.path.isfile(signature):
-                p_sig = doc.add_paragraph()
-                p_sig.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-                p_sig.add_run().add_picture(signature, width=Inches(1.5))
-            logger.info("LIVE_QUIZ_WORD_QUESTION_BANK_RENDERED questions=%s", bank_count)
 
         if report_cfg.get("watermark"):
             doc.add_paragraph(report_cfg["watermark"]).alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -7253,10 +7328,40 @@ def sync_create_student_report_card(uid):
         logger.error("Student report card generation failed: %s", exc)
         return None
 
+def get_active_miniapp_prime_uids():
+    """Return only currently active Mini App Prime members for report styling."""
+    try:
+        now_ts = int(time.time())
+        with connect_database(DB_FILE, timeout=5.0) as db:
+            if not USE_POSTGRES:
+                db.row_factory = sqlite3.Row
+            rows = db.execute(
+                "SELECT uid, expires_at FROM miniapp_prime_members WHERE status=?",
+                ("active",),
+            ).fetchall()
+        active_uids = set()
+        for row in rows:
+            try:
+                uid = row["uid"]
+                expires_at = row["expires_at"]
+            except (TypeError, KeyError, IndexError):
+                uid, expires_at = row[0], row[1]
+            try:
+                if int(expires_at or 0) > now_ts:
+                    active_uids.add(str(uid))
+            except (TypeError, ValueError):
+                continue
+        return active_uids
+    except Exception as exc:
+        logger.warning("Could not read Mini App Prime members for quiz report styling: %s", exc.__class__.__name__)
+        return set()
+
+
 async def create_word_report(session, quiz, ranking, context, unauthenticated=None, include_question_bank=False, destination_chat_id=None):
     report_started_at = time.monotonic()
     participant_roster = session.get("participants", {})
     unauthenticated = list(unauthenticated or [])
+    prime_member_uids = await asyncio.to_thread(get_active_miniapp_prime_uids)
     use_pdf_report = bool(
         include_question_bank
         and str(quiz.get("question_bank_format", "word") or "word").strip().lower() == "pdf"
@@ -7282,6 +7387,7 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
             official_links,
             True,
             get_document_asset_path("question_signature"),
+            prime_member_uids,
         )
         extension = "pdf"
     else:
@@ -7293,6 +7399,7 @@ async def create_word_report(session, quiz, ranking, context, unauthenticated=No
             participant_roster,
             unauthenticated,
             bool(include_question_bank),
+            prime_member_uids,
         )
         extension = "docx"
 
@@ -8614,6 +8721,17 @@ def _question_report_apply(report_id, action, payload=None):
 async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global needs_save, system_data
     query = update.callback_query
+    uid = query.from_user.id
+    data = query.data or ""
+    # The Admin Tick control is visible in the group, but only the configured
+    # Horticulture Master admin can use it.
+    if data.startswith("admin_tick|") and uid != ADMIN_ID:
+        try:
+            await query.answer("Only the Horticulture Master admin can mark questions.", show_alert=True)
+        except BadRequest:
+            pass
+        return
+
     # Acknowledge immediately so Telegram's short callback deadline is not
     # consumed by database checks, network requests, or concurrent handlers.
     try:
@@ -8624,10 +8742,42 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         raise
 
-    uid = query.from_user.id
     if await is_banned(uid):
         return
-    data = query.data or ""
+    if data.startswith("admin_tick|"):
+        parts = data.split("|", 2)
+        if len(parts) != 3:
+            return
+        sid, raw_index = parts[1], parts[2]
+        session = group_sessions.get(sid)
+        if not session or not session.get("running"):
+            return
+        try:
+            question_index = int(raw_index)
+        except (TypeError, ValueError):
+            return
+        questions = session.get("questions") or []
+        if not 0 <= question_index < len(questions):
+            return
+        question = questions[question_index]
+        if not isinstance(question, dict):
+            return
+        marked = question.get("admin_marked") is not True
+        question["admin_marked"] = marked
+        needs_save = True
+        button_label = "🔴 ADMIN Marked" if marked else "☑️ Admin Tick"
+        try:
+            await query.edit_message_reply_markup(
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton(
+                        button_label,
+                        callback_data=f"admin_tick|{sid}|{question_index}",
+                    )
+                ]])
+            )
+        except Exception as exc:
+            logger.warning("Could not refresh admin tick button for Q%s: %s", question_index + 1, exc.__class__.__name__)
+        return
     if data.startswith("qrep|"):
         if uid != ADMIN_ID:
             if query.message:
@@ -8749,7 +8899,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             lines.append(f"*{label}* — {desc}")
         lines.extend(["", "🔒 Prime membership is required to activate these tools."])
         await query.edit_message_text(
-            "\\n".join(lines),
+            "\n".join(lines),
             parse_mode="Markdown",
             reply_markup=prime_feature_keyboard(group)
         )
@@ -9911,27 +10061,42 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         stats = system_data.get("security_stats", {})
         selected_group = str(system_data.get("security_group_id") or "")
         selected_title = saved_groups.get(selected_group, {}).get("title") or "Not selected"
+        selected_display = f"{selected_title} ({selected_group})" if selected_group else "Not selected"
         verification_on = bool(system_data.get("security_new_member_verification", False))
+        security_logs = system_data.get("security_logs", [])
+        detected_count = int(stats.get("detected", 0) or 0)
+        failed_count = int(stats.get("failed", 0) or 0)
+        scanner_ok = str(status).lower().startswith("available")
+        health_score = max(0, 100 - min(40, detected_count * 10) - min(20, failed_count * 5)
+                           - (0 if scanner_ok else 20)
+                           - (0 if system_data.get("security_enabled") else 10)
+                           - (0 if verification_on else 10))
+        health_label = "Excellent" if health_score >= 90 else "Good" if health_score >= 75 else "Needs attention" if health_score >= 50 else "Critical"
+        health_bar = "█" * (health_score // 10) + "░" * (10 - health_score // 10)
         text = (
             "🛡️ *HORTICULTURE MASTER — SECURITY CENTER*\n"
-            "_Admin-only panel · Telegram chat interface_\n\n"
+            "_Admin-only panel · Group activity is visible; Hide control is private_\n\n"
+            f"*💚 Security Health: {health_score}/100 — {health_label}*\n"
+            f"`{health_bar}`\n\n"
             "*🛡️ Security Scanner Status*\n"
             f"ClamAV Scanner: {escape_markdown(status)}\n"
             f"Real-time Protection: *{'ON' if system_data.get('security_enabled') else 'OFF'}*\n"
-            f"Selected Group: *{escape_markdown(selected_title)}*\n"
-            f"Threats Detected: *{stats.get('detected', 0)}*\n"
+            f"Selected Group: *{escape_markdown(selected_display)}*\n"
+            f"Threats Detected: *{detected_count}*\n"
             f"Quarantine: *{stats.get('quarantined', 0)} files*\n"
-            f"Files Scanned: *{stats.get('scanned', 0)}* · Failed: *{stats.get('failed', 0)}*\n"
+            f"Files Scanned: *{stats.get('scanned', 0)}* · Failed: *{failed_count}*\n"
             f"New Member Verification: *{'ON' if verification_on else 'OFF'}*\n"
-            f"Security Logs: *{len(system_data.get('security_logs', []))}*"
+            f"Security Logs: *{len(security_logs)}*"
         )
         buttons = [
             [InlineKeyboardButton("🔍 Scan Group", callback_data="security_scan_group_select"), InlineKeyboardButton("👥 Verify Members", callback_data="security_verify_group_select")],
             [InlineKeyboardButton("🔐 Check Permissions", callback_data="security_permissions_group_select")],
+            [InlineKeyboardButton("🚨 Live Threat Monitor", callback_data="security_threat_monitor"), InlineKeyboardButton("🕒 Activity Timeline", callback_data="security_activity_timeline")],
             [InlineKeyboardButton("📋 Security Logs", callback_data="security_logs"), InlineKeyboardButton("🗂 Quarantine", callback_data="security_quarantine")],
             [InlineKeyboardButton("🔄 Refresh Status", callback_data="security_dashboard")],
             [InlineKeyboardButton("👤 New Member Verification: " + ("ON" if verification_on else "OFF"), callback_data="security_new_member_toggle")],
             [InlineKeyboardButton("🛡️ Real-time Protection: " + ("ON" if system_data.get('security_enabled') else "OFF"), callback_data="security_toggle")],
+            [InlineKeyboardButton("👥 Member Directory", callback_data="security_member_group_select")],
             [InlineKeyboardButton("⚙️ Group Selection", callback_data="security_group_select")],
             [InlineKeyboardButton("🔙 Admin Control", callback_data="admin_control")],
         ]
@@ -9964,10 +10129,11 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("Send: Level Name | XP threshold\nExample: Expert | 800")
         return
 
-    if data in ("security_group_select", "security_scan_group_select", "security_verify_group_select", "security_permissions_group_select"):
+    if data in ("security_group_select", "security_scan_group_select", "security_verify_group_select", "security_permissions_group_select", "security_member_group_select"):
         if uid != ADMIN_ID: return
         action = {"security_group_select": "dashboard", "security_scan_group_select": "scan",
-                  "security_verify_group_select": "verify", "security_permissions_group_select": "permissions"}[data]
+                  "security_verify_group_select": "verify", "security_permissions_group_select": "permissions",
+                  "security_member_group_select": "members"}[data]
         groups = [(gid, info) for gid, info in saved_groups.items()
                   if info.get("type") in ("group", "supergroup") and info.get("bot_status") == "active"]
         if not groups:
@@ -9991,7 +10157,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         system_data["security_group_id"] = gid
         needs_save = True
         await query.answer("Group selected")
-        if action == "scan":
+        if action == "members":
+            query.data = f"security_members|{gid}|0"
+            await callback_handler(update, context)
+        elif action == "scan":
             await run_security_group_scan(context, gid, uid)
         elif action == "verify":
             await run_security_member_verification(context, gid, uid)
@@ -10045,6 +10214,50 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.answer("Member verified.")
         except Exception as exc:
             await query.answer("Could not unrestrict member: " + exc.__class__.__name__, show_alert=True)
+        return
+
+    if data.startswith("security_members|"):
+        if uid != ADMIN_ID: return
+        parts = data.split("|")
+        if len(parts) != 3: return
+        gid = parts[1]
+        try: offset = max(0, int(parts[2]))
+        except ValueError: return
+        if gid not in saved_groups:
+            await query.answer("Group is not available.", show_alert=True); return
+        members = system_data.get("known_group_members", {}).get(gid, {})
+        records = list(members.items()) if isinstance(members, dict) else []
+        records.sort(key=lambda item: str(item[1].get("name") or "").casefold())
+        page_size = 8
+        page = records[offset:offset + page_size]
+        title = saved_groups.get(gid, {}).get("title") or gid
+        lines = [f"👥 *MEMBER DIRECTORY — {escape_markdown(str(title))}*",
+                 f"Group ID: `{escape_markdown(gid)}`",
+                 f"Known/tracked members: *{len(records)}*",
+                 "_Telegram does not provide bots with a complete member-list API. This directory shows members seen in bot updates._", ""]
+        for member_id, profile in page:
+            name = str(profile.get("name") or "Unknown")
+            username = str(profile.get("username") or "")
+            status = str(profile.get("status") or "seen")
+            lines.append(f"• *{escape_markdown(name)}*")
+            lines.append(f"  ID: `{escape_markdown(str(member_id))}` · @{escape_markdown(username) if username else 'no username'} · {escape_markdown(status)}")
+        if not page: lines.append("No tracked members found yet. Members are added as the bot sees their updates.")
+        nav = []
+        if offset > 0: nav.append(InlineKeyboardButton("⬅️ Previous", callback_data=f"security_members|{gid}|{max(0, offset-page_size)}"))
+        if offset + page_size < len(records): nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"security_members|{gid}|{offset+page_size}"))
+        buttons = [nav] if nav else []
+        buttons.append([InlineKeyboardButton("🔎 Search by Name / ID", callback_data=f"security_members_search|{gid}")])
+        buttons.append([InlineKeyboardButton("🔄 Refresh", callback_data=f"security_members|{gid}|{offset}")])
+        buttons.append([InlineKeyboardButton("🔙 Security Center", callback_data="security_dashboard")])
+        await query.edit_message_text("\n".join(lines), parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("security_members_search|"):
+        if uid != ADMIN_ID: return
+        gid = data.split("|", 1)[1]
+        if gid not in saved_groups: return
+        creation[uid] = {"mode": "wait_security_member_search", "group_id": gid}
+        await query.edit_message_text("🔎 Send a member's name, @username, or numeric Telegram ID to search this group's known member directory.")
         return
 
     if data.startswith("security_progress_hide|"):
@@ -10138,6 +10351,28 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as exc:
             message_text = f"Signature updater unavailable: {exc.__class__.__name__}. Install and configure ClamAV/freshclam on the host."
         await query.answer(message_text[:190], show_alert=True)
+        return
+
+    if data == "security_threat_monitor":
+        if uid != ADMIN_ID: return
+        logs = system_data.get("security_logs", [])[-50:]
+        threats = [entry for entry in logs if str(entry.get("status", "")).lower() in ("confirmed_malware", "suspicious", "threat_detected", "infected")]
+        lines = [f"🚨 {entry.get('timestamp', '')} · {entry.get('status', '')} · {entry.get('filename', '')}" for entry in threats[-12:]]
+        body = "\n".join(escape_markdown(line) for line in lines) or "✅ No threat events found in recent scan records."
+        await query.edit_message_text("🚨 *LIVE THREAT MONITOR*\n\n" + body, parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 Refresh", callback_data="security_threat_monitor")],
+                [InlineKeyboardButton("📋 All Security Logs", callback_data="security_logs")],
+                [InlineKeyboardButton("🔙 Security Center", callback_data="security_dashboard")]]))
+        return
+
+    if data == "security_activity_timeline":
+        if uid != ADMIN_ID: return
+        logs = system_data.get("security_logs", [])[-15:]
+        lines = [f"🕒 {entry.get('timestamp', '')} · {entry.get('status', '')} · {entry.get('filename', entry.get('chat_id', 'Security event'))}" for entry in reversed(logs)]
+        body = "\n".join(escape_markdown(line) for line in lines) or "No security activity recorded yet."
+        await query.edit_message_text("🕒 *SECURITY ACTIVITY TIMELINE*\n\n" + body, parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 Refresh", callback_data="security_activity_timeline")],
+                [InlineKeyboardButton("🔙 Security Center", callback_data="security_dashboard")]]))
         return
 
     if data == "security_logs":
@@ -11766,7 +12001,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if page<pages-1: nav.append(InlineKeyboardButton("Next ➡️",callback_data=f"eq_view_qs|{quiz_id}|{page+1}"))
         if nav: buttons.append(nav)
         buttons.append([InlineKeyboardButton("🔙 Edit Quiz",callback_data=f"editquiz|{quiz_id}")])
-        await query.edit_message_text("\\n".join(lines)[:3900],parse_mode="Markdown",reply_markup=InlineKeyboardMarkup(buttons))
+        await query.edit_message_text("\n".join(lines)[:3900],parse_mode="Markdown",reply_markup=InlineKeyboardMarkup(buttons))
         return
 
     if data.startswith("eq_edit_q|"):

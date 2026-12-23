@@ -226,6 +226,24 @@ class UnauthenticatedLiveQuizReportTests(unittest.TestCase):
         unknown = next(row for row in rows if row["uid"] == "200")
         self.assertEqual(unknown["status"], "Could not verify")
 
+    def test_channel_placeholder_name_falls_back_to_username(self):
+        rows = build_live_quiz_unauthenticated_rows(
+            {
+                "201": {
+                    "name": "Channel",
+                    "username": "orchard_user",
+                    "channel_required": True,
+                    "channel_member": False,
+                    "eligibility": "not_verified",
+                }
+            },
+            {},
+        )
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["name"], "@orchard_user")
+        self.assertEqual(rows[0]["username"], "orchard_user")
+
     def test_zero_answer_unsubscribed_member_is_still_listed(self):
         rows = build_live_quiz_unauthenticated_rows(
             {
@@ -349,6 +367,36 @@ class TelegramEndMessageEntityTests(unittest.TestCase):
 
     def test_empty_entities_return_an_empty_list(self):
         self.assertEqual(serialize_telegram_entities([]), [])
+
+
+class CompactQuestionBankAdminMarkerTests(unittest.TestCase):
+    def test_admin_marker_is_bold_dark_red_only_on_manually_marked_questions(self):
+        from docx import Document
+        from docx.shared import RGBColor
+
+        document = Document()
+        append_compact_question_bank(
+            document,
+            [
+                {
+                    "question": "Admin reviewed question",
+                    "options": ["A", "B"],
+                    "correct": 0,
+                    "admin_marked": True,
+                },
+                {
+                    "question": "Ordinary question",
+                    "options": ["A", "B"],
+                    "correct": 1,
+                },
+            ],
+        )
+
+        self.assertIn("ADMIN", document.paragraphs[0].text)
+        self.assertNotIn("ADMIN", document.paragraphs[1].text)
+        admin_run = next(run for run in document.paragraphs[0].runs if run.text == "ADMIN ")
+        self.assertTrue(admin_run.bold)
+        self.assertEqual(admin_run.font.color.rgb, RGBColor(139, 0, 0))
 
 
 class CompactQuestionBankDocxTests(unittest.TestCase):

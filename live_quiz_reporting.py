@@ -19,6 +19,19 @@ def build_live_quiz_ranking(players, participant_registry):
             profile = {"name": str(profile or "")}
         player = players.get(participant_id, {})
         player = player if isinstance(player, dict) else {}
+        if profile.get("is_admin") is True:
+            ranking_by_uid[participant_id] = {
+                "uid": participant_id,
+                "name": "ADMIN",
+                "is_admin": True,
+                "score": 0,
+                "correct": 0,
+                "wrong": 0,
+                "fast": 0,
+                "time": 0,
+            }
+            continue
+
         participant_name = str(profile.get("name") or player.get("name") or "").strip()
         if not participant_name:
             continue
@@ -66,6 +79,7 @@ def build_live_quiz_ranking(players, participant_registry):
     ranking = list(ranking_by_uid.values())
     ranking.sort(
         key=lambda row: (
+            bool(row.get("is_admin")),
             -float(row.get("score", 0) or 0),
             float(row.get("time", 0) or 0),
         )
@@ -221,9 +235,33 @@ def build_live_quiz_unauthenticated_rows(participant_registry, unauthenticated_p
             right = scored_player.get(alternate or key, 0) or 0
             return left + right
 
+        display_candidates = (
+            profile.get("name"),
+            report_player.get("name"),
+            scored_player.get("name"),
+        )
+        display_name = next(
+            (
+                str(value).strip()
+                for value in display_candidates
+                if str(value or "").strip()
+                and str(value).strip().casefold() not in {"channel", "unknown"}
+            ),
+            "",
+        )
+        username = str(
+            profile.get("username")
+            or report_player.get("username")
+            or scored_player.get("username")
+            or ""
+        ).strip().lstrip("@")
+        if not display_name:
+            display_name = ("@" + username) if username else "Unknown"
+
         rows.append({
             "uid": uid,
-            "name": str(profile.get("name") or report_player.get("name") or scored_player.get("name") or "Unknown"),
+            "name": display_name,
+            "username": username,
             "status": status,
             "score": float(combine("score")),
             "correct": int(combine("correct")),
@@ -289,6 +327,11 @@ def append_compact_question_bank(document, questions):
             continue
         paragraph = document.add_paragraph()
         paragraph.paragraph_format.space_after = Pt(7)
+
+        if question.get("admin_marked") is True:
+            admin_run = paragraph.add_run("ADMIN ")
+            admin_run.bold = True
+            admin_run.font.color.rgb = RGBColor(139, 0, 0)
 
         heading = paragraph.add_run(f"Question {question_number}: ")
         heading.bold = True
