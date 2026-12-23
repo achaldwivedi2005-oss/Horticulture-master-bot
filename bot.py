@@ -4271,7 +4271,7 @@ async def security_group_progress(context, gid, title, stage, percent, detail, m
         try:
             private_message = await context.bot.send_message(
                 admin_uid,
-                f"🛡️ *Security scan running*\n\n"
+                f"🛡️ *Security operation running*\n\n"
                 f"Group: *{escape_markdown(title)}*\n"
                 f"{bar} *{percent}%*\n"
                 f"{escape_markdown(stage)}\n"
@@ -4310,7 +4310,7 @@ async def security_group_progress(context, gid, title, stage, percent, detail, m
     control = private_controls.get(progress_key)
     if control:
         private_text = (
-            f"🛡️ *Security scan {'hidden in group' if is_hidden else 'running'}*\n\n"
+            f"🛡️ *Security operation {'hidden in group' if is_hidden else 'running'}*\n\n"
             f"Group: *{escape_markdown(title)}*\n"
             f"{bar} *{percent}%*\n"
             f"{escape_markdown(stage)}\n"
