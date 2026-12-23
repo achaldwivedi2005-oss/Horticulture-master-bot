@@ -4833,7 +4833,7 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not matches:
             lines.append("No matching tracked member found.")
         lines.append("\\n_Note: search covers known/tracked members only; Telegram bots cannot fetch every group member on demand._")
-        await message.reply_text("\\n".join(lines), parse_mode="Markdown",
+        await message.reply_text("\n".join(lines), parse_mode="Markdown",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("👥 Back to Member Directory", callback_data=f"security_members|{gid}|0")],
                 [InlineKeyboardButton("🔙 Security Center", callback_data="security_dashboard")]]))
         return
@@ -8899,7 +8899,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             lines.append(f"*{label}* — {desc}")
         lines.extend(["", "🔒 Prime membership is required to activate these tools."])
         await query.edit_message_text(
-            "\\n".join(lines),
+            "\n".join(lines),
             parse_mode="Markdown",
             reply_markup=prime_feature_keyboard(group)
         )
@@ -10081,7 +10081,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "*🛡️ Security Scanner Status*\n"
             f"ClamAV Scanner: {escape_markdown(status)}\n"
             f"Real-time Protection: *{'ON' if system_data.get('security_enabled') else 'OFF'}*\n"
-            f"Selected Group: *{escape_markdown(selected_title)}*\n"
+            f"Selected Group: *{escape_markdown(selected_display)}*\n"
             f"Threats Detected: *{detected_count}*\n"
             f"Quarantine: *{stats.get('quarantined', 0)} files*\n"
             f"Files Scanned: *{stats.get('scanned', 0)}* · Failed: *{failed_count}*\n"
@@ -10249,7 +10249,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         buttons.append([InlineKeyboardButton("🔎 Search by Name / ID", callback_data=f"security_members_search|{gid}")])
         buttons.append([InlineKeyboardButton("🔄 Refresh", callback_data=f"security_members|{gid}|{offset}")])
         buttons.append([InlineKeyboardButton("🔙 Security Center", callback_data="security_dashboard")])
-        await query.edit_message_text("\\n".join(lines), parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        await query.edit_message_text("\n".join(lines), parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
         return
 
     if data.startswith("security_members_search|"):
@@ -12001,7 +12001,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if page<pages-1: nav.append(InlineKeyboardButton("Next ➡️",callback_data=f"eq_view_qs|{quiz_id}|{page+1}"))
         if nav: buttons.append(nav)
         buttons.append([InlineKeyboardButton("🔙 Edit Quiz",callback_data=f"editquiz|{quiz_id}")])
-        await query.edit_message_text("\\n".join(lines)[:3900],parse_mode="Markdown",reply_markup=InlineKeyboardMarkup(buttons))
+        await query.edit_message_text("\n".join(lines)[:3900],parse_mode="Markdown",reply_markup=InlineKeyboardMarkup(buttons))
         return
 
     if data.startswith("eq_edit_q|"):
