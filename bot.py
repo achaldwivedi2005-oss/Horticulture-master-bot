@@ -4254,12 +4254,12 @@ async def security_group_progress(context, gid, title, stage, percent, detail, m
     filled = max(0, min(10, int(percent / 10)))
     bar = "▰" * filled + "▱" * (10 - filled)
     body = (
-        "🛡️ HORTICULTURE MASTER SECURITY SCAN\n"
+        "🛡️ HORTICULTURE MASTER SECURITY OPERATION\n"
         f"📢 Group: {title}\n\n"
-        f"🔄 {stage}\n"
+        f"⚙️ {stage}\n"
         f"{bar} {percent}%\n"
-        f"{detail}\n\n"
-        "Only Telegram-visible group information and tracked member IDs are checked."
+        f"📌 {detail}\n\n"
+        "Live progress · Group members can see status only; admin controls stay private."
     )
     hidden_progress = context.bot_data.setdefault("security_hidden_progress", set())
     private_controls = context.bot_data.setdefault("security_private_progress", {})
@@ -10035,22 +10035,35 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         selected_group = str(system_data.get("security_group_id") or "")
         selected_title = saved_groups.get(selected_group, {}).get("title") or "Not selected"
         verification_on = bool(system_data.get("security_new_member_verification", False))
+        security_logs = system_data.get("security_logs", [])
+        detected_count = int(stats.get("detected", 0) or 0)
+        failed_count = int(stats.get("failed", 0) or 0)
+        scanner_ok = str(status).lower().startswith("available")
+        health_score = max(0, 100 - min(40, detected_count * 10) - min(20, failed_count * 5)
+                           - (0 if scanner_ok else 20)
+                           - (0 if system_data.get("security_enabled") else 10)
+                           - (0 if verification_on else 10))
+        health_label = "Excellent" if health_score >= 90 else "Good" if health_score >= 75 else "Needs attention" if health_score >= 50 else "Critical"
+        health_bar = "█" * (health_score // 10) + "░" * (10 - health_score // 10)
         text = (
             "🛡️ *HORTICULTURE MASTER — SECURITY CENTER*\n"
-            "_Admin-only panel · Telegram chat interface_\n\n"
+            "_Admin-only panel · Group activity is visible; Hide control is private_\n\n"
+            f"*💚 Security Health: {health_score}/100 — {health_label}*\n"
+            f"`{health_bar}`\n\n"
             "*🛡️ Security Scanner Status*\n"
             f"ClamAV Scanner: {escape_markdown(status)}\n"
             f"Real-time Protection: *{'ON' if system_data.get('security_enabled') else 'OFF'}*\n"
             f"Selected Group: *{escape_markdown(selected_title)}*\n"
-            f"Threats Detected: *{stats.get('detected', 0)}*\n"
+            f"Threats Detected: *{detected_count}*\n"
             f"Quarantine: *{stats.get('quarantined', 0)} files*\n"
-            f"Files Scanned: *{stats.get('scanned', 0)}* · Failed: *{stats.get('failed', 0)}*\n"
+            f"Files Scanned: *{stats.get('scanned', 0)}* · Failed: *{failed_count}*\n"
             f"New Member Verification: *{'ON' if verification_on else 'OFF'}*\n"
-            f"Security Logs: *{len(system_data.get('security_logs', []))}*"
+            f"Security Logs: *{len(security_logs)}*"
         )
         buttons = [
             [InlineKeyboardButton("🔍 Scan Group", callback_data="security_scan_group_select"), InlineKeyboardButton("👥 Verify Members", callback_data="security_verify_group_select")],
             [InlineKeyboardButton("🔐 Check Permissions", callback_data="security_permissions_group_select")],
+            [InlineKeyboardButton("🚨 Live Threat Monitor", callback_data="security_threat_monitor"), InlineKeyboardButton("🕒 Activity Timeline", callback_data="security_activity_timeline")],
             [InlineKeyboardButton("📋 Security Logs", callback_data="security_logs"), InlineKeyboardButton("🗂 Quarantine", callback_data="security_quarantine")],
             [InlineKeyboardButton("🔄 Refresh Status", callback_data="security_dashboard")],
             [InlineKeyboardButton("👤 New Member Verification: " + ("ON" if verification_on else "OFF"), callback_data="security_new_member_toggle")],
@@ -10261,6 +10274,28 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as exc:
             message_text = f"Signature updater unavailable: {exc.__class__.__name__}. Install and configure ClamAV/freshclam on the host."
         await query.answer(message_text[:190], show_alert=True)
+        return
+
+    if data == "security_threat_monitor":
+        if uid != ADMIN_ID: return
+        logs = system_data.get("security_logs", [])[-50:]
+        threats = [entry for entry in logs if str(entry.get("status", "")).lower() in ("confirmed_malware", "suspicious", "threat_detected", "infected")]
+        lines = [f"🚨 {entry.get('timestamp', '')} · {entry.get('status', '')} · {entry.get('filename', '')}" for entry in threats[-12:]]
+        body = "\n".join(escape_markdown(line) for line in lines) or "✅ No threat events found in recent scan records."
+        await query.edit_message_text("🚨 *LIVE THREAT MONITOR*\n\n" + body, parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 Refresh", callback_data="security_threat_monitor")],
+                [InlineKeyboardButton("📋 All Security Logs", callback_data="security_logs")],
+                [InlineKeyboardButton("🔙 Security Center", callback_data="security_dashboard")]]))
+        return
+
+    if data == "security_activity_timeline":
+        if uid != ADMIN_ID: return
+        logs = system_data.get("security_logs", [])[-15:]
+        lines = [f"🕒 {entry.get('timestamp', '')} · {entry.get('status', '')} · {entry.get('filename', entry.get('chat_id', 'Security event'))}" for entry in reversed(logs)]
+        body = "\n".join(escape_markdown(line) for line in lines) or "No security activity recorded yet."
+        await query.edit_message_text("🕒 *SECURITY ACTIVITY TIMELINE*\n\n" + body, parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 Refresh", callback_data="security_activity_timeline")],
+                [InlineKeyboardButton("🔙 Security Center", callback_data="security_dashboard")]]))
         return
 
     if data == "security_logs":
