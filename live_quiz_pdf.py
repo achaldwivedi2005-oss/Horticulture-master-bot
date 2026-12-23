@@ -253,9 +253,10 @@ def sync_create_pdf_report(
         leaderboard_headers = ["Rank", "Name", "Score", "Correct", "Wrong", "Fast", "Time", "Accuracy"]
         leaderboard_data = [[Paragraph(f"<b>{escape(x)}</b>", table_header_style) for x in leaderboard_headers]]
         for rank, player in enumerate(ranking, 1):
+            is_admin_row = player.get("is_admin") is True
             correct = int(player.get("correct", 0) or 0)
             percent = round(correct / total_questions * 100, 1)
-            player_name = escape(str(player.get("name") or "Unknown"))
+            player_name = "ADMIN" if is_admin_row else escape(str(player.get("name") or "Unknown"))
             if str(player.get("uid") or "") in prime_member_uids:
                 name_cell = Paragraph(
                     f"<font color='#176B45'><b>{player_name}</b></font><br/>"
@@ -265,14 +266,14 @@ def sync_create_pdf_report(
             else:
                 name_cell = Paragraph(player_name, table_cell_style)
             leaderboard_data.append([
-                Paragraph(str(rank), table_cell_style),
+                Paragraph("—" if is_admin_row else str(rank), table_cell_style),
                 name_cell,
-                Paragraph(f"<b>{float(player.get('score', 0) or 0):g}</b>", table_cell_style),
-                Paragraph(str(correct), table_cell_style),
-                Paragraph(str(int(player.get("wrong", 0) or 0)), table_cell_style),
-                Paragraph(str(int(player.get("fast", 0) or 0)), table_cell_style),
-                Paragraph(_format_time(player.get("time", 0)), table_cell_style),
-                Paragraph(f"{percent:g}%", table_cell_style),
+                Paragraph("—" if is_admin_row else f"<b>{float(player.get('score', 0) or 0):g}</b>", table_cell_style),
+                Paragraph("—" if is_admin_row else str(correct), table_cell_style),
+                Paragraph("—" if is_admin_row else str(int(player.get("wrong", 0) or 0)), table_cell_style),
+                Paragraph("—" if is_admin_row else str(int(player.get("fast", 0) or 0)), table_cell_style),
+                Paragraph("—" if is_admin_row else _format_time(player.get("time", 0)), table_cell_style),
+                Paragraph("—" if is_admin_row else f"{percent:g}%", table_cell_style),
             ])
         col_widths = [0.38 * inch, 1.42 * inch, 0.58 * inch, 0.59 * inch, 0.53 * inch, 0.48 * inch, 0.68 * inch, document.width - 4.66 * inch]
         leaderboard = Table(leaderboard_data, colWidths=col_widths, repeatRows=1, hAlign="LEFT")
@@ -288,7 +289,7 @@ def sync_create_pdf_report(
         ]
         medal_shades = {1: "#FEF9E7", 2: "#F2F4F4", 3: "#FDF2E9"}
         for rank, shade in medal_shades.items():
-            if rank <= len(ranking):
+            if rank <= len(ranking) and ranking[rank - 1].get("is_admin") is not True:
                 leaderboard_styles.append(
                     ("BACKGROUND", (0, rank), (-1, rank), colors.HexColor(shade))
                 )
