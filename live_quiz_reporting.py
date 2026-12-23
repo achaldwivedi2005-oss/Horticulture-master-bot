@@ -19,6 +19,19 @@ def build_live_quiz_ranking(players, participant_registry):
             profile = {"name": str(profile or "")}
         player = players.get(participant_id, {})
         player = player if isinstance(player, dict) else {}
+        if profile.get("is_admin") is True:
+            ranking_by_uid[participant_id] = {
+                "uid": participant_id,
+                "name": "ADMIN",
+                "is_admin": True,
+                "score": 0,
+                "correct": 0,
+                "wrong": 0,
+                "fast": 0,
+                "time": 0,
+            }
+            continue
+
         participant_name = str(profile.get("name") or player.get("name") or "").strip()
         if not participant_name:
             continue
@@ -66,6 +79,7 @@ def build_live_quiz_ranking(players, participant_registry):
     ranking = list(ranking_by_uid.values())
     ranking.sort(
         key=lambda row: (
+            bool(row.get("is_admin")),
             -float(row.get("score", 0) or 0),
             float(row.get("time", 0) or 0),
         )
