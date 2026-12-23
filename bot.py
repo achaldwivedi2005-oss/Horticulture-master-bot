@@ -4811,6 +4811,33 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not st:
         return
 
+    if uid == ADMIN_ID and st.get("mode") == "wait_security_member_search":
+        term = str(message.text or "").strip().lstrip("@").casefold()
+        gid = str(st.get("group_id") or "")
+        creation.pop(uid, None)
+        members = system_data.get("known_group_members", {}).get(gid, {})
+        matches = []
+        if isinstance(members, dict):
+            for member_id, profile in members.items():
+                name = str(profile.get("name") or "")
+                username = str(profile.get("username") or "")
+                if term and (term in str(member_id).casefold() or term in name.casefold() or term in username.casefold()):
+                    matches.append((member_id, profile))
+        matches = matches[:25]
+        title = saved_groups.get(gid, {}).get("title") or gid
+        lines = [f"🔎 *MEMBER SEARCH — {escape_markdown(str(title))}*", f"Query: {escape_markdown(term)}", ""]
+        for member_id, profile in matches:
+            username = str(profile.get("username") or "")
+            lines.append(f"• *{escape_markdown(str(profile.get('name') or 'Unknown'))}*")
+            lines.append(f"  ID: `{escape_markdown(str(member_id))}` · @{escape_markdown(username) if username else 'no username'}")
+        if not matches:
+            lines.append("No matching tracked member found.")
+        lines.append("\\n_Note: search covers known/tracked members only; Telegram bots cannot fetch every group member on demand._")
+        await message.reply_text("\\n".join(lines), parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("👥 Back to Member Directory", callback_data=f"security_members|{gid}|0")],
+                [InlineKeyboardButton("🔙 Security Center", callback_data="security_dashboard")]]))
+        return
+
     if uid == ADMIN_ID and st.get("mode") == "wait_admin_group_id_lookup":
         raw_id = str(message.text or "").strip()
         try:
@@ -10034,6 +10061,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         stats = system_data.get("security_stats", {})
         selected_group = str(system_data.get("security_group_id") or "")
         selected_title = saved_groups.get(selected_group, {}).get("title") or "Not selected"
+        selected_display = f"{selected_title} ({selected_group})" if selected_group else "Not selected"
         verification_on = bool(system_data.get("security_new_member_verification", False))
         security_logs = system_data.get("security_logs", [])
         detected_count = int(stats.get("detected", 0) or 0)
@@ -10068,6 +10096,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [InlineKeyboardButton("🔄 Refresh Status", callback_data="security_dashboard")],
             [InlineKeyboardButton("👤 New Member Verification: " + ("ON" if verification_on else "OFF"), callback_data="security_new_member_toggle")],
             [InlineKeyboardButton("🛡️ Real-time Protection: " + ("ON" if system_data.get('security_enabled') else "OFF"), callback_data="security_toggle")],
+            [InlineKeyboardButton("👥 Member Directory", callback_data="security_member_group_select")],
             [InlineKeyboardButton("⚙️ Group Selection", callback_data="security_group_select")],
             [InlineKeyboardButton("🔙 Admin Control", callback_data="admin_control")],
         ]
@@ -10100,10 +10129,11 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("Send: Level Name | XP threshold\nExample: Expert | 800")
         return
 
-    if data in ("security_group_select", "security_scan_group_select", "security_verify_group_select", "security_permissions_group_select"):
+    if data in ("security_group_select", "security_scan_group_select", "security_verify_group_select", "security_permissions_group_select", "security_member_group_select"):
         if uid != ADMIN_ID: return
         action = {"security_group_select": "dashboard", "security_scan_group_select": "scan",
-                  "security_verify_group_select": "verify", "security_permissions_group_select": "permissions"}[data]
+                  "security_verify_group_select": "verify", "security_permissions_group_select": "permissions",
+                  "security_member_group_select": "members"}[data]
         groups = [(gid, info) for gid, info in saved_groups.items()
                   if info.get("type") in ("group", "supergroup") and info.get("bot_status") == "active"]
         if not groups:
@@ -10127,7 +10157,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         system_data["security_group_id"] = gid
         needs_save = True
         await query.answer("Group selected")
-        if action == "scan":
+        if action == "members":
+            query.data = f"security_members|{gid}|0"
+            await callback_handler(update, context)
+        elif action == "scan":
             await run_security_group_scan(context, gid, uid)
         elif action == "verify":
             await run_security_member_verification(context, gid, uid)
@@ -10181,6 +10214,50 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.answer("Member verified.")
         except Exception as exc:
             await query.answer("Could not unrestrict member: " + exc.__class__.__name__, show_alert=True)
+        return
+
+    if data.startswith("security_members|"):
+        if uid != ADMIN_ID: return
+        parts = data.split("|")
+        if len(parts) != 3: return
+        gid = parts[1]
+        try: offset = max(0, int(parts[2]))
+        except ValueError: return
+        if gid not in saved_groups:
+            await query.answer("Group is not available.", show_alert=True); return
+        members = system_data.get("known_group_members", {}).get(gid, {})
+        records = list(members.items()) if isinstance(members, dict) else []
+        records.sort(key=lambda item: str(item[1].get("name") or "").casefold())
+        page_size = 8
+        page = records[offset:offset + page_size]
+        title = saved_groups.get(gid, {}).get("title") or gid
+        lines = [f"👥 *MEMBER DIRECTORY — {escape_markdown(str(title))}*",
+                 f"Group ID: `{escape_markdown(gid)}`",
+                 f"Known/tracked members: *{len(records)}*",
+                 "_Telegram does not provide bots with a complete member-list API. This directory shows members seen in bot updates._", ""]
+        for member_id, profile in page:
+            name = str(profile.get("name") or "Unknown")
+            username = str(profile.get("username") or "")
+            status = str(profile.get("status") or "seen")
+            lines.append(f"• *{escape_markdown(name)}*")
+            lines.append(f"  ID: `{escape_markdown(str(member_id))}` · @{escape_markdown(username) if username else 'no username'} · {escape_markdown(status)}")
+        if not page: lines.append("No tracked members found yet. Members are added as the bot sees their updates.")
+        nav = []
+        if offset > 0: nav.append(InlineKeyboardButton("⬅️ Previous", callback_data=f"security_members|{gid}|{max(0, offset-page_size)}"))
+        if offset + page_size < len(records): nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"security_members|{gid}|{offset+page_size}"))
+        buttons = [nav] if nav else []
+        buttons.append([InlineKeyboardButton("🔎 Search by Name / ID", callback_data=f"security_members_search|{gid}")])
+        buttons.append([InlineKeyboardButton("🔄 Refresh", callback_data=f"security_members|{gid}|{offset}")])
+        buttons.append([InlineKeyboardButton("🔙 Security Center", callback_data="security_dashboard")])
+        await query.edit_message_text("\\n".join(lines), parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        return
+
+    if data.startswith("security_members_search|"):
+        if uid != ADMIN_ID: return
+        gid = data.split("|", 1)[1]
+        if gid not in saved_groups: return
+        creation[uid] = {"mode": "wait_security_member_search", "group_id": gid}
+        await query.edit_message_text("🔎 Send a member's name, @username, or numeric Telegram ID to search this group's known member directory.")
         return
 
     if data.startswith("security_progress_hide|"):
