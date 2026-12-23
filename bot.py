@@ -6243,6 +6243,19 @@ async def poll_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
         "username": getattr(answer.user, "username", None) or "",
         "first_seen": participant_entry.get("first_seen", time.time()),
     })
+    # The configured admin may vote for visibility/testing, but is never scored.
+    # Keep one explicit report row labelled ADMIN with dashes for every metric.
+    if uid == ADMIN_ID:
+        participant_entry.update({
+            "name": "ADMIN",
+            "is_admin": True,
+            "channel_required": False,
+            "channel_member": None,
+            "eligibility": "admin",
+        })
+        needs_save = True
+        return
+
     if system_data.get("feat_channel_force", True):
         member_status = await channel_membership_status(context, uid)
         participant_entry["channel_required"] = True
@@ -6966,10 +6979,15 @@ def sync_create_word_report(quiz, session_questions, ranking, participants=None,
         medal_row_shades = {1: "FEF9E7", 2: "F2F4F4", 3: "FDF2E9"}
         for rank, p in enumerate(ranking, 1):
             cells = table.add_row().cells
+            is_admin_row = p.get("is_admin") is True
             percentage = round((p["correct"] / total_questions) * 100, 2)
-            values = [str(rank), str(p["name"]), str(p["score"]), str(p["correct"]), str(p["wrong"]), str(p["fast"]), format_time(p['time']), f"{percentage}%"]
-            row_shade = medal_row_shades.get(rank) or ("F5F5F5" if rank % 2 == 0 else "")
-            is_prime_member = str(p.get("uid") or "") in prime_member_uids
+            values = (
+                ["—", "ADMIN", "—", "—", "—", "—", "—", "—"]
+                if is_admin_row else
+                [str(rank), str(p["name"]), str(p["score"]), str(p["correct"]), str(p["wrong"]), str(p["fast"]), format_time(p['time']), f"{percentage}%"]
+            )
+            row_shade = "" if is_admin_row else (medal_row_shades.get(rank) or ("F5F5F5" if rank % 2 == 0 else ""))
+            is_prime_member = not is_admin_row and str(p.get("uid") or "") in prime_member_uids
             for i, val in enumerate(values):
                 para = cells[i].paragraphs[0]
                 para.alignment = WD_ALIGN_PARAGRAPH.CENTER
