@@ -1766,21 +1766,22 @@ def format_schedule_time(text):
     if match_full:
         date_str = match_full.group(1)
         h, m, ampm = int(match_full.group(2)), int(match_full.group(3)), (match_full.group(4) or "").upper()
+        if h > 23 or m > 59:
+            return text.title()
+        if not ampm:
+            ampm = "PM" if h >= 12 else "AM"
         if h == 0: h = 12
-        if h > 12: h -= 12
+        elif h > 12: h -= 12
         return f"{date_str} {h:02d}:{m:02d} {ampm}"
     match = re.search(r"(\d{1,2})\s*[:\.]\s*(\d{2})\s*(AM|PM)?", text, re.IGNORECASE)
     if match:
         h, m, ampm = int(match.group(1)), int(match.group(2)), (match.group(3) or "").upper()
+        if h > 23 or m > 59:
+            return text.title()
         if not ampm:
-            if h >= 24: h = 0
-            if h == 0: ampm, h = "AM", 12
-            elif h == 12: ampm = "PM"
-            elif h > 12: h -= 12; ampm = "PM"
-            else: ampm = "AM"
-        else:
-            if h == 0: h = 12
-            if h > 12: h -= 12
+            ampm = "PM" if h >= 12 else "AM"
+        if h == 0: h = 12
+        elif h > 12: h -= 12
         return f"{h:02d}:{m:02d} {ampm}"
     match_short = re.search(r"(\d{1,2})\s*(AM|PM)", text, re.IGNORECASE)
     if match_short:
@@ -1789,6 +1790,34 @@ def format_schedule_time(text):
         if h > 12: h -= 12
         return f"{h:02d}:00 {ampm}"
     return text.title()
+
+
+def parse_schedule_datetime(value, now=None):
+    """Parse stored quiz schedules as an IST datetime; time-only values mean today."""
+    raw = str(value or "").strip()
+    if not raw or raw.upper() in {"OFF", "SKIP", "NOT SET", "NO", "NONE"}:
+        return None
+    reference = now or datetime.datetime.now(IST_TZ)
+    full_formats = (
+        "%d/%m/%Y %I:%M %p",
+        "%d/%m/%Y %H:%M",
+        "%d-%m-%Y %I:%M %p",
+        "%d-%m-%Y %H:%M",
+    )
+    for fmt in full_formats:
+        try:
+            parsed = datetime.datetime.strptime(raw, fmt)
+            return parsed.replace(tzinfo=IST_TZ)
+        except ValueError:
+            continue
+    time_formats = ("%I:%M %p", "%H:%M")
+    for fmt in time_formats:
+        try:
+            parsed_time = datetime.datetime.strptime(raw, fmt).time()
+            return datetime.datetime.combine(reference.date(), parsed_time, tzinfo=IST_TZ)
+        except ValueError:
+            continue
+    return None
 
 
 async def light_anim(context, chat_id, frames, delay=0.45):
@@ -6190,9 +6219,11 @@ async def send_group_question(sid, context):
                         pass
 
                 try:
+                    # Keep the manual Admin Tick control private to the configured
+                    # admin; never post an automatic control message in the quiz group.
                     admin_control = await context.bot.send_message(
-                        session["chat_id"],
-                        f"🛠 Admin control · Q{idx + 1}/{len(questions)}",
+                        ADMIN_ID,
+                        f"🛠 Live quiz admin control · Q{idx + 1}/{len(questions)}",
                         reply_markup=InlineKeyboardMarkup([[
                             InlineKeyboardButton(
                                 "🔴 ADMIN Marked" if q.get("admin_marked") is True else "☑️ Admin Tick",
@@ -6200,10 +6231,12 @@ async def send_group_question(sid, context):
                             )
                         ]]),
                     )
-                    session.setdefault("admin_control_msg_ids", {})[str(idx)] = admin_control.message_id
-                    session.setdefault("sent_msgs", []).append(admin_control.message_id)
+                    session.setdefault("admin_control_msg_ids", {})[str(idx)] = {
+                        "chat_id": ADMIN_ID,
+                        "message_id": admin_control.message_id,
+                    }
                 except Exception as admin_control_error:
-                    logger.debug("Could not add live quiz admin tick for Q%s: %s", idx + 1, admin_control_error.__class__.__name__)
+                    logger.debug("Could not send private live quiz admin tick for Q%s: %s", idx + 1, admin_control_error.__class__.__name__)
                 break
             except RetryAfter as e:
                 logger.warning(f"Flood control {e.retry_after}s")
@@ -12387,16 +12420,16 @@ async def schedule_checker(app: Application):
         await asyncio.sleep(2)
         try:
             now_ist = datetime.datetime.now(IST_TZ)
-            curr_time_str = now_ist.strftime("%I:%M %p").upper()
-            curr_full_str = now_ist.strftime("%d/%m/%Y %I:%M %p").upper()
             for sid, session in list(group_sessions.items()):
                 if session.get("state") == "lobby" and not session.get("running"):
                     quiz = quizzes.get(session.get("quiz_id"))
                     if not quiz:
                         continue
-                    stime = str(quiz.get("schedule_time", "Off")).upper()
-                    if curr_time_str == stime or curr_full_str == stime:
-                        logger.info(f"Triggering scheduled quiz {sid}")
+                    scheduled_at = parse_schedule_datetime(quiz.get("schedule_time", "Off"), now_ist)
+                    # Use a due-time comparison rather than exact minute equality.
+                    # This catches delayed loop ticks and persisted lobbies after restarts.
+                    if scheduled_at and scheduled_at <= now_ist:
+                        logger.info("Triggering due scheduled quiz %s (scheduled=%s now=%s)", sid, scheduled_at.isoformat(), now_ist.isoformat())
                         await start_quiz_from_lobby(sid, app, None)
             pending_splits = system_data.setdefault("pending_split_runs", [])
             for job in list(pending_splits):
@@ -12439,9 +12472,9 @@ async def schedule_checker(app: Application):
             if "auto_schedules" not in system_data:
                 system_data["auto_schedules"] = []
             for i, sched in enumerate(system_data["auto_schedules"]):
-                stime = sched.get("trigger_time", "").upper()
-                if curr_time_str == stime or curr_full_str == stime:
-                    logger.info(f"Triggering Auto-Schedule for Group {sched['group_id']}")
+                scheduled_at = parse_schedule_datetime(sched.get("trigger_time", ""), now_ist)
+                if scheduled_at and scheduled_at <= now_ist:
+                    logger.info("Triggering due Auto-Schedule for Group %s (scheduled=%s)", sched.get("group_id"), scheduled_at.isoformat())
                     quiz_id = sched["quiz_id"]
                     quiz = quizzes.get(quiz_id)
                     chat_id = int(sched["group_id"])
