@@ -1,29 +1,161 @@
-# Horticulture Master Prime Bot v37.0 — Supabase edition
+# Horticulture Master
 
-## What changed
-- The bot can use Supabase PostgreSQL through `DATABASE_URL`.
-- SQLite remains available for local development when `DATABASE_URL` is not set.
-- Bot database access and the Telegram Mini App API use the same PostgreSQL connection adapter.
-- Existing quiz, user, group, session, poll, premium and system records are retained when imported into Supabase.
-- The Render persistent disk remains necessary for media, generated documents, gallery files and the AI encryption key.
+An educational Telegram bot and Mini App designed to help horticulture students practise, revise and prepare for competitive examinations through quizzes, test series and learning tools.
 
-## One-time data migration
-1. Open the Supabase project → **SQL Editor** → **New query**.
-2. Run the supplied `supabase_migration.sql` file from the separate migration package. It contains the schema and the records from the supplied SQLite database.
-3. Confirm the query succeeds. The import uses conflict-safe inserts; it does not overwrite rows already present with the same primary keys.
-4. Keep the original SQLite database as a backup until the bot has been verified against Supabase.
+> **Project status:** Actively maintained. Features and configuration may evolve as development continues.
 
-**Privacy:** the data-import SQL contains Telegram user IDs, names/usernames and quiz data. Keep it private. Do not commit that data file to GitHub or share it publicly.
+## Overview
 
-## Render configuration
-1. In Render → your service → **Environment**, set `DATABASE_URL` to the Supabase PostgreSQL connection URI.
-2. Prefer the Supabase **Session Pooler** URI if Render cannot connect to the direct database host; use the connection details supplied by your Supabase project.
-3. Keep `BOT_TOKEN`, `GEMINI_API_KEY`, `MINI_APP_URL` and `RENDER_DISK_PATH=/var/data` configured as before.
-4. Deploy the branch after the migration SQL has completed successfully.
-5. Check Render logs, then test `/start`, existing quizzes, profiles, reports and Mini App mock-test endpoints.
+Horticulture Master brings exam-preparation activities into one place. The project combines a Python-based Telegram bot, a web-based Telegram Mini App and a database layer that supports local development as well as hosted deployments.
 
-## Important
-- Never put `DATABASE_URL`, bot tokens or API keys in source code or Git.
-- Do not delete the original SQLite backup until the Supabase-backed deployment has been tested.
-- The repository intentionally excludes the SQLite database; the private data import is provided separately.
-- Supabase stores relational data. The Render disk is still used for uploaded/generated files.
+The repository contains the bot application, Mini App interface assets and scripts, question-management utilities, reporting modules and deployment configuration.
+
+## Key capabilities
+
+### Student learning
+- Topic-based practice and quiz experiences.
+- Live quizzes with poll-based participation and result reporting.
+- Mock-test and test-series workflows through the Mini App.
+- Student profiles, progress/history and performance reports.
+- Generated reports and downloadable study/test documents.
+
+### Administration and content management
+- Admin tools for managing quizzes and question content.
+- Question Studio and question-import utilities.
+- Quiz scheduling and live-quiz controls.
+- Group and member-management utilities.
+- Reporting tools for reviewing quiz participation and performance.
+
+### Platform and infrastructure
+- Telegram Bot API integration using `python-telegram-bot`.
+- Telegram Mini App and HTTP API components.
+- PostgreSQL support through Supabase.
+- SQLite fallback for local development when `DATABASE_URL` is not configured.
+- Persistent storage support for generated files and application assets.
+- Optional Google Gemini integration for AI-powered workflows.
+
+## Technology stack
+
+| Area | Technology |
+|---|---|
+| Bot backend | Python |
+| Telegram integration | python-telegram-bot |
+| Database | PostgreSQL (Supabase) / SQLite fallback |
+| Database driver | psycopg2 |
+| Mini App | JavaScript and web technologies |
+| AI integration | Google Gemini API |
+| Hosting configuration | Render |
+
+Dependencies are listed in [requirements.txt](requirements.txt).
+
+## Repository structure
+
+| Path | Purpose |
+|---|---|
+| `bot.py` | Main Telegram bot application and service entry point |
+| `requirements.txt` | Python dependencies |
+| `render.yaml` | Render service and environment configuration |
+| `public/` | Public-facing Mini App assets |
+| `miniapp_*.js` | Mini App interface and feature modules |
+| `question_studio.py` | Question-management and import functionality |
+| `live_quiz_*.py` | Live-quiz reporting and document-generation modules |
+| `data/` | Project data and seed resources; check the rights and privacy of every file before redistribution |
+| `tests/` | Project tests |
+
+The repository layout may change as modules are reorganised.
+
+## Run locally
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/achaldwivedi2005-oss/Horticulture-master-bot.git
+cd Horticulture-master-bot
+```
+
+### 2. Create and activate a virtual environment
+
+**Windows (PowerShell):**
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+**macOS / Linux:**
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+### 3. Install dependencies
+
+```bash
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+### 4. Configure environment variables
+
+Set configuration in your local environment or an untracked `.env` file loaded by your own development setup. Never commit credentials.
+
+| Variable | Purpose |
+|---|---|
+| `BOT_TOKEN` | Telegram bot token |
+| `DATABASE_URL` | PostgreSQL connection URI; when omitted, the application can use its SQLite local-development fallback |
+| `GEMINI_API_KEY` | Google Gemini API key for AI-related functionality |
+| `MINI_APP_URL` | Public URL of the Telegram Mini App |
+| `RENDER_DISK_PATH` | Persistent file-storage path in the hosted environment; Render configuration uses `/var/data` |
+| `DB_POOL_MAX` | Optional PostgreSQL connection-pool limit; defaults to 8 in the documented performance configuration |
+
+For a local SQLite-based run, configure at least `BOT_TOKEN`. Add the other variables when the corresponding services are being used.
+
+### 5. Start the bot
+
+```bash
+python bot.py
+```
+
+Keep the terminal open while the bot is running. For Telegram Mini App functionality, configure a reachable Mini App URL and the required hosting/API settings.
+
+## Database and deployment notes
+
+- For hosted PostgreSQL, configure `DATABASE_URL` with the connection URI provided by your Supabase project.
+- Keep database credentials and API keys in the hosting provider's secret/environment settings.
+- The Render blueprint in `render.yaml` installs dependencies with `pip install -r requirements.txt`, starts the application with `python bot.py`, and uses `/ready` as its health-check path.
+- The configured Render persistent disk is mounted at `/var/data`; use it for files that must survive service restarts.
+- If migrating an existing SQLite database, take a backup first and verify the migration and application behaviour before removing or replacing any source data.
+- Do not run database migrations against a production database without reviewing the SQL and confirming that a backup is available.
+
+## Security and privacy
+
+This project may process Telegram identifiers, profile information, quiz responses and other student-related records.
+
+- Never commit `BOT_TOKEN`, `GEMINI_API_KEY`, database URLs, passwords, encryption keys or other credentials.
+- Do not publish production database exports, SQLite databases, private migration dumps, logs or student records.
+- Review every file under `data/` before making the repository public. Only publish datasets and question material that you own or have permission to redistribute.
+- If a credential has ever been committed, removing it from the latest file is not enough: revoke/rotate it and review the Git history.
+- Use least-privilege credentials and restrict access to production services.
+
+## Contributing
+
+Bug reports, focused fixes and improvements are welcome. Before opening a pull request:
+
+1. Explain the problem and the proposed change.
+2. Keep changes scoped and avoid unrelated feature removals.
+3. Test the affected bot, Mini App or reporting workflow.
+4. Do not include secrets, private user data or material you do not have permission to share.
+
+Please use GitHub Issues to report reproducible bugs or suggest improvements.
+
+## License
+
+No `LICENSE` file is currently included in this repository. Until a license is added by the project owner, the source code and other repository content should not be assumed to be available for reuse, modification or redistribution. If this project is intended to be open source, add an explicit license after confirming the rights to all included code, images and datasets.
+
+## Maintainer
+
+Maintained by the Horticulture Master project team.
+
+- GitHub: [@achaldwivedi2005-oss](https://github.com/achaldwivedi2005-oss)
+- Repository: [Horticulture-master-bot](https://github.com/achaldwivedi2005-oss/Horticulture-master-bot)
