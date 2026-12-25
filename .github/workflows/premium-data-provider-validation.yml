@@ -1,0 +1,27 @@
+name: Premium data provider validation
+
+on:
+  push:
+    branches:
+      - codex/premium-data-migration-plan
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  provider-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile provider and tests
+        run: python -m py_compile premium_data_provider.py tests/test_premium_data_provider.py
+      - name: Run premium provider integrity tests
+        run: python -m unittest tests.test_premium_data_provider -v
