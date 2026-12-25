@@ -91,3 +91,16 @@ Use SHA-256 manifests for source and private payloads. Compare normalized data o
 ## Current decision
 
 No runtime files, data files, licenses, README content, or Git history have been changed by this plan. No feature has been removed. No production deployment has been triggered.
+
+## Additive provider-boundary work (branch only)
+
+The following files were added on `codex/premium-data-migration-plan`:
+
+- `premium_data_provider.py`: a read-only local adapter that preserves the existing catalog, paper, matching-override, ICAR seed-bundle, and Handbook asset payload shapes. It validates catalog IDs and filenames, paper identity and question count, and applies matching overrides to a deep copy so source payloads are not mutated.
+- `tests/test_premium_data_provider.py`: eight unit tests covering the local adapter's compatibility and integrity checks, including path-traversal rejection, question-count mismatch, and source-file immutability.
+
+This is a tested-by-design development scaffold, **not yet connected to `bot.py`**. Existing runtime loaders, startup seeding, database migrations, API routes, and Mini App assets remain unchanged. The Jitendra seed remains on its current embedded, checksum-verified implementation; a private provider adapter for it is not yet implemented.
+
+The repository's current Python Actions workflow does not target this development branch, and no local test runner was available in this GitHub-only editing step. Therefore the eight tests have been added but **have not been executed**. Do not describe them as passing. The next step is to run the new tests and the full existing suite in an isolated checkout, then review a Jitendra seed adapter and integration points before changing any runtime caller.
+
+No production deployment, merge, PR, data deletion, history rewrite, or feature removal was performed.
