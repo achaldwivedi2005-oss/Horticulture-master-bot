@@ -149,9 +149,18 @@ Bug reports, focused fixes and improvements are welcome. Before opening a pull r
 
 Please use GitHub Issues to report reproducible bugs or suggest improvements.
 
-## License
+## License and content rights
 
-No `LICENSE` file is currently included in this repository. Until a license is added by the project owner, the source code and other repository content should not be assumed to be available for reuse, modification or redistribution. If this project is intended to be open source, add an explicit license after confirming the rights to all included code, images and datasets.
+The current [`LICENSE`](LICENSE) is a proprietary, all-rights-reserved notice. This repository is **not currently an open-source release**, and public visibility on GitHub does not grant permission to copy, modify, redistribute or commercially reuse the project materials.
+
+The project is being prepared for a possible mixed-licensing structure, subject to a rights and dependency audit:
+
+- Original application code may receive a recognized open-source license only after confirming authorship, contributor rights and compatibility with dependencies.
+- Premium question banks, paid test-series content, original explanations and private datasets are intended to remain separately protected and must not be included in an open-source code release unless their redistribution rights are confirmed.
+- Third-party papers, source-derived questions, images, fonts and other assets remain subject to their owners' licenses and terms; a private backup does not create redistribution rights.
+- Brand names, logos and trademarks require a separate policy and are not automatically licensed by an open-source software license.
+
+Do not treat the current repository or its current `LICENSE` as approved for the OpenAI Codex for OSS application. Any license change and any removal or migration of premium files require a separately reviewed plan and explicit project-owner approval.
 
 ## Maintainer
 
