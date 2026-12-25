@@ -104,3 +104,11 @@ This is a tested-by-design development scaffold, **not yet connected to `bot.py`
 The repository's current Python Actions workflow does not target this development branch, and no local test runner was available in this GitHub-only editing step. Therefore the eight tests have been added but **have not been executed**. Do not describe them as passing. The next step is to run the new tests and the full existing suite in an isolated checkout, then review a Jitendra seed adapter and integration points before changing any runtime caller.
 
 No production deployment, merge, PR, data deletion, history rewrite, or feature removal was performed.
+
+## CI validation status (updated 2026-12-26)
+
+- The isolated provider workflow ran successfully on commit `86e8c8255811c968d5286164f18acd861c71d885`: Python compilation and the eight premium-provider integrity tests completed successfully.
+- The same workflow's unittest-discovery variant ran successfully on commit `b4400330d1f72069c9779050a5359dfe11186fbf`.
+- The workflow has now been extended to compile the application, install the existing test dependencies, run the eight provider tests, and run the complete existing unittest suite. The latest workflow-file change is commit `bf7a97acb6ce422e549e484c5bd08f421ca7ba41`; **that expanded full-suite job has not yet run**, so no full-suite pass is claimed.
+- The GitHub Actions run history currently shows successful runs for the two earlier commits only. The expanded workflow's result must be checked before runtime integration.
+
