@@ -1,0 +1,105 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from premium_data_provider import LocalPremiumDataProvider, PremiumDataError
+
+
+class LocalPremiumDataProviderTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.data_dir = self.root / "data" / "icar_phd_jrf_srf"
+        self.data_dir.mkdir(parents=True)
+        self.provider = LocalPremiumDataProvider(self.root)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write_json(self, path, payload):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+    def write_paper_fixture(self):
+        test_id = "icar_phd_jrf_srf__2024_fruit_science"
+        self.write_json(self.data_dir / "catalog.json", {
+            "tests": [{"test_id": test_id, "file": "paper.json", "question_count": 1}]
+        })
+        self.write_json(self.data_dir / "paper.json", {
+            "test_id": test_id,
+            "questions": [{
+                "id": "Q1",
+                "question": "Match the following",
+                "options": ["1", "2"],
+                "correct": 0,
+                "explanation": "Original explanation",
+                "matching_rows": ["raw"],
+            }]
+        })
+        self.write_json(self.data_dir / "matching_overrides.json", {
+            "2024_fruit_science": {
+                "Q1": [["A1", "A2", "A3", "A4"], ["B1", "B2", "B3", "B4", "B5"]]
+            }
+        })
+        return test_id
+
+    def test_catalog_preserves_existing_shape(self):
+        test_id = self.write_paper_fixture()
+        catalog = self.provider.load_icar_catalog()
+        self.assertEqual(catalog["tests"][0]["test_id"], test_id)
+
+    def test_paper_and_matching_override_preserve_identity_and_answers(self):
+        test_id = self.write_paper_fixture()
+        paper = self.provider.load_icar_test(test_id)
+        question = paper["questions"][0]
+        self.assertEqual(question["id"], "Q1")
+        self.assertEqual(question["options"], ["1", "2"])
+        self.assertEqual(question["correct"], 0)
+        self.assertEqual(question["explanation"], "Original explanation")
+        self.assertEqual(question["list1"][0], {"label": "A", "text": "A1"})
+        self.assertEqual(question["list2"][-1], {"label": "V", "text": "B5"})
+        self.assertEqual(question["matching_rows"], [])
+
+    def test_applying_override_does_not_mutate_source_file(self):
+        test_id = self.write_paper_fixture()
+        before = (self.data_dir / "paper.json").read_text(encoding="utf-8")
+        self.provider.load_icar_test(test_id)
+        after = (self.data_dir / "paper.json").read_text(encoding="utf-8")
+        self.assertEqual(before, after)
+
+    def test_non_icar_test_returns_none(self):
+        self.assertIsNone(self.provider.load_icar_test("ordinary_test_1"))
+
+    def test_catalog_rejects_path_traversal(self):
+        self.write_json(self.data_dir / "catalog.json", {
+            "tests": [{
+                "test_id": "icar_phd_jrf_srf__bad",
+                "file": "../outside.json",
+                "question_count": 1,
+            }]
+        })
+        with self.assertRaises(PremiumDataError):
+            self.provider.load_icar_catalog()
+
+    def test_paper_count_mismatch_fails_closed(self):
+        test_id = self.write_paper_fixture()
+        self.write_json(self.data_dir / "catalog.json", {
+            "tests": [{"test_id": test_id, "file": "paper.json", "question_count": 2}]
+        })
+        with self.assertRaises(PremiumDataError):
+            self.provider.load_icar_test(test_id)
+
+    def test_seed_bundle_is_optional_but_validated_when_present(self):
+        self.assertIsNone(self.provider.load_icar_seed_bundle())
+        self.write_json(self.root / "data" / "icar_pyq_seed.json", {"datasets": []})
+        self.assertEqual(self.provider.load_icar_seed_bundle(), {"datasets": []})
+
+    def test_handbook_asset_is_read_without_modification(self):
+        source = "window.handbookSeries = [];\n"
+        (self.root / "miniapp_handbook_series.js").write_text(source, encoding="utf-8")
+        self.assertEqual(self.provider.read_handbook_series_asset(), source)
+
+
+if __name__ == "__main__":
+    unittest.main()
