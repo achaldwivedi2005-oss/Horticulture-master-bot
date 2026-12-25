@@ -21,7 +21,11 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Compile provider and tests
-        run: python -m py_compile premium_data_provider.py tests/test_premium_data_provider.py
+      - name: Compile provider and application
+        run: python -m py_compile premium_data_provider.py bot.py question_studio.py tests/test_premium_data_provider.py
+      - name: Install existing test dependencies
+        run: python -m pip install python-docx reportlab PyMuPDF
       - name: Run premium provider integrity tests
         run: python -m unittest discover -s tests -p 'test_premium_data_provider.py' -v
+      - name: Run complete existing test suite
+        run: python -m unittest discover -s tests -v
