@@ -101,5 +101,38 @@ class LocalPremiumDataProviderTests(unittest.TestCase):
         self.assertEqual(self.provider.read_handbook_series_asset(), source)
 
 
+    def test_repository_catalog_resolves_every_real_paper(self):
+        provider = LocalPremiumDataProvider(Path(__file__).resolve().parents[1])
+        catalog = provider.load_icar_catalog()
+        self.assertEqual(len(catalog["tests"]), 15)
+        seen_test_ids = set()
+        for entry in catalog["tests"]:
+            test_id = entry["test_id"]
+            self.assertNotIn(test_id, seen_test_ids)
+            seen_test_ids.add(test_id)
+            paper = provider.load_icar_test(test_id)
+            self.assertIsNotNone(paper, test_id)
+            self.assertEqual(paper["test_id"], test_id)
+            self.assertEqual(
+                len(paper["questions"]),
+                int(entry.get("question_count") or 120),
+                test_id,
+            )
+
+    def test_jitendra_seed_payload_integrity_without_database_writes(self):
+        from jitendra_series_seed import _load_records
+
+        records, total_questions = _load_records()
+        self.assertEqual(len(records), 8)
+        self.assertEqual(total_questions, 600)
+        self.assertEqual(
+            [test_id for test_id, _ in records],
+            [
+                f"basic_horticulture_jitendra_singh_2026_set_{number:02d}"
+                for number in range(1, 9)
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
