@@ -134,5 +134,39 @@ class LocalPremiumDataProviderTests(unittest.TestCase):
         )
 
 
+    def test_all_repository_papers_preserve_question_payloads(self):
+        provider = LocalPremiumDataProvider(Path(__file__).resolve().parents[1])
+        catalog = provider.load_icar_catalog()
+        overrides = provider.load_matching_overrides()
+        root = Path(__file__).resolve().parents[1]
+        for entry in catalog["tests"]:
+            test_id = entry["test_id"]
+            raw_path = root / "data" / "icar_phd_jrf_srf" / entry["file"]
+            raw = json.loads(raw_path.read_text(encoding="utf-8"))
+            loaded = provider.load_icar_test(test_id)
+            self.assertEqual(loaded["test_id"], raw["test_id"])
+            self.assertEqual(len(loaded["questions"]), len(raw["questions"]))
+            for original, actual in zip(raw["questions"], loaded["questions"]):
+                for field in ("id", "source_question_id", "question", "options", "correct", "explanation"):
+                    self.assertEqual(actual.get(field), original.get(field), f"{test_id}:{original.get('id')}:{field}")
+            # Overrides are display-only: source files and source question records stay untouched.
+            self.assertEqual(raw, json.loads(raw_path.read_text(encoding="utf-8")))
+            paper_key = test_id.removeprefix("icar_phd_jrf_srf__")
+            self.assertIsInstance(overrides.get(paper_key, {}), dict)
+
+    def test_real_icar_seed_bundle_matches_declared_question_total(self):
+        provider = LocalPremiumDataProvider(Path(__file__).resolve().parents[1])
+        bundle = provider.load_icar_seed_bundle()
+        self.assertIsNotNone(bundle)
+        datasets = bundle["datasets"]
+        actual_total = sum(
+            len(dataset.get("questions", []))
+            for dataset in datasets
+            if isinstance(dataset, dict)
+        )
+        self.assertEqual(actual_total, bundle["total_questions"])
+        self.assertEqual(actual_total, 1119)
+
+
 if __name__ == "__main__":
     unittest.main()
