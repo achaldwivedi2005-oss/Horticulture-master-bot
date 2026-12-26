@@ -93,3 +93,10 @@ Do not choose or configure a production storage destination without confirming b
 ## Current decision
 
 The private backup copy is complete and SHA-verified. Runtime data is **not yet private** because the application still reads public-repository files. No public data files have been deleted, no Git history has been rewritten, no features have been removed, no PR/merge has been made, and no production deployment has been triggered.
+
+
+## Scoped Apache-2.0 license update
+
+On the development branch, the project owner approved a scoped Apache License 2.0 change for eligible original application source code. The root `LICENSE` now contains Apache-2.0; `LICENSE-SCOPE.md` explicitly excludes premium educational content (including `data/`, `jitendra_series_seed.py`, and `miniapp_handbook_series.js`), third-party materials, student records/secrets, and brand assets. README was updated to explain the scope.
+
+This does **not** mean the whole repository has completed a legal/ownership audit. File-by-file contributor rights, SPDX identification, direct/transitive dependency compatibility, and third-party content provenance remain open. Premium files remain in the public repository and the application runtime still reads those public files. The private backup does not retroactively make public copies private. No files containing question-bank content were deleted or modified, no history was rewritten, no PR/merge was created, and no deployment was triggered.
