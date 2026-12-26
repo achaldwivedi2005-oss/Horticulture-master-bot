@@ -151,16 +151,28 @@ Please use GitHub Issues to report reproducible bugs or suggest improvements.
 
 ## License and content rights
 
-The current [`LICENSE`](LICENSE) is a proprietary, all-rights-reserved notice. This repository is **not currently an open-source release**, and public visibility on GitHub does not grant permission to copy, modify, redistribute or commercially reuse the project materials.
+Eligible original application source code is being made available under the
+[Apache License 2.0](LICENSE), subject to the file-scope limits in
+[LICENSE-SCOPE.md](LICENSE-SCOPE.md). Apache-2.0 permits use, modification,
+distribution and commercial use subject to its terms.
 
-The project is being prepared for a possible mixed-licensing structure, subject to a rights and dependency audit:
+**Premium educational content is not open source and is not licensed by
+Apache-2.0.** This includes question banks, ICAR papers, paid test-series
+content, explanations, seed datasets, and the identified premium content
+loader/seed files. Third-party papers, source-derived questions, images,
+fonts and other assets remain subject to their owners' terms. Horticulture
+Master / Agriculture Master names, logos and trademarks are also excluded.
 
-- Original application code may receive a recognized open-source license only after confirming authorship, contributor rights and compatibility with dependencies.
-- Premium question banks, paid test-series content, original explanations and private datasets are intended to remain separately protected and must not be included in an open-source code release unless their redistribution rights are confirmed.
-- Third-party papers, source-derived questions, images, fonts and other assets remain subject to their owners' licenses and terms; a private backup does not create redistribution rights.
-- Brand names, logos and trademarks require a separate policy and are not automatically licensed by an open-source software license.
+The private backup contains verified copies of selected premium files, but
+the original files remain in the public repository and the bot runtime still
+reads from those public-repository files. The private backup does not make
+those public copies private or establish redistribution rights. Do not treat
+the premium-data migration as complete.
 
-Do not treat the current repository or its current `LICENSE` as approved for the OpenAI Codex for OSS application. Any license change and any removal or migration of premium files require a separately reviewed plan and explicit project-owner approval.
+This is a scoped code-license change on the development branch. File-by-file
+authorship, contributor-rights, dependency and third-party-content reviews
+remain necessary before presenting the whole repository as a fully audited
+open-source release or submitting it as such to an OSS program.
 
 ## Maintainer
 
