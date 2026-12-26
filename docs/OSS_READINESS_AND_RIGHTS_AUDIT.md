@@ -8,7 +8,7 @@ Prepare the Horticulture Master application code for a possible recognized open-
 
 ## Current verified blockers
 
-1. **The current LICENSE is proprietary.** It states that all rights are reserved and does not grant an open-source license. A publicly visible GitHub repository is not automatically open source.
+1. **A scoped Apache-2.0 license has now been added on this development branch.** It is intended for eligible original application source code only; `LICENSE-SCOPE.md` excludes premium educational content, third-party materials, secrets and brand assets. File-by-file authorship/contributor-rights review is still open, so the entire repository must not yet be represented as fully audited OSS. A publicly visible GitHub repository is not automatically open source.
 2. **README/license mismatch was present.** README said no LICENSE file existed even though a proprietary LICENSE file is present. The README has now been corrected on this development branch.
 3. **Premium data is still in the public repository.** The private backup contains matching copies of the audited 20 files, but the public source files have not been removed. Existing clones, forks, caches and Git history are outside this branch's control.
 4. **Third-party rights are not established by backup hashes.** Matching SHA-1 Git blob IDs prove byte equality at the time of comparison, not ownership, permission to redistribute, or permission to sublicense.
@@ -49,9 +49,9 @@ Prepare the Horticulture Master application code for a possible recognized open-
 - The provider is not wired into `bot.py`; production loaders and existing feature behavior remain unchanged.
 - No PR, merge, production deployment, public data deletion or Git history rewrite has been performed.
 
-## Decision
+## License change recorded
 
-Do not change the LICENSE to AGPL, MIT, Apache-2.0 or another OSS license yet. First complete the ownership and dependency review, then decide which original code can be licensed separately from premium content. A standard OSS license generally permits commercial use subject to its terms; if non-commercial restrictions are desired, that is not a standard OSI-approved open-source license.
+The owner approved Apache-2.0 for eligible original application code on the development branch. `LICENSE` now contains the Apache License 2.0 text, `LICENSE-SCOPE.md` records exclusions, and README describes the scoped license. This is not a blanket license for premium educational content, third-party materials, student data, or brand assets. The scope notice is not a substitute for file-by-file authorship/contributor-rights review and appropriate SPDX identification. Premium files remain in the public repository and runtime migration is incomplete. Do not open a PR, merge, rewrite history, remove data, or deploy without separate explicit approval.
 
 ## References
 
