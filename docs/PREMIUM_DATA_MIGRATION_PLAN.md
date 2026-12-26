@@ -100,3 +100,27 @@ The private backup copy is complete and SHA-verified. Runtime data is **not yet 
 On the development branch, the project owner approved a scoped Apache License 2.0 change for eligible original application source code. The root `LICENSE` now contains Apache-2.0; `LICENSE-SCOPE.md` explicitly excludes premium educational content (including `data/`, `jitendra_series_seed.py`, and `miniapp_handbook_series.js`), third-party materials, student records/secrets, and brand assets. README was updated to explain the scope.
 
 This does **not** mean the whole repository has completed a legal/ownership audit. File-by-file contributor rights, SPDX identification, direct/transitive dependency compatibility, and third-party content provenance remain open. Premium files remain in the public repository and the application runtime still reads those public files. The private backup does not retroactively make public copies private. No files containing question-bank content were deleted or modified, no history was rewritten, no PR/merge was created, and no deployment was triggered.
+
+
+## Supabase private-storage adapter — added, not integrated
+
+The linked Supabase project `Horticulture Master Storage` is active and has an existing private bucket named `horticulture-files`. A read-only inspection found that the bucket is currently empty, has a 25 MiB per-object limit, and its MIME allowlist does not yet include `application/json`. No bucket settings or objects were changed during this implementation.
+
+Added on this development branch:
+
+- `supabase_premium_data_provider.py`: server-side, read-only adapter that fetches ICAR JSON objects from the private bucket using the authenticated-object endpoint. It requires `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` only in the server environment, rejects non-HTTPS remote URLs, validates object paths, limits object size, and fails closed on missing required data, malformed JSON, or rejected credentials.
+- `tests/test_supabase_premium_data_provider.py`: seven tests covering successful private-object reads, server-only credential headers, optional override/seed objects, missing required objects, malformed JSON, missing configuration, and path traversal.
+- `scripts/upload_premium_data_to_supabase.py`: validates the ICAR catalog, all referenced papers and the 1,119-question seed bundle, then prints a dry-run upload plan by default. Actual uploads require the explicit `--upload` flag. Existing objects are never overwritten.
+
+The CI workflow now compiles the adapter/uploader and runs the new provider tests in addition to the existing integrity and full unittest suites. Local isolated tests for the new adapter passed (7 tests); the updated GitHub Actions run must complete before CI is considered verified.
+
+### Not yet migrated / important boundaries
+
+- The new Supabase adapter is **not wired into `bot.py`**. Production and development runtime loaders still use the existing local repository files.
+- No premium files have been uploaded to Supabase. The bucket is empty.
+- Before uploading JSON, the bucket's MIME allowlist must be updated to include `application/json`; this has not been changed.
+- The uploader covers the ICAR catalog/papers, matching overrides and ICAR seed JSON only. The Jitendra compressed seed module still requires a separate data/code separation design. The Handbook Mini App JavaScript is feature/UI code and must be reviewed and separated from any embedded content before moving it.
+- The private service key must never be placed in Mini App JavaScript, public repository files, browser storage, or client-visible responses.
+- No database migration, live bucket setting change, upload, runtime cutover, PR, merge, history rewrite, or production deployment was performed.
+
+The next safe sequence is: resolve the JSON MIME policy; run the uploader in dry-run mode against the verified source tree; upload to the private bucket without overwrite; compare remote object hashes/decoded payloads to the source; then add a non-production-only provider integration test and compatibility checks. Only after those gates pass should a separately approved runtime cutover be considered.
