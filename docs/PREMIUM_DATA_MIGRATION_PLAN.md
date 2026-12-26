@@ -112,7 +112,7 @@ Added on this development branch:
 - `tests/test_supabase_premium_data_provider.py`: seven tests covering successful private-object reads, server-only credential headers, optional override/seed objects, missing required objects, malformed JSON, missing configuration, and path traversal.
 - `scripts/upload_premium_data_to_supabase.py`: validates the ICAR catalog, all referenced papers and the 1,119-question seed bundle, then prints a dry-run upload plan by default. Actual uploads require the explicit `--upload` flag. Existing objects are never overwritten.
 
-The CI workflow now compiles the adapter/uploader and runs the new provider tests in addition to the existing integrity and full unittest suites. Local isolated tests for the new adapter passed (7 tests); the updated GitHub Actions run must complete before CI is considered verified.
+The CI workflow now compiles the adapter/uploader and runs the new provider tests in addition to the existing integrity and full unittest suites. Local isolated tests for the new adapter passed (7 tests). GitHub Actions run #20 completed successfully: compile, existing premium-data integrity tests, the seven private Supabase provider tests, and the complete unittest suite all passed. [Run #20](https://github.com/achaldwivedi2005-oss/Horticulture-master-bot/actions/runs/51913327637).
 
 ### Not yet migrated / important boundaries
 
