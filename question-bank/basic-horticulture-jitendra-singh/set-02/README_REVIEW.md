@@ -1,0 +1,1 @@
+Set 02 review file is prepared locally. Upload will follow in a separate commit after full content transfer.
