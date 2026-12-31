@@ -2257,7 +2257,7 @@ def parse_question(block):
     question_tag_type = "tag" if tag_match else ""
     question_tag = tag_match.group(1).strip() if tag_match else ""
     if tag_match:
-        block = block[:tag_match.start()] + (block[tag_match.start():tag_match.end()].split("tag", 1)[0] if re.search(r"tag", block[tag_match.start():tag_match.end()], re.I) else "") + block[tag_match.end():]
+        block = block[:tag_match.start()] + block[tag_match.end():]
     block = re.sub(r"(?im)^\s*\[(?:direct|matching|assertion\s*[–-]?\s*reason|statement|consider\s+the\s+following\s+(?:statements|pairs))\]\s*", "", block)
     custom_timer = None
     timer_match = TIMER_REGEX.search(block)
