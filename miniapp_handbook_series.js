@@ -26,7 +26,7 @@
   function groupFor(s){const n=groupOf(s);if(n.includes("pomo")||n.includes("fruit"))return"Pomology";if(n.includes("oleri")||n.includes("vegetable"))return"Olericulture";if(n.includes("basic")||n.includes("general"))return"Basic Horticulture";return"";}
   function categoryFor(g){return g==="Pomology"?"Fruit Science":g==="Olericulture"?"Vegetable Science":"General Horticulture";}
   function setNo(s){return Number(s.set_number||s.set||0);}
-  function difficultyFor(g,n){if(g==="Pomology"||g==="Olericulture")return["","Hard","Harder","Very Hard","Very Hard+","Advanced","Advanced+","Expert","Expert+"][n]||"Expert SRF";return["","Hard","Hard","Very Hard","Very Hard","Advanced","Expert"][n]||"Advanced JRF";}
+  function difficultyFor(g,n){if(g==="Pomology"||g==="Olericulture")return["","Hard","Harder","Very Hard","Very Hard+","Advanced","Advanced+","Expert","Expert+"][n]||"Expert";return["","Hard","Hard","Very Hard","Very Hard","Advanced","Expert"][n]||"Advanced";}
   function validateSeries(root){
     const sets=Array.isArray(root)?root:root.sets,errors=[];
     if(!Array.isArray(sets)||sets.length!==23)return{errors:["JSON must contain exactly 23 sets (6 Basic Horticulture, 9 Pomology, 8 Olericulture)."],sets:[]};
