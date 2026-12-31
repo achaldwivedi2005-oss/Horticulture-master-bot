@@ -12577,6 +12577,100 @@ def load_icar_pyq_matching_overrides():
 
 
 _JITENDRA_SERIES_STATIC_CACHE = None
+STATIC_QUESTION_OVERRIDES_PATH = os.path.join(RENDER_DISK_PATH, "hm_static_question_overrides.json")
+STATIC_QUESTION_OVERRIDES_LOCK = Lock()
+STATIC_QUESTION_EDITABLE_FIELDS = (
+    "question", "text", "options", "correct", "explanation", "reference",
+    "book_reference", "page_reference", "reference_pages", "admin_tag",
+    "admin_tag_enabled", "tag", "tag_enabled", "matching_rows", "list1",
+    "list2", "list1_title", "list2_title", "format_family", "sequence_items",
+    "sequence_direction",
+)
+
+def load_static_question_overrides():
+    with STATIC_QUESTION_OVERRIDES_LOCK:
+        try:
+            with open(STATIC_QUESTION_OVERRIDES_PATH, "r", encoding="utf-8") as source_file:
+                data = json.load(source_file)
+            return data if isinstance(data, dict) else {}
+        except FileNotFoundError:
+            return {}
+        except Exception:
+            logger.exception("STATIC_QUESTION_OVERRIDES_READ_FAILED")
+            return {}
+
+def apply_static_question_overrides(test_id, test):
+    overrides = load_static_question_overrides().get(str(test_id), {})
+    if not isinstance(overrides, dict) or not overrides:
+        return test
+    output = copy.deepcopy(test)
+    base_questions = output.get("questions") if isinstance(output.get("questions"), list) else []
+    merged = []
+    for question in base_questions:
+        q = copy.deepcopy(question)
+        qid = str(q.get("question_id") or q.get("id") or q.get("source_question_id") or "")
+        patch = overrides.get(qid, {})
+        if isinstance(patch, dict) and patch.get("__removed") is True:
+            continue
+        if isinstance(patch, dict):
+            for key in STATIC_QUESTION_EDITABLE_FIELDS:
+                if key in patch:
+                    q[key] = copy.deepcopy(patch[key])
+        merged.append(q)
+    for qid, patch in overrides.items():
+        if isinstance(patch, dict) and isinstance(patch.get("__new"), dict):
+            merged.append(copy.deepcopy(patch["__new"]))
+    output["questions"] = merged
+    output["question_count"] = len(merged)
+    return output
+
+def save_static_question_overrides(test_id, source_test, updated_questions):
+    """Persist only changed/new/removed question deltas on the Render disk, not in Supabase."""
+    source_questions = source_test.get("questions") if isinstance(source_test, dict) else []
+    updated_questions = updated_questions if isinstance(updated_questions, list) else []
+    base = {
+        str(q.get("question_id") or q.get("id") or q.get("source_question_id") or ""): q
+        for q in source_questions if isinstance(q, dict)
+    }
+    current = {
+        str(q.get("question_id") or q.get("id") or q.get("source_question_id") or ""): q
+        for q in updated_questions if isinstance(q, dict)
+    }
+    if not all(base) or not all(current):
+        raise ValueError("Every question needs a stable Question ID before it can be saved.")
+    delta = {}
+    for qid, original in base.items():
+        if qid not in current:
+            delta[qid] = {"__removed": True}
+            continue
+        changed = {
+            key: copy.deepcopy(current[qid].get(key))
+            for key in STATIC_QUESTION_EDITABLE_FIELDS
+            if current[qid].get(key) != original.get(key)
+        }
+        if changed:
+            delta[qid] = changed
+    for qid, question in current.items():
+        if qid not in base:
+            delta[qid] = {"__new": copy.deepcopy(question)}
+    with STATIC_QUESTION_OVERRIDES_LOCK:
+        existing = {}
+        try:
+            with open(STATIC_QUESTION_OVERRIDES_PATH, "r", encoding="utf-8") as source_file:
+                value = json.load(source_file)
+            if isinstance(value, dict):
+                existing = value
+        except FileNotFoundError:
+            pass
+        existing[str(test_id)] = delta
+        os.makedirs(os.path.dirname(STATIC_QUESTION_OVERRIDES_PATH), exist_ok=True)
+        temp_path = STATIC_QUESTION_OVERRIDES_PATH + ".tmp"
+        with open(temp_path, "w", encoding="utf-8") as output_file:
+            json.dump(existing, output_file, ensure_ascii=False, separators=(",", ":"))
+            output_file.flush()
+            os.fsync(output_file.fileno())
+        os.replace(temp_path, STATIC_QUESTION_OVERRIDES_PATH)
+    return {"changed": sum(1 for value in delta.values() if not value.get("__removed") and not value.get("__new")), "removed": sum(1 for value in delta.values() if value.get("__removed")), "added": sum(1 for value in delta.values() if value.get("__new"))}
 
 def load_jitendra_series_static_records():
     """Read Basic Horticulture questions from this repository bundle; never seed the database."""
@@ -12589,12 +12683,15 @@ def load_jitendra_series_static_records():
         }
     return _JITENDRA_SERIES_STATIC_CACHE
 
-def load_jitendra_series_static_test(test_id):
+def load_jitendra_series_static_test(test_id, apply_overrides=True):
     key = str(test_id or "").strip()
     if not key.startswith("basic_horticulture_jitendra_singh_2026_set_"):
         return None
     item = load_jitendra_series_static_records().get(key)
-    return copy.deepcopy(item) if item else None
+    if not item:
+        return None
+    copied = copy.deepcopy(item)
+    return apply_static_question_overrides(key, copied) if apply_overrides else copied
 
 
 def load_icar_pyq_catalog():
