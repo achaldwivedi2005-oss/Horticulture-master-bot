@@ -207,7 +207,7 @@ window.renderQuestion=function(){
   '<div class="testrow"><span class="pill">'+(practice?'PRACTICE MODE':'EXAM MODE')+'</span><b id="clock" style="color:var(--gold);font-size:19px">--:--</b></div>'+
   '<div class="hm-series-head"><span class="hm-book-ribbon">✦ ICAR PH.D. JRF/SRF ✦</span><span class="prime-tag">♛ PRIME</span></div>'+
   '<div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div>'+
-  '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+' · QUESTION ID '+E(sourceId)+'</div>'+stem+
+  '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+' · QUESTION ID '+E(sourceId)+'</div>'+(isAdmin&&q.admin_tag_enabled&&q.admin_tag?'<div class="hm-admin-custom-tag">♛ '+E(q.admin_tag)+'</div>':'')+stem+(isAdmin?'<button class="hm-inline-edit" style="margin:10px 0;border:1px solid #f5d47a;background:#49370e;color:#ffe49b;border-radius:10px;padding:9px 14px;font-weight:900;box-shadow:0 0 12px #f5d47a88" onclick="editActiveMockQuestion()">♛ EDIT QUESTION</button>':'')+
   '<p class="sub"><b>Source:</b> '+E(source)+'</p>'+opts+feedback+
   '<div class="testrow" style="margin-top:18px"><button class="btn secondary" onclick="moveQuestion(-1)" '+(current===0?'disabled':'')+'>← Previous</button><button class="btn" onclick="moveQuestion(1)">'+(current===questions.length-1?'Review':'Next →')+'</button></div>'+
   '<div class="section"><div class="sectionhead"><h2>Question Palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map((x,i)=>'<button class="pal '+(answers[String(x.id??i)]!==undefined?'done ':'')+(i===current?'current':'')+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>').join("")+'</div></div>'+
