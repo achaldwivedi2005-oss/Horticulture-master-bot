@@ -400,6 +400,7 @@ system_data = {
     "feat_channel_force": True,
     "feat_revision_mode": True,
     "feat_ms_word_reports": True,
+    "feat_typing_indicator": True,  # Telegram typing status during live/direct poll questions
     "feat_auto_scheduler": True,
     "feat_broadcast": True,
     "feat_speed_bonus": True,
@@ -6075,12 +6076,42 @@ def get_question_timer(quiz, idx, q):
             pass
     return int(quiz.get("timer", 30))
 
+async def typing_indicator_loop(chat_id, context):
+    """Keep Telegram's transient typing status visible while a quiz question is active."""
+    while True:
+        try:
+            await context.bot.send_chat_action(chat_id=chat_id, action="typing")
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            logger.debug("Typing indicator unavailable for chat %s: %s", chat_id, error)
+        await asyncio.sleep(4)
+
+
+def start_quiz_typing_indicator(session, context):
+    """Start one transient typing-status task for the current question."""
+    stop_quiz_typing_indicator(session)
+    if not system_data.get("feat_typing_indicator", True):
+        return
+    session["typing_task"] = asyncio.create_task(
+        typing_indicator_loop(session["chat_id"], context)
+    )
+
+
+def stop_quiz_typing_indicator(session):
+    """Cancel the previous question's typing status before the next question."""
+    task = session.pop("typing_task", None)
+    if task and not task.done():
+        task.cancel()
+
+
 async def send_group_question(sid, context):
     """Send next quiz poll safely – length limits, valid options, retries."""
     global needs_save
     session = group_sessions.get(sid)
     if not session or not session.get("running"):
         return
+    stop_quiz_typing_indicator(session)
     questions = session.get("questions") or []
     idx = session.get("index", 0)
     try:
@@ -6169,6 +6200,7 @@ async def send_group_question(sid, context):
                 session["question_start"] = time.time()
                 session.setdefault("sent_msgs", []).append(poll.message_id)
                 session["timer_task"] = asyncio.create_task(group_timer(sid, context, q_timer))
+                start_quiz_typing_indicator(session, context)
                 needs_save = True
                 sent = True
                 # One compact extend-time button under the poll
@@ -6548,6 +6580,7 @@ async def finish_group(sid, context):
     if not session or not session.get("running"):
         return
     session["running"] = False
+    stop_quiz_typing_indicator(session)
     needs_save = True
     question_bank_task = None
     finish_started_at = time.monotonic()
@@ -8342,6 +8375,7 @@ async def send_direct_polls_task(chat_id, quiz_id, context):
     sent_count = 0
     failed_questions = []
     for idx, q in enumerate(questions):
+        stop_quiz_typing_indicator(session)
         if not session["running"]:
             break
         session["question_start"] = time.time()
@@ -8375,6 +8409,7 @@ async def send_direct_polls_task(chat_id, quiz_id, context):
                 active_polls[poll.poll.id] = {"sid": sid, "index": idx}
                 session["sent_msgs"].append(poll.message_id)
                 sent_count += 1
+                start_quiz_typing_indicator(session, context)
                 needs_save = True
                 break
             except RetryAfter as error:
@@ -8395,6 +8430,7 @@ async def send_direct_polls_task(chat_id, quiz_id, context):
         # Telegram flood control is handled above; this steady pacing also
         # prevents long direct-poll batches from overwhelming a group chat.
         await asyncio.sleep(2.5)
+    stop_quiz_typing_indicator(session)
     try:
         completion = f"📋 Direct poll upload finished: {sent_count}/{len(questions)} questions posted."
         if failed_questions:
@@ -10479,6 +10515,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ("feat_extend_time", "Extend time (coins)"),
             ("feat_speed_bonus", "Speed bonus"),
             ("feat_ms_word_reports", "MS Word reports"),
+            ("feat_typing_indicator", "Typing indicator (⏳)"),
             ("feat_auto_scheduler", "Auto scheduler"),
             ("feat_broadcast", "Broadcast to groups"),
             ("feat_share_groups", "Share quiz → Groups"),
