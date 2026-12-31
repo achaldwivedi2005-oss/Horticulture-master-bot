@@ -20,6 +20,8 @@
   `;
   if (!document.getElementById("hmHandbookStyles")) { const st=document.createElement("style");st.id="hmHandbookStyles";st.textContent=BADGE_CSS;document.head.appendChild(st); }
   const safe=(v)=>typeof esc==="function"?esc(String(v??"")):String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  // Backward-compatible escape helper used by the series renderer.
+  const E=safe;
   const groupOf=(s)=>String(s.series_group||s.subject||s.group||"").toLowerCase();
   function groupFor(s){const n=groupOf(s);if(n.includes("pomo")||n.includes("fruit"))return"Pomology";if(n.includes("oleri")||n.includes("vegetable"))return"Olericulture";if(n.includes("basic")||n.includes("general"))return"Basic Horticulture";return"";}
   function categoryFor(g){return g==="Pomology"?"Fruit Science":g==="Olericulture"?"Vegetable Science":"General Horticulture";}
