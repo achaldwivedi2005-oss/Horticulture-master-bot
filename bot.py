@@ -15618,10 +15618,19 @@ createEffects();loadHome();
                 row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
                 now=int(time.time())
                 is_static_icar_pyq = False
-                if row and not test_id.startswith("basic_horticulture_jitendra_singh_2026_set_"):
-                    if row["status"] not in ("published","active"):
-                        self._json(404,{"error":"test_unavailable"}); return
-                    test=json.loads(row["data"])
+                if row:
+                    if test_id.startswith("basic_horticulture_jitendra_singh_2026_set_"):
+                        try:
+                            test=load_jitendra_series_static_test(test_id)
+                        except Exception:
+                            logger.exception("JITENDRA_STATIC_LOAD_FAILED: %s",test_id)
+                            self._json(500,{"error":"static_question_bank_unavailable"}); return
+                        if not test:
+                            self._json(404,{"error":"test_unavailable"}); return
+                    else:
+                        if row["status"] not in ("published","active"):
+                            self._json(404,{"error":"test_unavailable"}); return
+                        test=json.loads(row["data"])
                 else:
                     try:
                         test=load_icar_pyq_static_test(test_id) or load_jitendra_series_static_test(test_id)
