@@ -510,3 +510,36 @@ Explanation: Each litchi belt favors adapted cultivars."""
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuestionStudioMetadataImportTests(unittest.TestCase):
+    def test_tag_after_reference_is_saved_as_question_tag(self):
+        raw = """Q1. Which statement about guava is correct?
+A. Guava is a berry
+B. Guava is a drupe
+C. Guava is a pome
+D. Guava is a capsule
+Answer: A
+Reference: Horticulture Handbook, page 42 | Tag: V. Imp.
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(q["reference"], "Horticulture Handbook, page 42")
+        self.assertEqual(q["tag"], "V. Imp.")
+        self.assertEqual(q["admin_tag"], "V. Imp.")
+        self.assertTrue(q["admin_tag_enabled"])
+
+    def test_tag_on_own_line_is_saved_and_question_type_heading_is_ignored(self):
+        raw = """Q1. Which is a climacteric fruit?
+1. (Questions direct)
+A. Mango
+B. Grape
+C. Citrus
+D. Litchi
+Answer: A
+Reference: Standard Horticulture
+Tag: Prediction JRF/SRF
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(q["question"], "Which is a climacteric fruit?")
+        self.assertEqual(q["tag"], "Prediction JRF/SRF")
+        self.assertNotIn("Questions direct", q["question"])
