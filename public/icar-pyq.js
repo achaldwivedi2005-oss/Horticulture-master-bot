@@ -158,7 +158,7 @@ window.configureIcarPyqTest=function(testId){
  window.hmIcarPyqSelectedTestId=testId;
  setPage('<button class="back" onclick="showIcarPyqFolder()">← Previous Year Papers</button>'+
   '<div class="hm-series-head"><span class="hm-book-ribbon">✦ HORTICULTURE MASTER ✦</span><span class="prime-tag">♛ PRIME</span></div>'+
-  '<h2>'+E(t.title)+'</h2><p class="muted">120 original questions · Source Question IDs retained · +4 / −1 marking</p>'+
+  '<h2>'+E((t.subject||"Horticulture")+" · "+(t.year||"Previous Year Paper"))+'</h2><p class="muted">120 original questions · Source Question IDs retained · +4 / −1 marking</p>'+
   '<div class="panel"><h3>Choose Test Mode</h3>'+
    '<label class="testrow"><span><b>Exam Mode</b><small class="muted">No answers are shown while attempting. Answer key and review appear after submission.</small></span><input type="radio" name="icarMode" value="exam" checked></label>'+
    '<label class="testrow"><span><b>Practice Mode</b><small class="muted">See the answer and source reference immediately after each response.</small></span><input type="radio" name="icarMode" value="practice"></label></div>'+
