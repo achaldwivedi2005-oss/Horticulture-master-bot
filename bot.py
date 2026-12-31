@@ -2250,11 +2250,15 @@ def parse_question(block):
     image_tokens = re.findall(r"\[\[HMP_IMAGE_(\d+)\]\]", block)
     if image_tokens:
         block = re.sub(r"\[\[HMP_IMAGE_\d+\]\]", "", block)
-    tag_match = re.search(r"(?im)^\s*(tag|exam|year|book|chapter)\s*:\s*(.+?)\s*$", block)
-    question_tag_type = tag_match.group(1).strip().lower() if tag_match else ""
-    question_tag = tag_match.group(2).strip() if tag_match else ""
+    # Tags may be printed at the end of the question heading (e.g. "Q1. [Direct] Tag: V. Imp.")
+    # or on a separate line. Extract the tag value, but never treat labels such as [Direct]
+    # or [Matching] as question text or as the custom tag itself.
+    tag_match = re.search(r"(?im)(?:^|[ \t])tag\s*:\s*([^\r\n]+)", block)
+    question_tag_type = "tag" if tag_match else ""
+    question_tag = tag_match.group(1).strip() if tag_match else ""
     if tag_match:
-        block = block[:tag_match.start()] + block[tag_match.end():]
+        block = block[:tag_match.start()] + (block[tag_match.start():tag_match.end()].split("tag", 1)[0] if re.search(r"tag", block[tag_match.start():tag_match.end()], re.I) else "") + block[tag_match.end():]
+    block = re.sub(r"(?im)^\s*\[(?:direct|matching|assertion\s*[–-]?\s*reason|statement|consider\s+the\s+following\s+(?:statements|pairs))\]\s*", "", block)
     custom_timer = None
     timer_match = TIMER_REGEX.search(block)
     if timer_match:
