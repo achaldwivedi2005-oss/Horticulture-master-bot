@@ -15018,10 +15018,18 @@ createEffects();loadHome();
             if fmt not in ("pdf","word") or not BOT_TOKEN: self._json(400,{"error":"export_unavailable"}); return
             title="Question Bank"; questions=[]; data={}
             if test_id:
-                with self._db() as db:
-                    row=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
-                if not row: self._json(404,{"error":"test_not_found"}); return
-                data=json.loads(row["data"] or "{}"); title=str(data.get("title") or "Test Series"); questions=data.get("questions",[])
+                static_test=None
+                if test_id.startswith("basic_horticulture_jitendra_singh_2026_set_"):
+                    static_test=load_jitendra_series_static_test(test_id)
+                elif test_id.startswith("icar_phd_jrf_srf__"):
+                    static_test=load_icar_pyq_static_test(test_id)
+                if static_test:
+                    data=static_test; title=str(data.get("title") or "Test Series"); questions=data.get("questions",[])
+                else:
+                    with self._db() as db:
+                        row=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
+                    if not row: self._json(404,{"error":"test_not_found"}); return
+                    data=json.loads(row["data"] or "{}"); title=str(data.get("title") or "Test Series"); questions=data.get("questions",[])
             elif topic:
                 with self._db() as db:
                     rows=db.execute("SELECT question_json FROM practice_questions WHERE topic=? AND question_type='mcq' ORDER BY created_at ASC",(topic,)).fetchall()
@@ -15204,8 +15212,6 @@ createEffects();loadHome();
                         story.append(KeepTogether(block))
                     SimpleDocTemplate(output,pagesize=A4,title=title).build(story); filename=safe_title+"_Question_Bank.pdf"; mime="application/pdf"
                 if body.get("download_only"):
-                    if fmt != "word":
-                        self._json(400,{"error":"docx_download_only"}); return
                     payload=output.getvalue()
                     self.send_response(200)
                     self.send_header("Content-Type",mime)
