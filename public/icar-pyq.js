@@ -222,6 +222,7 @@ window.renderQuestion=function(){
   '<div class="section"><div class="sectionhead"><h2>Question Palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map((x,i)=>'<button class="pal '+(answers[String(x.id??i)]!==undefined?'done ':'')+(i===current?'current':'')+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>').join("")+'</div></div>'+
   '<button class="btn" style="width:100%" onclick="submitTest(true)">Submit Test</button>');
 
+};
 const priorChoose=window.chooseAnswer;
 window.chooseAnswer=async function(i,a){
  if(!String(window.hmCurrentTestId||"").startsWith("icar_phd_jrf_srf__"))return priorChoose(i,a);
