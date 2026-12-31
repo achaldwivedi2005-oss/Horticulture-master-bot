@@ -64,7 +64,7 @@ from question_studio import (
     build_generation_prompt, validate_generated_questions, is_duplicate, normalize_sequence_question,
     BulkQuestionEditError, prepare_bulk_question_updates, normalize_practice_question_for_import,
 )
-from jitendra_series_seed import seed_jitendra_series
+from jitendra_series_seed import load_jitendra_series_records
 from live_quiz_reporting import (
     append_compact_question_bank,
     build_live_quiz_ranking,
@@ -12576,6 +12576,27 @@ def load_icar_pyq_matching_overrides():
     return _ICAR_PYQ_MATCHING_OVERRIDES_CACHE
 
 
+_JITENDRA_SERIES_STATIC_CACHE = None
+
+def load_jitendra_series_static_records():
+    """Read Basic Horticulture questions from this repository bundle; never seed the database."""
+    global _JITENDRA_SERIES_STATIC_CACHE
+    if _JITENDRA_SERIES_STATIC_CACHE is None:
+        records = load_jitendra_series_records()
+        _JITENDRA_SERIES_STATIC_CACHE = {
+            str(item["test_id"]): {"test_id": str(item["test_id"]), "status": "published", **copy.deepcopy(item["data"])}
+            for item in records
+        }
+    return _JITENDRA_SERIES_STATIC_CACHE
+
+def load_jitendra_series_static_test(test_id):
+    key = str(test_id or "").strip()
+    if not key.startswith("basic_horticulture_jitendra_singh_2026_set_"):
+        return None
+    item = load_jitendra_series_static_records().get(key)
+    return copy.deepcopy(item) if item else None
+
+
 def load_icar_pyq_catalog():
     global _ICAR_PYQ_CATALOG_CACHE
     if _ICAR_PYQ_CATALOG_CACHE is None:
@@ -15368,13 +15389,13 @@ createEffects();loadHome();
                     test=json.loads(row["data"])
                 else:
                     try:
-                        test=load_icar_pyq_static_test(test_id)
+                        test=load_icar_pyq_static_test(test_id) or load_jitendra_series_static_test(test_id)
                     except Exception:
-                        logger.exception("ICAR_PYQ_STATIC_LOAD_FAILED: %s",test_id)
-                        self._json(500,{"error":"icar_pyq_unavailable"}); return
+                        logger.exception("STATIC_QUESTION_BANK_LOAD_FAILED: %s",test_id)
+                        self._json(500,{"error":"static_question_bank_unavailable"}); return
                     if not test:
                         self._json(404,{"error":"test_unavailable"}); return
-                    is_static_icar_pyq = True
+                    is_static_icar_pyq = str(test_id).startswith("icar_phd_jrf_srf__")
                     now=int(time.time()); scheduled_at=int(test.get("scheduled_open_at") or 0)
                     if scheduled_at>now:
                         open_date=datetime.datetime.fromtimestamp(scheduled_at,datetime.timezone.utc).strftime("%d %b %Y %H:%M UTC")
@@ -15446,7 +15467,7 @@ createEffects();loadHome();
                         if testrow:
                             live_questions=json.loads(testrow["data"]).get("questions",[])
                         else:
-                            static_test=load_icar_pyq_static_test(row["test_id"])
+                            static_test=load_icar_pyq_static_test(row["test_id"]) or load_jitendra_series_static_test(row["test_id"])
                             live_questions=(static_test or {}).get("questions",[])
                         selected_ids=set(str(x) for x in settings.get("question_ids",[]))
                         valid_ids={str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i):q for i,q in enumerate(live_questions)}
@@ -15470,7 +15491,7 @@ createEffects();loadHome();
                 if testrow:
                     test=json.loads(testrow["data"])
                 else:
-                    test=load_icar_pyq_static_test(row["test_id"])
+                    test=load_icar_pyq_static_test(row["test_id"]) or load_jitendra_series_static_test(row["test_id"])
                     if not test:
                         self._json(404,{"error":"test_unavailable"}); return
                 all_qs=test.get("questions",[])
@@ -15681,10 +15702,11 @@ def main():
             raise
         logger.info("STARTUP: database loaded; preparing bot")
         try:
-            seed_result = seed_jitendra_series(connect_database)
-            logger.info("JITENDRA_SERIES_SEED: %s", seed_result)
+            jitendra_source = load_jitendra_series_records()
+            logger.info("JITENDRA_SERIES_SOURCE_READY: sets=%s questions=%s storage=repository_only",
+                        len(jitendra_source), sum(len((x.get("data") or {}).get("questions", [])) for x in jitendra_source))
         except Exception:
-            logger.exception("JITENDRA_SERIES_SEED_FAILED: existing bot data was left intact")
+            logger.exception("JITENDRA_SERIES_SOURCE_INVALID: bundled repository data will not be served")
         ai_assistant_settings()
         seed_bundled_branding_assets()
         if needs_save:
