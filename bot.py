@@ -14921,8 +14921,8 @@ createEffects();loadHome();
             data.update({"title":title,"questions":questions,"duration_minutes":duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
             if kind=="test_series": data["access_tier_admin_set"]=True
             data["marking"]={"correct":float(marking.get("correct",data.get("marking",{}).get("correct",4))),"incorrect":max(0,float(marking.get("incorrect",data.get("marking",{}).get("incorrect",1))))}
-            for meta_key in ("series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
-                if meta_key in body: data[meta_key]=body.get(meta_key)
+            for meta_key in ("series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series","heading","subheading"):
+                if meta_key in body: data[meta_key]=str(body.get(meta_key) or "").strip()[:160] if meta_key in ("heading","subheading") else body.get(meta_key)
             data["question_count"]=len(questions)
             with self._db() as db:
                 if path.endswith("/update"):
