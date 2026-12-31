@@ -222,7 +222,7 @@ window.configureHandbookTest=function(id){
  const m=t.marking||{};
  setPage('<button class="back" onclick="showTests(&quot;test_series&quot;)">← Test Series</button>'+
  '<div class="hm-series-head"><span class="hm-book-ribbon">✦ HANDBOOK OF HORTICULTURE ✦</span><span class="pill">'+E(t.series_group)+' · SET '+E(t.set_number)+'</span></div>'+
- '<h2>'+E(t.title)+'</h2><p class="muted">Choose a mode, question count, time limit and marking scheme.</p>'+
+ '<h2>'+E((t.series_group||"Horticulture")+" · Set "+(t.set_number||""))+'</h2><p class="muted">Choose a mode, question count, time limit and marking scheme.</p>'+
  '<div class="panel"><h3>Test mode</h3><label class="testrow"><span><b>Exam Mode</b><small class="muted">No answers appear while attempting. The full answer key and references appear only after all selected questions are submitted.</small></span><input type="radio" name="hm_mode" value="exam" checked onchange="updateHandbookModeNote()"></label>'+
  '<label class="testrow"><span><b>Practice Mode</b><small class="muted">The correct answer, explanation and reference appear immediately after each response.</small></span><input type="radio" name="hm_mode" value="practice" onchange="updateHandbookModeNote()"></label><div id="hmModeNote" class="hm-mode-note" role="status" aria-live="polite">EXAM MODE selected — the complete answer key is revealed only after all selected questions are submitted.</div></div>'+
  '<div class="panel"><h3>Number of questions</h3><select id="hmQuestionCount" class="field"><option value="60">All 60 questions</option><option value="30">30 questions · Random selection</option></select>'+
