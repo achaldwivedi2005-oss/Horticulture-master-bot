@@ -12659,6 +12659,9 @@ def apply_static_question_overrides(test_id, test):
     if not isinstance(overrides, dict) or not overrides:
         return test
     output = copy.deepcopy(test)
+    set_marker=overrides.get("__set__",{})
+    if isinstance(set_marker,dict) and set_marker.get("__deleted") is True:
+        output["_admin_deleted"]=True
     base_questions = output.get("questions") if isinstance(output.get("questions"), list) else []
     merged = []
     for question in base_questions:
@@ -12747,15 +12750,45 @@ def save_static_question_overrides(test_id, source_test, updated_questions):
         "backup": "github",
     }
 
+def save_static_question_set_deletion(test_id):
+    """Persist a delete tombstone for a repository-backed static set in the Bot data branch."""
+    if not (os.getenv("HM_GITHUB_TOKEN") or "").strip():
+        raise RuntimeError("Persistent backup is not configured. Add HM_GITHUB_TOKEN to Render before deleting repository-backed sets.")
+    existing=load_static_question_overrides()
+    existing[str(test_id)]={"__set__":{"__deleted":True}}
+    serialized=json.dumps(existing,ensure_ascii=False,separators=(",",":"))
+    with STATIC_QUESTION_OVERRIDES_LOCK:
+        sha=str(_STATIC_QUESTION_GITHUB_CACHE.get("sha") or "")
+        if not sha:
+            remote=_github_question_data_request("GET")
+            sha=str(remote.get("sha") or "")
+        payload={"message":"Delete static question set "+str(test_id),
+                 "content":base64.b64encode(serialized.encode("utf-8")).decode("ascii"),
+                 "branch":STATIC_QUESTION_GITHUB_BRANCH,"sha":sha}
+        updated=_github_question_data_request("PUT",payload)
+        _STATIC_QUESTION_GITHUB_CACHE.update({"data":existing,"sha":str((updated.get("content") or {}).get("sha") or sha),"loaded_at":time.monotonic()})
+        try:
+            os.makedirs(os.path.dirname(STATIC_QUESTION_OVERRIDES_PATH),exist_ok=True)
+            temp_path=STATIC_QUESTION_OVERRIDES_PATH+".tmp"
+            with open(temp_path,"w",encoding="utf-8") as output_file:
+                output_file.write(serialized);output_file.flush();os.fsync(output_file.fileno())
+            os.replace(temp_path,STATIC_QUESTION_OVERRIDES_PATH)
+        except Exception:
+            logger.warning("STATIC_QUESTION_SET_DELETE_LOCAL_MIRROR_FAILED",exc_info=True)
+    return True
+
+
 def load_jitendra_series_static_records():
     """Read Basic Horticulture questions from this repository bundle; never seed the database."""
     global _JITENDRA_SERIES_STATIC_CACHE
     if _JITENDRA_SERIES_STATIC_CACHE is None:
         records = load_jitendra_series_records()
-        _JITENDRA_SERIES_STATIC_CACHE = {
-            str(item["test_id"]): {"test_id": str(item["test_id"]), "status": "published", **copy.deepcopy(item["data"])}
-            for item in records
-        }
+        _JITENDRA_SERIES_STATIC_CACHE = {}
+        for item in records:
+            key=str(item["test_id"])
+            static={"test_id":key,"status":"published",**copy.deepcopy(item["data"])}
+            if not apply_static_question_overrides(key,static).get("_admin_deleted"):
+                _JITENDRA_SERIES_STATIC_CACHE[key]=static
     return _JITENDRA_SERIES_STATIC_CACHE
 
 def load_jitendra_series_static_test(test_id, apply_overrides=True):
@@ -12777,6 +12810,8 @@ def load_icar_pyq_catalog():
             catalog = json.load(source_file)
         if not isinstance(catalog, dict) or not isinstance(catalog.get("tests"), list):
             raise ValueError("Invalid ICAR Ph.D. JRF/SRF catalog")
+        deleted=load_static_question_overrides()
+        catalog["tests"]=[entry for entry in catalog["tests"] if not (isinstance(deleted.get(str(entry.get("test_id"))),dict) and deleted[str(entry.get("test_id"))].get("__set__",{}).get("__deleted") is True)]
         _ICAR_PYQ_CATALOG_CACHE = catalog
     return _ICAR_PYQ_CATALOG_CACHE
 
@@ -14709,7 +14744,15 @@ createEffects();loadHome();
                 self._json(400,{"error":"invalid_question_set_id"}); return
             if kind=="test":
                 if identifier.startswith(("basic_horticulture_jitendra_singh_2026_set_","icar_phd_jrf_srf__")):
-                    self._json(409,{"error":"static_set_delete_not_supported","message":"Repository-backed static sets cannot be deleted through the database endpoint."}); return
+                    try:
+                        save_static_question_set_deletion(identifier)
+                        global _JITENDRA_SERIES_STATIC_CACHE, _ICAR_PYQ_CATALOG_CACHE
+                        _JITENDRA_SERIES_STATIC_CACHE=None
+                        _ICAR_PYQ_CATALOG_CACHE=None
+                        _ICAR_PYQ_TEST_CACHE.pop(identifier,None)
+                        self._json(200,{"deleted":True,"kind":"test","id":identifier,"storage":"github_question_data_branch"}); return
+                    except Exception as exc:
+                        self._json(400,{"error":"static_set_delete_failed","message":str(exc)[:180]}); return
                 with self._db() as db:
                     row=db.execute("SELECT test_id FROM mock_tests WHERE test_id=?",(identifier,)).fetchone()
                     if not row: self._json(404,{"error":"test_set_not_found"}); return
