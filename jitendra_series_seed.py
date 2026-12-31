@@ -141,7 +141,7 @@ def _load_records():
             "series_order": 1000 + set_number,
             "set_number": set_number,
             "difficulty_label": str(source.get("difficulty_label") or ""),
-            "exam_level": str(source.get("exam_level") or "CUET / ICAR JRF / SRF / NET"),
+            "exam_level": "Advanced Horticulture",
             "access_tier": "premium",
             "series_badge": BRAND_TAG,
             "brand_tag": BRAND_TAG,
