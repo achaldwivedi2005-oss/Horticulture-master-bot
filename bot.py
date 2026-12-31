@@ -13368,7 +13368,7 @@ createEffects();loadHome();
             page_bytes = page.encode("utf-8")
             self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0"); self.send_header("Pragma", "no-cache"); self.send_header("Expires", "0"); self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https:; font-src 'self' data: https:"); self.send_header("Content-Length", str(len(page_bytes))); self.end_headers(); self.wfile.write(page_bytes)
             return
-        if path in ("/assets/miniapp_leaf_crown.png", "/assets/chess.js", "/assets/handbook-series.js", "/assets/icar-pyq.js"):
+        if path in ("/assets/miniapp_leaf_crown.png", "/assets/hm_admin_crown.png", "/assets/chess.js", "/assets/handbook-series.js", "/assets/icar-pyq.js"):
             asset_name = path.rsplit("/", 1)[-1]
             asset_filename = (
                 "miniapp_chess.js" if asset_name == "chess.js"
@@ -13379,9 +13379,13 @@ createEffects();loadHome();
             if asset_name == "icar-pyq.js":
                 asset_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "public", "icar-pyq.js")
             try:
-                if asset_name == "miniapp_leaf_crown.png":
-                    encoded_logo_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_leaf_crown.b64")
-                    with open(encoded_logo_path, "r", encoding="ascii") as asset_file:
+                if asset_name in ("miniapp_leaf_crown.png", "hm_admin_crown.png"):
+                    encoded_asset_name = (
+                        "miniapp_leaf_crown.b64" if asset_name == "miniapp_leaf_crown.png"
+                        else "hm_admin_crown_48.png.b64"
+                    )
+                    encoded_asset_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), encoded_asset_name)
+                    with open(encoded_asset_path, "r", encoding="ascii") as asset_file:
                         asset_bytes = base64.b64decode(asset_file.read())
                 else:
                     with open(asset_path, "rb") as asset_file:
