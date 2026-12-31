@@ -15168,11 +15168,13 @@ createEffects();loadHome();
                         if not question or not isinstance(options,list) or len(options)<2 or not isinstance(correct,int) or isinstance(correct,bool) or not 0<=correct<len(options):
                             self._json(400,{"error":"invalid_question_edit","message":"Question, at least two options and one valid answer are required."}); return
                         q.update({"question":question,"options":[str(x).strip() for x in options],"correct":correct,"explanation":str(body.get("explanation","")).strip()[:8000]})
-                    for key in ("source_question_id","book_tag","book_author","book_edition","chapter_tag","source_tag","tag","tag_enabled","admin_tag","admin_tag_enabled","reference","book_reference","page_reference","source_reference"):
+                    for key in ("source_question_id","book_tag","book_author","book_edition","chapter_tag","source_tag","tag","tag_enabled","admin_tag","reference","book_reference","page_reference","source_reference"):
                         if key in body:
                             value=str(body.get(key) or "").strip()[:300]
                             if value: q[key]=value
                             else: q.pop(key,None)
+                    if "admin_tag_enabled" in body:
+                        q["admin_tag_enabled"] = bool(body.get("admin_tag_enabled")) and bool(str(q.get("admin_tag") or "").strip())
                     q.pop("answer_missing",None)
                     cur=db.execute("UPDATE practice_questions SET question_json=? WHERE question_id=?",(json.dumps(q,ensure_ascii=False),qid))
                     self._json(200,{"updated":cur.rowcount,"question_id":qid,"question_type":saved_type}); return
