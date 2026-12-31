@@ -368,6 +368,20 @@ function hmAdminBankCategories(set){
  }
  return found;
 }
+
+function hmAdminUiState(){try{return JSON.parse(localStorage.getItem("hm_admin_folder_ui")||"{}")}catch(e){return {}}}
+function hmAdminSaveUiState(s){localStorage.setItem("hm_admin_folder_ui",JSON.stringify(s))}
+function hmAdminToggleHidden(key){const s=hmAdminUiState();s.hidden=Array.isArray(s.hidden)?s.hidden:[];s.hidden=s.hidden.includes(key)?s.hidden.filter(x=>x!==key):s.hidden.concat(key);hmAdminSaveUiState(s);renderTestAdminFolders()}
+function hmAdminMoveCategory(key,delta){const s=hmAdminUiState(),base=["mini_quiz","mock_test","test_series","pyq"],order=Array.isArray(s.categoryOrder)?s.categoryOrder.filter(x=>base.includes(x)):base.slice();base.forEach(x=>{if(!order.includes(x))order.push(x)});const i=order.indexOf(key),j=i+delta;if(j<0||j>=order.length)return;[order[i],order[j]]=[order[j],order[i]];s.categoryOrder=order;hmAdminSaveUiState(s);renderTestAdminFolders()}
+function hmAdminShowHidden(){const s=hmAdminUiState();s.showHidden=!s.showHidden;hmAdminSaveUiState(s);renderTestAdminFolders()}
+function hmAdminApplyFolderControls(){
+ const root=document.getElementById("testadminlist");if(!root)return;const s=hmAdminUiState(),hidden=Array.isArray(s.hidden)?s.hidden:[];
+ const toolbar=document.createElement("div");toolbar.className="hm-test-admin-actions";const show=document.createElement("button");show.className="btn secondary";show.textContent=s.showHidden?"Hide hidden items":"Show hidden items";show.onclick=hmAdminShowHidden;toolbar.appendChild(show);root.prepend(toolbar);
+ root.querySelectorAll(".hm-test-admin-category").forEach(node=>{const key=node.dataset.hmCategory;if(!key)return;if(hidden.includes("category:"+key)&&!s.showHidden)node.hidden=true;const actions=document.createElement("div");actions.className="hm-test-admin-actions";actions.style.margin="8px";[["↑ Move",-1],["↓ Move",1],["Hide / Show",0]].forEach(([label,delta])=>{const b=document.createElement("button");b.className="btn secondary";b.textContent=label;b.onclick=()=>delta?hmAdminMoveCategory(key,delta):hmAdminToggleHidden("category:"+key);actions.appendChild(b)});node.insertBefore(actions,node.children[1]||null)});
+ root.querySelectorAll(".hm-test-admin-subfolder").forEach(node=>{const key=node.dataset.hmFolder;if(!key)return;if(hidden.includes("folder:"+key)&&!s.showHidden)node.hidden=true;const b=document.createElement("button");b.className="btn secondary";b.style.width="100%";b.textContent="Hide / Show Folder";b.onclick=()=>hmAdminToggleHidden("folder:"+key);node.querySelector(".hm-test-admin-subfolder-body")?.prepend(b)});
+ root.querySelectorAll(".hm-test-admin-card").forEach(node=>{const key=node.dataset.hmItem;if(!key)return;const isHidden=hidden.includes("item:"+key);if(isHidden&&!s.showHidden)node.hidden=true;const b=document.createElement("button");b.className="btn secondary";b.textContent=isHidden?"Show Set":"Hide Set";b.onclick=()=>hmAdminToggleHidden("item:"+key);node.querySelector(".hm-test-admin-actions")?.appendChild(b)});
+ const order=Array.isArray(s.categoryOrder)?s.categoryOrder:[];if(order.length){const nodes=Array.from(root.querySelectorAll(".hm-test-admin-category"));nodes.sort((a,b)=>order.indexOf(a.dataset.hmCategory)-order.indexOf(b.dataset.hmCategory));nodes.forEach(n=>root.appendChild(n))}
+}
 function hmAdminRenderItem(item,query){
  let hits=hmAdminQuestionHits(item,query),matched=hits.length;
  let meta=item.kind==="test"?(Number(item.data.questions_count||item.data.questions?.length||0)+" questions · "+esc(item.data.test_type==="test_series"?"Test Series":"Mock Test")+" · "+esc(categoryLabel(item.data.series_category||"General Horticulture"))+" · "+esc(item.data.status||"draft")):
@@ -380,7 +394,7 @@ function hmAdminRenderItem(item,query){
   item.kind==="bank"?
   '<button class="btn" data-topic="'+esc(item.data.topic)+'" onclick="hmOpenPracticeSet(this.dataset.topic)">Edit Questions</button><button class="btn secondary" data-topic="'+esc(item.data.topic)+'" onclick="exportPracticeSet(this.dataset.topic,\'word\')">MS Word</button><button class="btn secondary" data-topic="'+esc(item.data.topic)+'" onclick="exportPracticeSet(this.dataset.topic,\'pdf\')">PDF</button><button class="btn secondary" data-topic="'+esc(item.data.topic)+'" onclick="downloadPracticeSet(this.dataset.topic,\'word\')">Download Word</button><button class="btn secondary" data-topic="'+esc(item.data.topic)+'" onclick="downloadPracticeSet(this.dataset.topic,\'pdf\')">Download PDF</button><button class="btn secondary" data-topic="'+esc(item.data.topic)+'" onclick="hmDeleteQuestionSet(\'bank\',this.dataset.topic)">Delete Set</button>':
   '<button class="btn" data-id="'+esc(item.data.id)+'" onclick="hmOpenMyQuiz(this.dataset.id)">Edit Questions / Settings</button><button class="btn secondary" data-id="'+esc(item.data.id)+'" onclick="hmDeleteQuestionSet(\'quiz\',this.dataset.id)">Delete Quiz</button>';
- return '<article class="hm-test-admin-card"><div><div class="hm-test-admin-card-title">'+title+'</div><div class="hm-test-admin-card-meta">'+meta+'</div>'+matchHtml+'</div><div class="hm-test-admin-actions">'+actions+'</div></article>';
+ return '<article class="hm-test-admin-card" data-hm-item="'+esc(item.kind+":"+String(item.kind==="test"?item.data.id:item.kind==="bank"?item.data.topic:item.data.id))+'"><div><div class="hm-test-admin-card-title">'+title+'</div><div class="hm-test-admin-card-meta">'+meta+'</div>'+matchHtml+'</div><div class="hm-test-admin-actions">'+actions+'</div></article>';
 }
 async function hmDeleteQuestionSet(kind,id){
  if(!isAdmin)return;
@@ -410,10 +424,10 @@ function renderTestAdminFolders(){
   let entries=grouped[key].filter(item=>hmAdminItemMatches(item,query)),subjects={};
   entries.forEach(item=>{let s=String(item.subject||"Uncategorized").trim()||"Uncategorized";(subjects[s]||(subjects[s]=[])).push(item)});
   let categoryCount=entries.length,questions=entries.reduce((n,item)=>n+(item.kind==="test"?Number(item.data.questions_count||item.data.questions?.length||0):item.kind==="bank"?(item.data.questions||[]).length:Number(item.data.questions||0)),0);
-  let body=Object.keys(subjects).sort((a,b)=>a.localeCompare(b)).map(subject=>'<details class="hm-test-admin-subfolder"'+(query?" open":"")+'><summary><span class="hm-folder-icon">📁</span><span class="hm-test-admin-folder-name">'+esc(subject)+'</span><span class="hm-test-admin-count">'+subjects[subject].length+' sets</span><span class="hm-chevron">⌄</span></summary><div class="hm-test-admin-subfolder-body">'+subjects[subject].map(item=>hmAdminRenderItem(item,query)).join("")+'</div></details>').join("");
-  return '<details class="hm-test-admin-category"'+(query?" open":"")+'><summary><span class="hm-folder-icon">📂</span><span class="hm-test-admin-folder-name">'+label+'</span><span class="hm-test-admin-count">'+categoryCount+' sets · '+questions+' questions</span><span class="hm-chevron">⌄</span></summary><div class="hm-test-admin-folder-body">'+(body||'<div class="hm-test-admin-empty">'+(query?"No matching questions in this folder.":"No sets in this folder yet.")+'</div>')+'</div></details>';
+  let body=Object.keys(subjects).sort((a,b)=>a.localeCompare(b)).map(subject=>'<details class="hm-test-admin-subfolder" data-hm-folder="'+esc(key+":"+subject)+'"'+(query?" open":"")+'><summary><span class="hm-folder-icon">📁</span><span class="hm-test-admin-folder-name">'+esc(subject)+'</span><span class="hm-test-admin-count">'+subjects[subject].length+' sets</span><span class="hm-chevron">⌄</span></summary><div class="hm-test-admin-subfolder-body">'+subjects[subject].map(item=>hmAdminRenderItem(item,query)).join("")+'</div></details>').join("");
+  return '<details class="hm-test-admin-category" data-hm-category="'+key+'"'+(query?" open":"")+'><summary><span class="hm-folder-icon">📂</span><span class="hm-test-admin-folder-name">'+label+'</span><span class="hm-test-admin-count">'+categoryCount+' sets · '+questions+' questions</span><span class="hm-chevron">⌄</span></summary><div class="hm-test-admin-folder-body">'+(body||'<div class="hm-test-admin-empty">'+(query?"No matching questions in this folder.":"No sets in this folder yet.")+'</div>')+'</div></details>';
  }).join("");
- el.innerHTML=html||'<div class="hm-empty-folder">No question folders found.</div>';
+ el.innerHTML=html||'<div class="hm-empty-folder">No question folders found.</div>';hmAdminApplyFolderControls();
 }
 function hmOpenPracticeSet(topic){practiceAdminPanel();let field=document.getElementById("hmPracticeSearch");if(field){field.value=topic;filterPracticeSets()}}
 function hmOpenMyQuiz(id){window.hmQuizSearchPreset=id;myQuizAdminPanel()}
