@@ -14399,7 +14399,14 @@ createEffects();loadHome();
                 row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=? AND status='running'",(aid,uid)).fetchone()
                 if not row: self._json(404,{"error":"attempt_unavailable"}); return
                 testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-            test=json.loads(testrow["data"]); stored=json.loads(row["answers_json"] or "{}"); settings=stored.pop("__settings__",{}) if isinstance(stored.get("__settings__"),dict) else {}
+            resume_test_id=str(row["test_id"])
+            if testrow and not resume_test_id.startswith(("basic_horticulture_jitendra_singh_2026_set_","icar_phd_jrf_srf__")):
+                test=json.loads(testrow["data"] or "{}")
+            else:
+                test=load_icar_pyq_static_test(resume_test_id) or load_jitendra_series_static_test(resume_test_id)
+            if not test:
+                self._json(404,{"error":"attempt_question_source_unavailable"}); return
+            stored=json.loads(row["answers_json"] or "{}"); settings=stored.pop("__settings__",{}) if isinstance(stored.get("__settings__"),dict) else {}
             selected_ids=set(str(x) for x in settings.get("question_ids",[]))
             resume_questions=[q for i,q in enumerate(test.get("questions",[])) if not selected_ids or str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i) in selected_ids]
             safe=self._with_question_photo_urls([{k:v for k,v in q.items() if k not in ("correct","answer","answer_key","explanation","book_reference","page_reference","reference_pages","source_title","source_date","source_reference","source_url")} for q in resume_questions], uid)
