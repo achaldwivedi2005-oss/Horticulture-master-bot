@@ -13162,8 +13162,88 @@ function renderGuestDemo(){
 
 async function loadHome(){try{let d=await api("/api/dashboard");userName=d.name||"Student";isAdmin=!!d.admin;miniappPrime=!!d.miniapp_prime;window.hmEffects={...(d.effects||{}),snow:true};createEffects();phoneVerified=!!d.phone_verified;phoneMasked=d.phone_masked||"";streak=Number(d.streak||0);userXP=Number(d.xp||0);userPlayed=Number(d.played||0);userPhoto=(tg.initDataUnsafe&&tg.initDataUnsafe.user&&tg.initDataUnsafe.user.photo_url)||"";let av=document.getElementById("avatar");av.classList.toggle("prime",miniappPrime);if(userPhoto)av.innerHTML='<img src="'+esc(userPhoto)+'" alt="'+esc(userName)+'" style="width:100%;height:100%;border-radius:50%;object-fit:cover">';else av.textContent=(userName[0]||"H").toUpperCase();let t=await api("/api/mock/tests?kind=full_mock");tests=t.tests||[];pingPresence();setInterval(pingPresence,30000)}catch(e){userName="Guest";tests=[]}await Promise.all([home(),loadAnnouncements()]);await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));hideSplash()}
 function showPractice(){navActive(1);setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>📚 Horticulture Practice Hub</h2><span class="pill">10-question drills</span></div>'+(isAdmin?'<button class="btn secondary" style="width:100%;margin:8px 0" onclick="practiceAdminPanel()">＋ Upload / Manage Question Bank & PYQs</button>':'')+'<div class="grid"><div class="tile" onclick="showPYQ()"><div class="ico">📜</div><b>Previous Year Questions</b><small>ICAR JRF • SRF • ASRB NET</small></div><div class="tile" onclick="showFlashcards()"><div class="ico">🃏</div><b>Flashcards</b><small>Scientific names, families, varieties</small></div></div><button class="btn secondary" style="width:100%;margin:12px 0" onclick="showHandbookSeries()">📘 Handbook of Horticulture · JRF/SRF 12 Sets</button><div class="sectionhead" style="margin-top:20px"><h2>Topic-wise Mini Quizzes</h2><span class="sub">10 questions each</span></div><div id="topics" class="panel">Loading subjects…</div>');api("/api/practice/topics").then(d=>{let el=document.getElementById("topics");if(!el)return;let a=d.topics||[];if(!a.length){el.innerHTML="<b>Practice questions are being added.</b><p class=muted>Pomology, Olericulture, Floriculture and Post-Harvest Technology will appear here.</p>";return}el.innerHTML=a.map(x=>'<div class="testrow" style="padding:10px 0;border-bottom:1px solid #ffffff15"><div><b>'+esc(x.topic)+'</b><p class="muted">'+x.count+' questions available</p></div>'+(x.is_locked?'<span class="pill">⭐ Prime · Locked</span>':(x.count?'<button class="btn" data-topic="'+esc(x.topic)+'" onclick="startPractice(this.dataset.topic)">Start →</button>':'<span class="pill">Coming Soon</span>'))+'</div>').join("")}).catch(e=>{let el=document.getElementById("topics");if(el)el.textContent=e.message})}
-function startPractice(topic,query="",limit=10){practiceTopic=topic||(query.includes("type=truefalse")?"Horti Rapid Fire":query.includes("type=origin")?"Crop Origin Match":"Previous Year Questions");practiceScore=0;practiceIndex=0;practiceAnswered=false;api("/api/practice/questions?topic="+encodeURIComponent(topic)+query+"&limit="+Math.max(1,Math.min(50,Number(limit)||10))).then(d=>{practiceQs=d.questions||[];if(topic.startsWith("Handbook JRF/SRF · Set "))practiceQs.sort((a,b)=>Number(a.order_index||0)-Number(b.order_index||0));if(!practiceQs.length){alert("This set has not been uploaded yet.");return}renderPractice()}).catch(e=>{if(e.message==="premium_required")showPrimePlans();else alert(e.message)})}
-function renderPractice(){let q=practiceQs[practiceIndex];if(!q)return;setPage('<button class="back" onclick="showPractice()">← Practice Hub</button><div class="sectionhead"><h2>'+esc(practiceTopic)+'</h2><span class="pill">'+(practiceIndex+1)+' / '+practiceQs.length+'</span></div><div class="bar"><i style="width:'+((practiceIndex+1)/practiceQs.length*100)+'%"></i></div><div class="panel" style="'+(q.is_golden?'border:1px solid #d4a72c;box-shadow:0 0 18px #d4a72c55;background:linear-gradient(145deg,#2b230d,#10251b)':'')+'">'+(q.is_golden?'<div style="color:#ffd700;font-weight:900;text-shadow:0 0 9px #ffd70088;margin-bottom:8px">✨ GOLDEN QUESTION ✨</div>':'')+'<div class="sub">QUESTION '+(practiceIndex+1)+'</div>'+(isAdmin&&q.admin_tag_enabled&&q.admin_tag?'<div class="hm-admin-custom-tag"><img src="/assets/hm_admin_crown.png?v=1" alt="">'+esc(q.admin_tag)+'</div>':'')+(isAdmin?'<div class="hm-inline-question-actions"><button class="btn" onclick="editActiveMockQuestion()">✏️ Edit</button><button class="btn secondary" onclick="replaceActiveMockQuestion()">↻ Replace</button><button class="btn secondary" onclick="removeActiveMockQuestion()">Remove</button></div>':'')+(q.photo_url?'<img src="'+esc(q.photo_url)+'" alt="Question image" style="display:block;width:100%;max-height:280px;object-fit:contain;border-radius:13px;margin:10px 0;background:#0a1a12">':'')+renderQuestionStem(q)+''+(q.options||[]).map((o,i)=>'<button class="option" id="pracopt'+i+'" onclick="answerPractice('+i+')">'+String.fromCharCode(65+i)+'. '+esc(o)+'</button>').join("")+'<div id="pracfeedback" class="muted" style="margin-top:12px"></div><button id="pracnext" class="btn" style="width:100%;margin-top:14px" disabled onclick="nextPractice()">'+(practiceIndex===practiceQs.length-1?"Finish drill":"Next question →")+'</button></div>')}
+function startPractice(topic,query="",limit=10){practiceTopic=topic||(query.includes("type=truefalse")?"Horti Rapid Fire":query.includes("type=origin")?"Crop Origin Match":"Previous Year Questions");window.hmPracticeApiTopic=topic;window.hmPracticeQuery=query;window.hmPracticeLimit=Math.max(1,Math.min(50,Number(limit)||10));practiceScore=0;practiceIndex=0;practiceAnswered=false;api("/api/practice/questions?topic="+encodeURIComponent(topic)+query+"&limit="+window.hmPracticeLimit).then(d=>{practiceQs=d.questions||[];if(topic.startsWith("Handbook JRF/SRF · Set "))practiceQs.sort((a,b)=>Number(a.order_index||0)-Number(b.order_index||0));if(!practiceQs.length){alert("This set has not been uploaded yet.");return}renderPractice()}).catch(e=>{if(e.message==="premium_required")showPrimePlans();else alert(e.message)})}
+function renderPractice(){
+ let q=practiceQs[practiceIndex];if(!q)return;
+ let tag=String(q.tag||q.admin_tag||""),tagOn=q.tag_enabled!==undefined?!!q.tag_enabled:!!q.admin_tag_enabled;
+ setPage('<button class="back" onclick="showPractice()">← Practice Hub</button><div class="sectionhead"><h2>'+esc(practiceTopic)+'</h2><span class="pill">'+(practiceIndex+1)+' / '+practiceQs.length+'</span></div>'+
+  '<div class="bar"><i style="width:'+((practiceIndex+1)/practiceQs.length*100)+'%"></i></div>'+
+  '<div class="panel" style="'+(q.is_golden?'border:1px solid #d4a72c;box-shadow:0 0 18px #d4a72c55;background:linear-gradient(145deg,#2b230d,#10251b)':'')+'">'+
+  (q.is_golden?'<div style="color:#ffd700;font-weight:900;text-shadow:0 0 9px #ffd70088;margin-bottom:8px">✨ GOLDEN QUESTION ✨</div>':'')+
+  '<div class="sub">QUESTION '+(practiceIndex+1)+'</div>'+
+  (isAdmin&&tag&&tagOn?'<div class="hm-admin-custom-tag"><img src="/assets/hm_admin_crown.png?v=1" alt="">'+esc(tag)+'</div>':'')+
+  (q.photo_url?'<img src="'+esc(q.photo_url)+'" alt="Question image" style="display:block;width:100%;max-height:280px;object-fit:contain;border-radius:13px;margin:10px 0;background:#0a1a12">':'')+
+  renderQuestionStem(q)+
+  (isAdmin?'<div class="hm-inline-question-actions"><button class="btn" onclick="editActivePracticeQuestion()">✏️ Edit</button><button class="btn secondary" onclick="replaceActivePracticeQuestion()">↻ Replace</button><button class="btn secondary" onclick="removeActivePracticeQuestion()">Remove</button></div>':'')+
+  (q.options||[]).map((o,i)=>'<button class="option" id="pracopt'+i+'" onclick="answerPractice('+i+')">'+String.fromCharCode(65+i)+'. '+esc(o)+'</button>').join("")+
+  '<div id="pracfeedback" class="muted" style="margin-top:12px"></div>'+
+  '<button id="pracnext" class="btn" style="width:100%;margin-top:14px" disabled onclick="nextPractice()">'+(practiceIndex===practiceQs.length-1?"Finish drill":"Next question →")+'</button>'+
+  (isAdmin?'<button class="btn secondary" style="width:100%;margin-top:8px" onclick="addActivePracticeQuestion()">＋ Add question</button><button class="btn secondary" style="width:100%;margin-top:8px" onclick="practiceAdminPanel()">Upload file / manual entry</button>':'')+
+  '</div>');
+}
+async function refreshActivePracticeQuestions(focusId){
+ const topic=window.hmPracticeApiTopic??practiceTopic,query=window.hmPracticeQuery||"",limit=window.hmPracticeLimit||50;
+ const d=await api("/api/practice/questions?topic="+encodeURIComponent(topic)+query+"&limit="+limit);
+ practiceQs=d.questions||[];
+ const ix=practiceQs.findIndex(x=>String(x.id||x.question_id||"")===String(focusId||""));
+ if(ix>=0)practiceIndex=ix;else practiceIndex=Math.max(0,Math.min(practiceIndex,practiceQs.length-1));
+ practiceAnswered=false;renderPractice();
+}
+async function openActivePracticeEditor(mode){
+ if(!isAdmin){alert("Admin access required");return}
+ const q=practiceQs[practiceIndex]||{};
+ const id=mode==="add"?"":String(q.id||q.question_id||"");
+ let source={...q};
+ if(mode!=="add"){
+  const d=await api("/api/admin/practice-sets");
+  let entry=null;for(const set of d.sets||[]){entry=(set.questions||[]).find(x=>String(x.id)===id);if(entry)break}
+  if(!entry)throw new Error("Question not found in the saved question bank.");
+  source=entry.question||source;source.question_type=entry.question_type||source.question_type||"mcq";
+ }
+ const answer=Array.isArray(source.correct)?source.correct.map(x=>Number.isInteger(x)?String.fromCharCode(65+x):String(x)).join(","):Number.isInteger(source.correct)?String.fromCharCode(65+source.correct):String(source.correct??"");
+ const tag=source.tag||source.admin_tag||"",tagOn=source.tag_enabled!==undefined?!!source.tag_enabled:!!source.admin_tag_enabled;
+ const html='<div class="hm-edit-overlay" id="hmActivePracticeEditModal"><div class="hm-edit-modal hm-test-question-edit"><div class="testrow"><h3>'+(mode==="add"?"Add question":"Edit question")+'</h3><button class="btn secondary" onclick="document.getElementById(\'hmActivePracticeEditModal\').remove()">Close</button></div>'+
+  '<label>Question<textarea id="hmPracEditQuestion" class="field" rows="4">'+esc(source.question||source.text||"")+'</textarea></label>'+
+  '<label>Options · one per line<textarea id="hmPracEditOptions" class="field" rows="5">'+esc((source.options||[]).join("\\n"))+'</textarea></label>'+
+  '<label>Correct answer · A or A,C<input id="hmPracEditAnswer" class="field" value="'+esc(answer)+'"></label>'+
+  '<label>Explanation<textarea id="hmPracEditExplanation" class="field" rows="3">'+esc(source.explanation||"")+'</textarea></label>'+
+  '<label>Reference<textarea id="hmPracEditReference" class="field" rows="2">'+esc(source.reference||source.book_reference||source.page_reference||"")+'</textarea></label>'+
+  '<label>Custom tag<input id="hmPracEditTag" class="field" maxlength="48" value="'+esc(tag)+'" placeholder="Type any tag"></label>'+
+  '<label><input type="checkbox" id="hmPracEditTagOn" '+(tagOn?"checked":"")+'> Show crown tag above this question</label>'+
+  '<button class="btn" style="width:100%;margin-top:12px" onclick="saveActivePracticeQuestion(\''+mode+'\',\''+esc(id)+'\')">Save question</button></div></div>';
+ document.getElementById("app").insertAdjacentHTML("beforeend",html);
+}
+async function editActivePracticeQuestion(){try{await openActivePracticeEditor("edit")}catch(e){alert(e.message)}}
+async function replaceActivePracticeQuestion(){try{await openActivePracticeEditor("replace")}catch(e){alert(e.message)}}
+async function addActivePracticeQuestion(){try{await openActivePracticeEditor("add")}catch(e){alert(e.message)}}
+async function saveActivePracticeQuestion(mode,id){
+ const question=document.getElementById("hmPracEditQuestion").value.trim(),options=document.getElementById("hmPracEditOptions").value.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean),answerText=document.getElementById("hmPracEditAnswer").value.trim().toUpperCase(),explanation=document.getElementById("hmPracEditExplanation").value.trim(),reference=document.getElementById("hmPracEditReference").value.trim(),tag=document.getElementById("hmPracEditTag").value.trim(),tagOn=document.getElementById("hmPracEditTagOn").checked;
+ const labels=answerText.split(/[\\s,;/]+/).filter(Boolean),correct=labels.map(x=>/^[A-Z]$/.test(x)?x.charCodeAt(0)-65:/^\\d+$/.test(x)?Number(x):-1);
+ if(!question||options.length<2||!labels.length||correct.some(x=>x<0||x>=options.length)){alert("Enter the question, at least two options and a valid answer.");return}
+ const payload={question,options,correct:correct.length===1?correct[0]:correct,explanation,reference,book_reference:reference,tag,tag_enabled:!!(tag&&tagOn),admin_tag:tag,admin_tag_enabled:!!(tag&&tagOn)};
+ try{
+  if(mode==="add"){
+   let topic=window.hmPracticeApiTopic||practiceTopic||"Previous Year Questions";
+   const result=await api("/api/admin/practice-questions",{topic:topic,question_type:"mcq",access_tier:"premium",questions:[payload]});
+   document.getElementById("hmActivePracticeEditModal")?.remove();
+   await refreshActivePracticeQuestions(result.question_ids?.[0]?.id||"");
+   alert("Question added to "+topic+".");
+  }else{
+   payload.action="edit";payload.question_id=id;payload.question_type=(practiceQs[practiceIndex]||{}).question_type||"mcq";
+   await api("/api/admin/practice-questions/manage",payload);
+   document.getElementById("hmActivePracticeEditModal")?.remove();
+   await refreshActivePracticeQuestions(id);
+   alert(mode==="replace"?"Question replaced.":"Question updated.");
+  }
+ }catch(e){alert(e.message||"Could not save this question.")}
+}
+async function removeActivePracticeQuestion(){
+ if(!isAdmin)return;
+ let q=practiceQs[practiceIndex]||{},id=String(q.id||q.question_id||"");
+ if(!id){alert("Question ID not available.");return}
+ if(!confirm("Remove this question from the question bank?"))return;
+ try{await api("/api/admin/practice-questions/manage",{action:"delete",question_id:id});await refreshActivePracticeQuestions("");alert("Question removed from the question bank.")}catch(e){alert(e.message)}
+}
 function answerPractice(i){if(practiceAnswered)return;practiceAnswered=true;let q=practiceQs[practiceIndex],ok=Array.isArray(q.correct)?q.correct.includes(i):Number(q.correct)===i;if(ok)practiceScore++;(q.options||[]).forEach((o,j)=>{let el=document.getElementById("pracopt"+j);if(el){el.disabled=true;if(Array.isArray(q.correct)?q.correct.includes(j):Number(q.correct)===j)el.style.borderColor="#8fe7a1";else if(j===i)el.style.borderColor="#e58f80"}});let fb=document.getElementById("pracfeedback");if(fb)fb.innerHTML=(ok?"<b style=color:#9bea9a>Correct! ✓</b>":"<b style=color:#ffb6a9>Incorrect</b>")+"<p>Correct answer: "+esc(Array.isArray(q.correct)?q.correct.map(x=>q.options[x]).join(", "):q.options[Number(q.correct)]||q.correct)+"</p>"+(q.explanation?'<p>'+esc(q.explanation)+'</p>':"")+(q.book_reference?'<p class="guest-bookref"><b>Book reference:</b> '+esc(q.book_reference)+'</p>':q.page_reference?'<p class="guest-bookref"><b>Book reference:</b> '+esc(q.page_reference)+'</p>':"");let n=document.getElementById("pracnext");if(n)n.disabled=false}
 function nextPractice(){if(!practiceAnswered)return;practiceIndex++;practiceAnswered=false;if(practiceIndex>=practiceQs.length){api("/api/practice/complete",{score:practiceScore,total:practiceQs.length}).catch(()=>{});setPage('<button class="back" onclick="showPractice()">← Practice Hub</button><div class="hero"><div class="eyebrow">Drill completed</div><h1>Good work! 🌱</h1><div style="font-size:36px;color:var(--gold);font-weight:900">'+practiceScore+' / '+practiceQs.length+'</div><p>Your practice score</p></div><button class="btn" style="width:100%;margin-top:16px" onclick="startPractice(\''+esc(practiceTopic)+'\',\'\',50)">Retry set</button>');return}renderPractice()}
 async function showHandbookSeries(){
