@@ -13994,6 +13994,19 @@ createEffects();loadHome();
                 item["questions_count"]=len(item.get("questions",[]));
                 if not admin_path: item.pop("questions",None)
                 items.append(item)
+            # Basic Horticulture Jitendra Singh sets are shipped in this Bot repository.
+            # Serve them from the source bundle; do not duplicate 600 questions into Supabase.
+            existing_ids={str(item.get("id")) for item in items}
+            if admin_path or wanted=="test_series":
+                for static_id, static_test in load_jitendra_series_static_records().items():
+                    if static_id in existing_ids:
+                        continue
+                    item=copy.deepcopy(static_test)
+                    item["id"]=static_id; item["status"]="published"
+                    item["questions_count"]=len(item.get("questions",[]))
+                    item["access_tier"]="premium"; item["scheduled_open_at"]=0
+                    if not admin_path: item.pop("questions",None)
+                    items.append(item)
             self._json(200,{"tests":items}); return
         if path == "/api/test-series/categories":
             with self._db() as db: rows=db.execute("SELECT category,locked FROM test_series_category_locks").fetchall()
@@ -14017,6 +14030,16 @@ createEffects();loadHome();
                 scheduled_at=int(item.get("scheduled_open_at") or 0); item["scheduled_open_at"]=scheduled_at
                 if scheduled_at>int(time.time()) and row["status"] in ("published","active"): item["status"]="upcoming"
                 item["questions_count"]=len(item.get("questions",[])); item.pop("questions",None); items.append(item)
+            # Include the repository-backed Basic Horticulture sets without DB writes.
+            existing_ids={str(item.get("id")) for item in items}
+            for static_id, static_test in load_jitendra_series_static_records().items():
+                if static_id in existing_ids or locks.get("General Horticulture",False):
+                    continue
+                item=copy.deepcopy(static_test)
+                item["id"]=static_id; item["status"]="published"
+                item["access_tier"]="premium"; item["scheduled_open_at"]=0
+                item["questions_count"]=len(item.get("questions",[])); item.pop("questions",None)
+                items.append(item)
             self._json(200,{"tests":items}); return
         if path == "/api/my/statistics":
             # Combine Mini App attempts (mini quizzes, test series and mock tests)
