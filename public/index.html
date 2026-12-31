@@ -759,6 +759,28 @@ async function setGoldenQuestion(id,golden){
 }
 function exportPracticeSetFromButton(button){exportPracticeSet(button.dataset.topic,button.dataset.format)}
 async function exportPracticeSet(topic,format){try{let targets=Array.from(document.getElementById("p_export_target")?.selectedOptions||[]).map(x=>x.value);if(!targets.length)targets=["private"];let d=await api("/api/admin/question-export",{topic:topic,format:format,targets:targets});alert("Sent "+d.questions+" questions as "+format.toUpperCase()+" to "+targets.join(", ")+".")}catch(e){alert(e.message)}}
+function askOptionalWordMeta(){
+ if(!isAdmin)return null;
+ const document_title=prompt("Optional document title","");
+ if(document_title===null)return null;
+ const document_heading=prompt("Optional heading","");
+ if(document_heading===null)return null;
+ const document_subheading=prompt("Optional subheading","");
+ if(document_subheading===null)return null;
+ return {document_title:document_title.trim(),document_heading:document_heading.trim(),document_subheading:document_subheading.trim()};
+}
+async function downloadQuestionFile(payload,format){
+ try{
+  const meta=askOptionalWordMeta();if(meta===null)return;
+  const response=await fetch("/api/admin/question-export",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json","Cache-Control":"no-cache","X-Telegram-Init-Data":tg.initData||""},body:JSON.stringify({...payload,format:format,download_only:true,...meta})});
+  if(!response.ok){let data={};try{data=await response.json()}catch(e){}throw Error(data.message||data.error||"File download failed");}
+  const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");
+  a.href=url;a.download=(String(payload.test_id||payload.topic||"Horticulture_Questions").replace(/[^a-z0-9_-]+/gi,"_")||"Horticulture_Questions")+(format==="word"?".docx":".pdf");
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1200);
+ }catch(e){alert(e.message||"Unable to create the file.");}
+}
+function downloadTestSet(id,format){return downloadQuestionFile({test_id:id},format);}
+function downloadPracticeSet(topic,format){return downloadQuestionFile({topic:topic},format);}
 async function exportTestSet(id,format){try{let targets=Array.from(document.getElementById("test_export_target")?.selectedOptions||[]).map(x=>x.value);if(!targets.length)targets=["private"];let d=await api("/api/admin/question-export",{test_id:id,format:format,targets:targets});alert("Sent "+d.questions+" questions as "+format.toUpperCase()+" to "+targets.join(", ")+".")}catch(e){alert(e.message)}}
 async function fillExportTargets(id){try{let d=await api("/api/admin/export-targets"),el=document.getElementById(id);if(!el)return;el.innerHTML='<option value="private" selected>Send to Private Chat</option>'+(d.channel?'<option value="channel">Horticulture Master Channel</option>':'')+(d.groups||[]).map(g=>'<option value="'+esc(g.id)+'">Group · '+esc(g.title)+'</option>').join('')}catch(e){}}
 async function savePracticeSetTier(topic,tier){try{let d=await api("/api/admin/practice-questions/manage",{action:"set",topic:topic,access_tier:tier});alert("Updated "+d.updated+" questions in "+topic+" to "+tier.toUpperCase()+".");loadPracticeSetAdmin()}catch(e){alert(e.message)}}
