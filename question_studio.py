@@ -365,7 +365,7 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
             if re.search(r"\bmatch\b", head):
                 section_mode = "match"
                 matching_question = True
-            elif re.search(r"\bstatements?\b|consider the following", head):
+            elif re.search(r"\bconsider the following\b|\bfollowing statements?\b|\bstatement\s*(?:1|i)\s*[:.)]", head):
                 section_mode = "statements"
             elif re.search(r"\b(?:arrange|sequence|order)\b", head):
                 section_mode = "sequence"
