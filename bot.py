@@ -14739,6 +14739,11 @@ createEffects();loadHome();
                         parsed=json.loads(txt); questions=parsed if isinstance(parsed,list) else parsed.get("questions",[])
                     else: questions=parse_question_text(txt, deduplicate=False).get("questions",[])
                 except Exception as exc: self._json(400,{"error":"file_parse_failed","detail":str(exc)[:160]}); return
+            manual_text=str(body.get("manual_text") or "").strip()
+            if not body.get("file_base64") and manual_text:
+                source_text=manual_text
+                try: questions=parse_question_text(manual_text, deduplicate=False).get("questions",[])
+                except Exception as exc: self._json(400,{"error":"manual_question_parse_failed","detail":str(exc)[:160]}); return
             ai_mode=str(body.get("ai_mode","")).strip().lower()
             if ai_mode in ("extract","generate","book_generate"):
                 if ai_mode in ("extract","book_generate") and not source_text.strip():
