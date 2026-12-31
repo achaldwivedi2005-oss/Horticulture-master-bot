@@ -14063,6 +14063,7 @@ createEffects();loadHome();
             locks={str(x["category"]):bool(x["locked"]) for x in lock_rows}; items=[]
             is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
             for row in rows:
+                if str(row["test_id"]).startswith("basic_horticulture_jitendra_singh_2026_set_"): continue
                 item=json.loads(row["data"]); kind=item.get("test_type","full_mock"); category=item.get("series_category","")
                 if not admin_path and (kind!=wanted or (kind=="test_series" and locks.get(category,False))): continue
                 if not admin_path and item.get("source_quiz_id") and item.get("is_locked",False): continue
@@ -14118,6 +14119,7 @@ createEffects();loadHome();
             locks={str(x["category"]):bool(x["locked"]) for x in lock_rows}; items=[]
             is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
             for row in rows:
+                if str(row["test_id"]).startswith("basic_horticulture_jitendra_singh_2026_set_"): continue
                 item=json.loads(row["data"])
                 if item.get("test_type")!="test_series" or locks.get(item.get("series_category",""),False): continue
                 if item.get("source_quiz_id") and item.get("is_locked",False): continue
@@ -15504,7 +15506,7 @@ createEffects();loadHome();
                 row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
                 now=int(time.time())
                 is_static_icar_pyq = False
-                if row:
+                if row and not test_id.startswith("basic_horticulture_jitendra_singh_2026_set_"):
                     if row["status"] not in ("published","active"):
                         self._json(404,{"error":"test_unavailable"}); return
                     test=json.loads(row["data"])
@@ -15585,7 +15587,7 @@ createEffects();loadHome();
                     else:
                         qid=str(body.get("question_id","")); answer=body.get("answer")
                         testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-                        if testrow:
+                        if testrow and not str(row["test_id"]).startswith("basic_horticulture_jitendra_singh_2026_set_"):
                             live_questions=json.loads(testrow["data"]).get("questions",[])
                         else:
                             static_test=load_icar_pyq_static_test(row["test_id"]) or load_jitendra_series_static_test(row["test_id"])
@@ -15609,7 +15611,7 @@ createEffects();loadHome();
                             response.update({"correct":correct,"is_scored":is_scored,"correct_index":expected if isinstance(expected,int) else None,"correct_answer":answer_label,"explanation":q.get("explanation",""),"book_reference":q.get("book_reference",""),"page_reference":q.get("page_reference",""),"reference_pages":q.get("reference_pages",[]),"source_title":q.get("source_title",""),"source_date":q.get("source_date",""),"source_reference":q.get("source_reference") or q.get("source_url",""),"source_question_id":q.get("source_question_id") or q.get("id",""),"source_answer_note":q.get("source_answer_note",""),"book_title":q.get("book_title") or q.get("book_tag",""),"book_tag":q.get("book_tag") or q.get("book_title",""),"book_author":q.get("book_author",""),"book_edition":q.get("book_edition",""),"chapter_tag":q.get("chapter_tag",""),"format_family":q.get("format_family",""),"sequence_items":q.get("sequence_items",[]),"sequence_direction":q.get("sequence_direction",""),"list1_title":q.get("list1_title","List I"),"list2_title":q.get("list2_title","List II"),"list1":q.get("list1",[]),"list2":q.get("list2",[]),"matching_rows":q.get("matching_rows",[])})
                         self._json(200,response); return
                 testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-                if testrow:
+                if testrow and not str(row["test_id"]).startswith("basic_horticulture_jitendra_singh_2026_set_"):
                     test=json.loads(testrow["data"])
                 else:
                     test=load_icar_pyq_static_test(row["test_id"]) or load_jitendra_series_static_test(row["test_id"])
