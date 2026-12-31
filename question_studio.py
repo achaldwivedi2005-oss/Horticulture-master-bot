@@ -23,6 +23,13 @@ ANSWER_MARKER = re.compile(
     re.I,
 )
 EXPLANATION_MARKER = re.compile(r"^\s*(?:explanation|solution|rationale)\s*[:=-]\s*(.*)$", re.I)
+REFERENCE_MARKER = re.compile(r"^\\s*(?:reference|source)\\s*[:：]\\s*(.*?)\\s*$", re.I)
+TAG_MARKER = re.compile(r"^\\s*tag\\s*[:：]\\s*(.*?)\\s*$", re.I)
+QUESTION_FORMAT_LABEL = re.compile(
+    r"^\\s*(?:\\[\\s*(?:direct|matching|assertion\\s*[–-]\\s*reason|assertion.?reason|statement|case.?based|sequence)\\s*\\]\\s*|"
+    r"\\(?\\s*(?:questions?\\s+(?:direct|matching)|direct questions?)\\s*\\)?\\s*\\.?\\s*)$",
+    re.I,
+)
 OPTION_MARKER = re.compile(r"^\s*[✓✔☑✅]?\s*(?:\(([1-5])\)|([1-5])[).:-]|\(([A-E])\)|([A-E])[).:-])\s*(.*)$", re.I)
 TICKS = "✓✔☑✅"
 
@@ -269,6 +276,8 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
     explanation_lines: list[str] = []
     answer: int | None = None
     source_id: str | None = None
+    custom_tag: str | None = None
+    reference_text: str | None = None
     in_explanation = False
     section_mode: str | None = None
     section_mode_done = False
@@ -301,6 +310,24 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
     for raw in lines:
         line = _clean_line(raw)
         if not line:
+            continue
+        # Ignore structural/type labels in Word/PDF exports; these are not question text.
+        if QUESTION_FORMAT_LABEL.match(line):
+            continue
+        # A question tag may appear on its own line or after the Reference text.
+        inline_tag = re.search(r"\\bTag\\s*[:：]\\s*(.+)$", line, re.I)
+        if inline_tag:
+            custom_tag = inline_tag.group(1).strip()[:80] or custom_tag
+            line = line[:inline_tag.start()].rstrip(" |;,-")
+            if not line:
+                continue
+        tag_match = TAG_MARKER.match(line)
+        if tag_match:
+            custom_tag = tag_match.group(1).strip()[:80] or custom_tag
+            continue
+        reference_match = REFERENCE_MARKER.match(line)
+        if reference_match:
+            reference_text = reference_match.group(1).strip()[:500] or reference_text
             continue
         id_match = QUESTION_ID.search(line)
         if id_match:
@@ -420,6 +447,13 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
         item["source_number"] = question_number
     if source_id:
         item["source_question_id"] = source_id
+    if custom_tag:
+        item["tag"] = custom_tag
+        item["admin_tag"] = custom_tag
+        item["admin_tag_enabled"] = True
+    if reference_text:
+        item["reference"] = reference_text
+        item["book_reference"] = reference_text
     if answer is not None and 0 <= answer < len(options):
         item["correct"] = answer
     else:
