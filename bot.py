@@ -14621,6 +14621,25 @@ createEffects();loadHome();
             self._json(200,{"entry_id":eid,"visibility":visibility,"status":status}); return
         if path in ("/api/admin/mock-tests","/api/admin/mock-tests/update"):
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            static_id=str(body.get("test_id") or "").strip()
+            if path.endswith("/update") and isinstance(body.get("questions"), list) and (
+                static_id.startswith("basic_horticulture_jitendra_singh_2026_set_")
+                or static_id.startswith("icar_phd_jrf_srf__")
+            ):
+                try:
+                    source_test = (
+                        load_jitendra_series_static_test(static_id, apply_overrides=False)
+                        if static_id.startswith("basic_horticulture_jitendra_singh_2026_set_")
+                        else load_icar_pyq_static_test(static_id, apply_overrides=False)
+                    )
+                    if not source_test:
+                        self._json(404, {"error":"static_question_set_not_found"}); return
+                    counts=save_static_question_overrides(static_id, source_test, body.get("questions"))
+                    self._json(200, {"test_id":static_id,"status":"saved","questions":len(body["questions"]),
+                                     "storage":"render_disk_question_overrides","delta":counts}); return
+                except Exception as exc:
+                    logger.exception("STATIC_QUESTION_OVERRIDE_SAVE_FAILED: %s", static_id)
+                    self._json(400, {"error":"static_question_override_save_failed","message":str(exc)[:180]}); return
             title=str(body.get("title", "")).strip()[:120]; questions=body.get("questions"); duration=body.get("duration_minutes"); marking=body.get("marking",{}); kind=str(body.get("test_type","full_mock")); category=str(body.get("series_category","")); access_tier=str(body.get("access_tier","public"))
             if kind not in ("full_mock","test_series") or access_tier not in ("public","premium") or (kind=="test_series" and category not in ("Fruit Science","Vegetable Science","General Horticulture")):
                 self._json(400,{"error":"invalid_test_type_or_category"}); return
