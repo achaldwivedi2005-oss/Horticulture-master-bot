@@ -12592,8 +12592,57 @@ STATIC_QUESTION_EDITABLE_FIELDS = (
     "list2", "list1_title", "list2_title", "format_family", "sequence_items",
     "sequence_direction",
 )
+STATIC_QUESTION_GITHUB_REPO = "achaldwivedi2005-oss/Horticulture-master-bot"
+STATIC_QUESTION_GITHUB_BRANCH = "hm-question-bank-data"
+STATIC_QUESTION_GITHUB_PATH = "runtime/question_overrides.json"
+_STATIC_QUESTION_GITHUB_CACHE = {"data": None, "sha": "", "loaded_at": 0.0}
+
+def _github_question_data_request(method, payload=None):
+    token = (os.getenv("HM_GITHUB_TOKEN") or "").strip()
+    if not token:
+        raise RuntimeError("GitHub question backup is not configured. Add HM_GITHUB_TOKEN to Render environment variables.")
+    url = "https://api.github.com/repos/" + STATIC_QUESTION_GITHUB_REPO + "/contents/" + STATIC_QUESTION_GITHUB_PATH
+    if method == "GET":
+        url += "?ref=" + urllib.parse.quote(STATIC_QUESTION_GITHUB_BRANCH, safe="")
+    data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=data,
+        method=method,
+        headers={
+            "Authorization": "Bearer " + token,
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "Horticulture-Master-Bot",
+            **({"Content-Type": "application/json"} if data is not None else {}),
+        },
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.loads(response.read().decode("utf-8"))
 
 def load_static_question_overrides():
+    token = (os.getenv("HM_GITHUB_TOKEN") or "").strip()
+    if token:
+        now = time.monotonic()
+        with STATIC_QUESTION_OVERRIDES_LOCK:
+            cache = _STATIC_QUESTION_GITHUB_CACHE
+            if isinstance(cache.get("data"), dict) and now - float(cache.get("loaded_at") or 0) < 20:
+                return copy.deepcopy(cache["data"])
+            try:
+                remote = _github_question_data_request("GET")
+                encoded = str(remote.get("content") or "").replace("\n", "")
+                decoded = base64.b64decode(encoded).decode("utf-8") if encoded else "{}"
+                data = json.loads(decoded)
+                if not isinstance(data, dict):
+                    raise ValueError("GitHub override backup must contain a JSON object.")
+                _STATIC_QUESTION_GITHUB_CACHE.update({
+                    "data": data, "sha": str(remote.get("sha") or ""), "loaded_at": now,
+                })
+                return copy.deepcopy(data)
+            except Exception:
+                logger.exception("STATIC_QUESTION_OVERRIDES_GITHUB_READ_FAILED")
+                if isinstance(cache.get("data"), dict):
+                    return copy.deepcopy(cache["data"])
     with STATIC_QUESTION_OVERRIDES_LOCK:
         try:
             with open(STATIC_QUESTION_OVERRIDES_PATH, "r", encoding="utf-8") as source_file:
@@ -12631,7 +12680,9 @@ def apply_static_question_overrides(test_id, test):
     return output
 
 def save_static_question_overrides(test_id, source_test, updated_questions):
-    """Persist only changed/new/removed question deltas on the Render disk, not in Supabase."""
+    """Persist compact question deltas in the Bot repo data branch, not Supabase."""
+    if not (os.getenv("HM_GITHUB_TOKEN") or "").strip():
+        raise RuntimeError("Persistent backup is not configured yet. Add HM_GITHUB_TOKEN to Render environment variables before saving these edits.")
     source_questions = source_test.get("questions") if isinstance(source_test, dict) else []
     updated_questions = updated_questions if isinstance(updated_questions, list) else []
     base = {
@@ -12659,24 +12710,42 @@ def save_static_question_overrides(test_id, source_test, updated_questions):
     for qid, question in current.items():
         if qid not in base:
             delta[qid] = {"__new": copy.deepcopy(question)}
+    existing = load_static_question_overrides()
+    existing[str(test_id)] = delta
+    serialized = json.dumps(existing, ensure_ascii=False, separators=(",", ":"))
     with STATIC_QUESTION_OVERRIDES_LOCK:
-        existing = {}
+        sha = str(_STATIC_QUESTION_GITHUB_CACHE.get("sha") or "")
+        if not sha:
+            remote = _github_question_data_request("GET")
+            sha = str(remote.get("sha") or "")
+        payload = {
+            "message": "Update Mini App question overrides for " + str(test_id),
+            "content": base64.b64encode(serialized.encode("utf-8")).decode("ascii"),
+            "branch": STATIC_QUESTION_GITHUB_BRANCH,
+            "sha": sha,
+        }
+        updated = _github_question_data_request("PUT", payload)
+        _STATIC_QUESTION_GITHUB_CACHE.update({
+            "data": existing,
+            "sha": str((updated.get("content") or {}).get("sha") or sha),
+            "loaded_at": time.monotonic(),
+        })
         try:
-            with open(STATIC_QUESTION_OVERRIDES_PATH, "r", encoding="utf-8") as source_file:
-                value = json.load(source_file)
-            if isinstance(value, dict):
-                existing = value
-        except FileNotFoundError:
-            pass
-        existing[str(test_id)] = delta
-        os.makedirs(os.path.dirname(STATIC_QUESTION_OVERRIDES_PATH), exist_ok=True)
-        temp_path = STATIC_QUESTION_OVERRIDES_PATH + ".tmp"
-        with open(temp_path, "w", encoding="utf-8") as output_file:
-            json.dump(existing, output_file, ensure_ascii=False, separators=(",", ":"))
-            output_file.flush()
-            os.fsync(output_file.fileno())
-        os.replace(temp_path, STATIC_QUESTION_OVERRIDES_PATH)
-    return {"changed": sum(1 for value in delta.values() if not value.get("__removed") and not value.get("__new")), "removed": sum(1 for value in delta.values() if value.get("__removed")), "added": sum(1 for value in delta.values() if value.get("__new"))}
+            os.makedirs(os.path.dirname(STATIC_QUESTION_OVERRIDES_PATH), exist_ok=True)
+            temp_path = STATIC_QUESTION_OVERRIDES_PATH + ".tmp"
+            with open(temp_path, "w", encoding="utf-8") as output_file:
+                output_file.write(serialized)
+                output_file.flush()
+                os.fsync(output_file.fileno())
+            os.replace(temp_path, STATIC_QUESTION_OVERRIDES_PATH)
+        except Exception:
+            logger.warning("STATIC_QUESTION_OVERRIDES_LOCAL_MIRROR_FAILED", exc_info=True)
+    return {
+        "changed": sum(1 for value in delta.values() if not value.get("__removed") and not value.get("__new")),
+        "removed": sum(1 for value in delta.values() if value.get("__removed")),
+        "added": sum(1 for value in delta.values() if value.get("__new")),
+        "backup": "github",
+    }
 
 def load_jitendra_series_static_records():
     """Read Basic Horticulture questions from this repository bundle; never seed the database."""
