@@ -191,6 +191,15 @@ window.renderQuestion=function(){
  const q=questions[current];if(!q)return;
  const key=String(q.id==null?current:q.id),chosen=answers[key],practice=window.hmCurrentMode==="practice",fb=(window.hmFeedbackById||{})[key];
  const sourceId=q.source_question_id||q.id||"",source=q.source_reference||("Horticulture Master, Question ID: "+sourceId);
+ const tag=(isAdmin&&q.admin_tag_enabled&&q.admin_tag)?'<div class="hm-admin-custom-tag"><img src="/assets/hm_admin_crown.png?v=1" alt="">'+E(q.admin_tag)+'</div>':'';
+ const adminTools=isAdmin?'<div class="hm-inline-question-actions" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:10px 0">'+
+  '<button class="btn" onclick="editActiveMockQuestion(&quot;edit&quot;)">✏️ Edit</button>'+
+  '<button class="btn secondary" onclick="editActiveMockQuestion(&quot;replace&quot;)">↻ Replace</button>'+
+  '<button class="btn secondary" onclick="removeActiveMockQuestion()">Remove</button>'+
+  '<button class="btn secondary" onclick="addActiveMockQuestion()">＋ Add question</button>'+
+  '<button class="btn secondary" onclick="downloadTestSet(window.hmCurrentTestId,&quot;word&quot;)">MS Word</button>'+
+  '<button class="btn secondary" onclick="downloadTestSet(window.hmCurrentTestId,&quot;pdf&quot;)">PDF</button>'+
+  '</div><button class="btn secondary" style="width:100%;margin:8px 0" onclick="openActiveQuestionUpload()">＋ Upload / Manual</button>':'';
  const opts=(q.options||[]).map((o,i)=>{
   let style="";
   if(fb&&fb.is_scored!==false&&Number.isInteger(fb.correct_index)&&fb.correct_index===i)style=' style="border-color:#91e5a3;background:#173b27;color:#fff"';
@@ -202,12 +211,17 @@ window.renderQuestion=function(){
   const unscored=fb.is_scored===false||fb.correct===null;
   feedback='<div class="panel" style="margin-top:12px;border-color:'+(unscored?'#62706b':(fb.correct?'#75d69b':'#30343b'))+'"><b>'+(unscored?'Not scored':(fb.correct?'Correct answer ✓':'Incorrect answer'))+'</b>'+(unscored?'':('<p>Correct option: '+E(fb.correct_answer||"")+'</p>'))+'<p class="sub"><b>Source:</b> '+E(fb.source_reference||source)+'</p>'+((fb.explanation||fb.source_answer_note)?'<p><b>Explanation:</b> '+E(fb.explanation||fb.source_answer_note)+'</p>':'')+'</div>';
  }
- (isAdmin?'<div class="hm-inline-question-actions" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:10px 0"><button class="btn" onclick="editActiveMockQuestion(&quot;edit&quot;)">✏️ Edit</button><button class="btn secondary" onclick="editActiveMockQuestion(&quot;replace&quot;)">↻ Replace</button><button class="btn secondary" onclick="removeActiveMockQuestion()">Remove</button><button class="btn secondary" onclick="addActiveMockQuestion()">＋ Add question</button><button class="btn secondary" onclick="downloadTestSet(window.hmCurrentTestId,&quot;word&quot;)">MS Word</button><button class="btn secondary" onclick="downloadTestSet(window.hmCurrentTestId,&quot;pdf&quot;)">PDF</button></div>':'')(isAdmin?'<button class="btn secondary" style="width:100%;margin:8px 0" onclick="openActiveQuestionUpload()">＋ Upload / Manual</button>':'')const stem=icarQuestionMarkup(q);+
+ const stem=icarQuestionMarkup(q);
+ setPage('<button class="back" onclick="showIcarPyqFolder()">← Previous Year Papers</button>'+
+  '<div class="testrow"><span class="pill">'+(practice?'PRACTICE MODE':'EXAM MODE')+'</span><b id="clock" style="color:var(--gold);font-size:19px">--:--</b></div>'+
+  '<div class="hm-series-head"><span class="hm-book-ribbon">✦ HORTICULTURE MASTER ✦</span><span class="prime-tag">♛ PRIME</span></div>'+
+  '<div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div>'+
+  '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+' · QUESTION ID '+E(sourceId)+'</div>'+tag+adminTools+stem+
   '<p class="sub"><b>Source:</b> '+E(source)+'</p>'+opts+feedback+
   '<div class="testrow" style="margin-top:18px"><button class="btn secondary" onclick="moveQuestion(-1)" '+(current===0?'disabled':'')+'>← Previous</button><button class="btn" onclick="moveQuestion(1)">'+(current===questions.length-1?'Review':'Next →')+'</button></div>'+
   '<div class="section"><div class="sectionhead"><h2>Question Palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map((x,i)=>'<button class="pal '+(answers[String(x.id??i)]!==undefined?'done ':'')+(i===current?'current':'')+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>').join("")+'</div></div>'+
   '<button class="btn" style="width:100%" onclick="submitTest(true)">Submit Test</button>');
-};
+
 const priorChoose=window.chooseAnswer;
 window.chooseAnswer=async function(i,a){
  if(!String(window.hmCurrentTestId||"").startsWith("icar_phd_jrf_srf__"))return priorChoose(i,a);
