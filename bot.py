@@ -1469,8 +1469,15 @@ async def cleanup_stale_sessions():
                 creation.pop(uid, None)
             to_delete_sessions = []
             for sid, sess in group_sessions.items():
-                if not sess.get("running") and sess.get("state") == "lobby":
+                if sess.get("running"):
+                    continue
+                if sess.get("state") == "lobby":
                     if current_time - sess.get("question_start", current_time) > 14400:
+                        to_delete_sessions.append(sid)
+                elif sess.get("state") == "finished":
+                    # Keep final-question admin ticks available for 24 hours.
+                    completed_at = float(sess.get("completed_at") or sess.get("question_start") or current_time)
+                    if current_time - completed_at > 86400:
                         to_delete_sessions.append(sid)
             for sid in to_delete_sessions:
                 group_sessions.pop(sid, None)
@@ -6231,7 +6238,7 @@ async def send_group_question(sid, context):
                         f"🛠 Admin control · Q{idx + 1}/{len(questions)}",
                         reply_markup=InlineKeyboardMarkup([[
                             InlineKeyboardButton(
-                                "🔴 ADMIN Marked" if q.get("admin_marked") is True else "☑️ Admin Tick",
+                                "✅ ADMIN TICKED" if q.get("admin_marked") is True else "☑️ Admin Tick",
                                 callback_data=f"admin_tick|{sid}|{idx}",
                             )
                         ]]),
@@ -6580,10 +6587,14 @@ def build_quiz_attempt_record(quiz, session, player):
 async def finish_group(sid, context):
     """End quiz + reward referrals + rich leaderboard + MS Word."""
     global needs_save, system_data
-    session = group_sessions.pop(sid, None)
+    # Keep the completed session briefly so the admin-only question tick
+    # controls remain usable after the final poll/leaderboard is posted.
+    session = group_sessions.get(sid)
     if not session or not session.get("running"):
         return
     session["running"] = False
+    session["state"] = "finished"
+    session["completed_at"] = time.time()
     stop_quiz_typing_indicator(session)
     needs_save = True
     question_bank_task = None
@@ -6658,8 +6669,8 @@ async def finish_group(sid, context):
             bool(leaderboard_sent),
         )
 
-        # Cleanup cannot hold up the report or block the bot event loop.
-        asyncio.create_task(force_remove_session_db(sid))
+        # The finished session remains in the normal database snapshot until
+        # stale-session cleanup removes it, preserving admin tick state.
 
         channel_delivery_enabled = bool(system_data.get("feat_share_channel", True))
         report_destination = session["chat_id"]
@@ -8790,7 +8801,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         sid, raw_index = parts[1], parts[2]
         session = group_sessions.get(sid)
-        if not session or not session.get("running"):
+        if not session or session.get("state") not in ("running", "finished"):
             return
         try:
             question_index = int(raw_index)
@@ -8805,7 +8816,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         marked = question.get("admin_marked") is not True
         question["admin_marked"] = marked
         needs_save = True
-        button_label = "🔴 ADMIN Marked" if marked else "☑️ Admin Tick"
+        button_label = "✅ ADMIN TICKED" if marked else "☑️ Admin Tick"
         try:
             await query.edit_message_reply_markup(
                 reply_markup=InlineKeyboardMarkup([[
