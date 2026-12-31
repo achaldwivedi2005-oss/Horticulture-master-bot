@@ -12706,12 +12706,13 @@ def load_icar_pyq_catalog():
     return _ICAR_PYQ_CATALOG_CACHE
 
 
-def load_icar_pyq_static_test(test_id):
+def load_icar_pyq_static_test(test_id, apply_overrides=True):
     test_id = str(test_id or "").strip()
     if not test_id.startswith("icar_phd_jrf_srf__"):
         return None
     if test_id in _ICAR_PYQ_TEST_CACHE:
-        return _ICAR_PYQ_TEST_CACHE[test_id]
+        cached = _ICAR_PYQ_TEST_CACHE[test_id]
+        return apply_static_question_overrides(test_id, cached) if apply_overrides else copy.deepcopy(cached)
     catalog = load_icar_pyq_catalog()
     entry = next((item for item in catalog["tests"] if str(item.get("test_id")) == test_id), None)
     if not entry:
@@ -12758,7 +12759,7 @@ def load_icar_pyq_static_test(test_id):
             question["matching_rows"] = []
 
     _ICAR_PYQ_TEST_CACHE[test_id] = test
-    return test
+    return apply_static_question_overrides(test_id, test) if apply_overrides else copy.deepcopy(test)
 
 
 class MiniAppHandler(BaseHTTPRequestHandler):
