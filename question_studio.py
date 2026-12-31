@@ -26,7 +26,7 @@ EXPLANATION_MARKER = re.compile(r"^\s*(?:explanation|solution|rationale)\s*[:=-]
 REFERENCE_MARKER = re.compile(r"^\s*(?:reference|source)\s*[:：]\s*(.*?)\s*$", re.I)
 TAG_MARKER = re.compile(r"^\s*tag\s*[:：]\s*(.*?)\s*$", re.I)
 QUESTION_FORMAT_LABEL = re.compile(
-    r"^\s*(?:\[\s*(?:direct|matching|assertion\s*[–-]\s*reason|assertion.?reason|statement|case.?based|sequence)\s*\]\s*|"
+    r"^\s*(?:\d{1,3}\s*[.)]\s*)?(?:\[\s*(?:direct|matching|assertion\s*[–-]\s*reason|assertion.?reason|statement|case.?based|sequence)\s*\]\s*|"
     r"\(?\s*(?:questions?\s+(?:direct|matching)|direct questions?)\s*\)?\s*\.?\s*)$",
     re.I,
 )
