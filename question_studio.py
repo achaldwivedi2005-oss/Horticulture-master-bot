@@ -23,11 +23,11 @@ ANSWER_MARKER = re.compile(
     re.I,
 )
 EXPLANATION_MARKER = re.compile(r"^\s*(?:explanation|solution|rationale)\s*[:=-]\s*(.*)$", re.I)
-REFERENCE_MARKER = re.compile(r"^\\s*(?:reference|source)\\s*[:：]\\s*(.*?)\\s*$", re.I)
-TAG_MARKER = re.compile(r"^\\s*tag\\s*[:：]\\s*(.*?)\\s*$", re.I)
+REFERENCE_MARKER = re.compile(r"^\s*(?:reference|source)\s*[:：]\s*(.*?)\s*$", re.I)
+TAG_MARKER = re.compile(r"^\s*tag\s*[:：]\s*(.*?)\s*$", re.I)
 QUESTION_FORMAT_LABEL = re.compile(
-    r"^\\s*(?:\\[\\s*(?:direct|matching|assertion\\s*[–-]\\s*reason|assertion.?reason|statement|case.?based|sequence)\\s*\\]\\s*|"
-    r"\\(?\\s*(?:questions?\\s+(?:direct|matching)|direct questions?)\\s*\\)?\\s*\\.?\\s*)$",
+    r"^\s*(?:\[\s*(?:direct|matching|assertion\s*[–-]\s*reason|assertion.?reason|statement|case.?based|sequence)\s*\]\s*|"
+    r"\(?\s*(?:questions?\s+(?:direct|matching)|direct questions?)\s*\)?\s*\.?\s*)$",
     re.I,
 )
 OPTION_MARKER = re.compile(r"^\s*[✓✔☑✅]?\s*(?:\(([1-5])\)|([1-5])[).:-]|\(([A-E])\)|([A-E])[).:-])\s*(.*)$", re.I)
@@ -315,7 +315,7 @@ def parse_question_block(lines: list[str], question_number: int | None = None) -
         if QUESTION_FORMAT_LABEL.match(line):
             continue
         # A question tag may appear on its own line or after the Reference text.
-        inline_tag = re.search(r"\\bTag\\s*[:：]\\s*(.+)$", line, re.I)
+        inline_tag = re.search(r"\bTag\s*[:：]\s*(.+)$", line, re.I)
         if inline_tag:
             custom_tag = inline_tag.group(1).strip()[:80] or custom_tag
             line = line[:inline_tag.start()].rstrip(" |;,-")
