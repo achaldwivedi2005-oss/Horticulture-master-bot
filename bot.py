@@ -6232,21 +6232,6 @@ async def send_group_question(sid, context):
                     except Exception:
                         pass
 
-                try:
-                    admin_control = await context.bot.send_message(
-                        session["chat_id"],
-                        f"🛠 Admin control · Q{idx + 1}/{len(questions)}",
-                        reply_markup=InlineKeyboardMarkup([[
-                            InlineKeyboardButton(
-                                "✅ ADMIN TICKED" if q.get("admin_marked") is True else "☑️ Admin Tick",
-                                callback_data=f"admin_tick|{sid}|{idx}",
-                            )
-                        ]]),
-                    )
-                    session.setdefault("admin_control_msg_ids", {})[str(idx)] = admin_control.message_id
-                    session.setdefault("sent_msgs", []).append(admin_control.message_id)
-                except Exception as admin_control_error:
-                    logger.debug("Could not add live quiz admin tick for Q%s: %s", idx + 1, admin_control_error.__class__.__name__)
                 break
             except RetryAfter as e:
                 logger.warning(f"Flood control {e.retry_after}s")
@@ -8774,15 +8759,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     uid = query.from_user.id
     data = query.data or ""
-    # The Admin Tick control is visible in the group, but only the configured
-    # Horticulture Master admin can use it.
-    if data.startswith("admin_tick|") and uid != ADMIN_ID:
-        try:
-            await query.answer("Only the Horticulture Master admin can mark questions.", show_alert=True)
-        except BadRequest:
-            pass
-        return
-
     # Acknowledge immediately so Telegram's short callback deadline is not
     # consumed by database checks, network requests, or concurrent handlers.
     try:
@@ -8794,40 +8770,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         raise
 
     if await is_banned(uid):
-        return
-    if data.startswith("admin_tick|"):
-        parts = data.split("|", 2)
-        if len(parts) != 3:
-            return
-        sid, raw_index = parts[1], parts[2]
-        session = group_sessions.get(sid)
-        if not session or session.get("state") not in ("running", "finished"):
-            return
-        try:
-            question_index = int(raw_index)
-        except (TypeError, ValueError):
-            return
-        questions = session.get("questions") or []
-        if not 0 <= question_index < len(questions):
-            return
-        question = questions[question_index]
-        if not isinstance(question, dict):
-            return
-        marked = question.get("admin_marked") is not True
-        question["admin_marked"] = marked
-        needs_save = True
-        button_label = "✅ ADMIN TICKED" if marked else "☑️ Admin Tick"
-        try:
-            await query.edit_message_reply_markup(
-                reply_markup=InlineKeyboardMarkup([[
-                    InlineKeyboardButton(
-                        button_label,
-                        callback_data=f"admin_tick|{sid}|{question_index}",
-                    )
-                ]])
-            )
-        except Exception as exc:
-            logger.warning("Could not refresh admin tick button for Q%s: %s", question_index + 1, exc.__class__.__name__)
         return
     if data.startswith("qrep|"):
         if uid != ADMIN_ID:
