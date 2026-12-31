@@ -378,7 +378,7 @@ function hmAdminApplyFolderControls(){
  const root=document.getElementById("testadminlist");if(!root)return;const s=hmAdminUiState(),hidden=Array.isArray(s.hidden)?s.hidden:[];
  const toolbar=document.createElement("div");toolbar.className="hm-test-admin-actions";const show=document.createElement("button");show.className="btn secondary";show.textContent=s.showHidden?"Hide hidden items":"Show hidden items";show.onclick=hmAdminShowHidden;toolbar.appendChild(show);root.prepend(toolbar);
  root.querySelectorAll(".hm-test-admin-category").forEach(node=>{const key=node.dataset.hmCategory;if(!key)return;if(hidden.includes("category:"+key)&&!s.showHidden)node.hidden=true;const actions=document.createElement("div");actions.className="hm-test-admin-actions";actions.style.margin="8px";[["↑ Move",-1],["↓ Move",1],["Hide / Show",0]].forEach(([label,delta])=>{const b=document.createElement("button");b.className="btn secondary";b.textContent=label;b.onclick=()=>delta?hmAdminMoveCategory(key,delta):hmAdminToggleHidden("category:"+key);actions.appendChild(b)});node.insertBefore(actions,node.children[1]||null)});
- root.querySelectorAll(".hm-test-admin-subfolder").forEach(node=>{const key=node.dataset.hmFolder;if(!key)return;if(hidden.includes("folder:"+key)&&!s.showHidden)node.hidden=true;const b=document.createElement("button");b.className="btn secondary";b.style.width="100%";b.textContent="Hide / Show Folder";b.onclick=()=>hmAdminToggleHidden("folder:"+key);node.querySelector(".hm-test-admin-subfolder-body")?.prepend(b)});
+ root.querySelectorAll(".hm-test-admin-subfolder").forEach(node=>{const key=node.dataset.hmFolder;if(!key)return;if(hidden.includes("folder:"+key)&&!s.showHidden)node.hidden=true;const b=document.createElement("button");b.className="btn secondary";b.style.width="100%";b.textContent="Hide / Show Folder";b.onclick=()=>hmAdminToggleHidden("folder:"+key);const del=document.createElement("button");del.className="btn secondary";del.style.width="100%";del.style.marginTop="6px";del.textContent="Delete Folder";del.onclick=()=>hmDeleteFolder(del);node.querySelector(".hm-test-admin-subfolder-body")?.prepend(del);node.querySelector(".hm-test-admin-subfolder-body")?.prepend(b)});
  root.querySelectorAll(".hm-test-admin-card").forEach(node=>{const key=node.dataset.hmItem;if(!key)return;const isHidden=hidden.includes("item:"+key);if(isHidden&&!s.showHidden)node.hidden=true;const b=document.createElement("button");b.className="btn secondary";b.textContent=isHidden?"Show Set":"Hide Set";b.onclick=()=>hmAdminToggleHidden("item:"+key);node.querySelector(".hm-test-admin-actions")?.appendChild(b)});
  const order=Array.isArray(s.categoryOrder)?s.categoryOrder:[];if(order.length){const nodes=Array.from(root.querySelectorAll(".hm-test-admin-category"));nodes.sort((a,b)=>order.indexOf(a.dataset.hmCategory)-order.indexOf(b.dataset.hmCategory));nodes.forEach(n=>root.appendChild(n))}
 }
@@ -396,19 +396,37 @@ function hmAdminRenderItem(item,query){
   '<button class="btn" data-id="'+esc(item.data.id)+'" onclick="hmOpenMyQuiz(this.dataset.id)">Edit Questions / Settings</button><button class="btn secondary" data-id="'+esc(item.data.id)+'" onclick="hmDeleteQuestionSet(\'quiz\',this.dataset.id)">Delete Quiz</button>';
  return '<article class="hm-test-admin-card" data-hm-item="'+esc(item.kind+":"+String(item.kind==="test"?item.data.id:item.kind==="bank"?item.data.topic:item.data.id))+'"><div><div class="hm-test-admin-card-title">'+title+'</div><div class="hm-test-admin-card-meta">'+meta+'</div>'+matchHtml+'</div><div class="hm-test-admin-actions">'+actions+'</div></article>';
 }
+function hmConfirmDelete(label){
+ return new Promise(resolve=>{
+  const modal=document.createElement("div");modal.className="hm-edit-overlay";
+  modal.innerHTML='<div class="hm-edit-modal"><h3>Delete '+esc(label)+'?</h3><p class="muted">This action permanently deletes the selected content. There is no Recycle Bin or restore option.</p><div class="hm-test-admin-actions"><button class="btn" id="hmConfirmDeleteYes">Delete</button><button class="btn secondary" id="hmConfirmDeleteNo">Continue Working</button></div></div>';
+  document.getElementById("app").appendChild(modal);
+  const finish=value=>{modal.remove();resolve(value)};
+  modal.querySelector("#hmConfirmDeleteYes").onclick=()=>finish(true);
+  modal.querySelector("#hmConfirmDeleteNo").onclick=()=>finish(false);
+ });
+}
 async function hmDeleteQuestionSet(kind,id){
  if(!isAdmin)return;
  const label=kind==="bank"?"question-bank set":kind==="quiz"?"quiz":"test set";
- const choice=confirm("Permanently delete this "+label+"?\n\nOK = Delete\nCancel = Continue Working");
- if(!choice)return;
+ if(!await hmConfirmDelete(label))return;
  try{
-  const result=await api("/api/admin/question-set/delete",{kind:kind,id:id});
-  const message="Deleted "+label+".";
-  alert(message);
+  await api("/api/admin/question-set/delete",{kind:kind,id:id});
+  alert("Deleted "+label+".");
   await loadTestAdminFolders();
- }catch(e){
-  alert(e.message||"Could not delete this "+label+".");
- }
+ }catch(e){alert(e.message||"Could not delete this "+label+".")}
+}
+async function hmDeleteFolder(button){
+ if(!isAdmin)return;
+ const folder=button.closest(".hm-test-admin-subfolder");if(!folder)return;
+ const cards=Array.from(folder.querySelectorAll(".hm-test-admin-card")),keys=cards.map(x=>x.dataset.hmItem).filter(Boolean);
+ if(!keys.length){alert("This folder is empty.");return}
+ if(!await hmConfirmDelete("folder and its "+keys.length+" sets"))return;
+ try{
+  for(const key of keys){const parts=key.split(":");const kind=parts.shift(),id=parts.join(":");await api("/api/admin/question-set/delete",{kind:kind,id:id})}
+  alert("Folder contents deleted.");
+  await loadTestAdminFolders();
+ }catch(e){alert(e.message||"Could not delete all folder contents. Refresh the folders and check which sets remain.")}
 }
 function renderTestAdminFolders(){
  let el=document.getElementById("testadminlist");if(!el)return;
