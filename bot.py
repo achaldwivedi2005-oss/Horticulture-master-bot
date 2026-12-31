@@ -7767,8 +7767,14 @@ def sync_generate_pdf_question_bank(quiz):
             logo_flowable.hAlign = "CENTER"
             story.extend([logo_flowable, Spacer(1, 8)])
 
-        pdf_title = "Horticulture Master Question Bank"
+        pdf_title = str(body.get("document_title") or "Horticulture Master Question Bank").strip()[:160]
+        document_heading = str(body.get("document_heading") or "").strip()[:160]
+        document_subheading = str(body.get("document_subheading") or "").strip()[:240]
         story.append(Paragraph(escape(pdf_title), title_style))
+        if document_heading:
+            story.append(Paragraph(escape(document_heading), ParagraphStyle("HMPOptionalHeading", parent=body_style, fontSize=base_font_size+2, textColor=heading_color, alignment=TA_CENTER, spaceAfter=5)))
+        if document_subheading:
+            story.append(Paragraph(escape(document_subheading), ParagraphStyle("HMPOptionalSubheading", parent=body_style, alignment=TA_CENTER, spaceAfter=8)))
         story.append(Paragraph(f"<b>Category:</b> {escape(str(quiz.get('subject', 'General')))}", metadata_style))
         story.append(Paragraph(f"<b>Topic:</b> {escape(str(quiz.get('topic', 'Quiz')))}", metadata_style))
         story.append(Paragraph(f"<b>Total Questions:</b> {len(quiz.get('questions', []))}", metadata_style))
