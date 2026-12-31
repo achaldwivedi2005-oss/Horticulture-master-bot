@@ -288,6 +288,7 @@ window.renderQuestion=function(){
   '<div class="section"><div class="sectionhead"><h2>Question palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map(function(x,i){const k=String(x.id==null?i:x.id);return '<button class="pal '+(answers[k]!==undefined?'done ':'')+(i===current?'current':'')+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>';}).join("")+'</div></div>'+
   '<button class="btn" style="width:100%" onclick="submitTest(true)">Submit test</button>');
 
+};
 const priorChoose=window.chooseAnswer;
 window.chooseAnswer=async function(i,a){
  if(!window.hmCurrentMode)return priorChoose(i,a);
