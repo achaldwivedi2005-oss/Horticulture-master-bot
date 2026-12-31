@@ -468,7 +468,7 @@ function saveTestQuestionEdit(index){
  let question=document.getElementById("hmTestEditQuestion").value.trim(),tag=document.getElementById("hmTestEditTag")?.value.trim()||"",tagOn=!!document.getElementById("hmTestEditTagOn")?.checked,options=document.getElementById("hmTestEditOptions").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),answerText=document.getElementById("hmTestEditAnswer").value.trim().toUpperCase(),explanation=document.getElementById("hmTestEditExplanation").value.trim(),reference=document.getElementById("hmTestEditReference").value.trim();
  let labels=answerText.split(/[\s,;/]+/).filter(Boolean),correct=labels.map(x=>/^[A-Z]$/.test(x)?x.charCodeAt(0)-65:/^\d+$/.test(x)?Number(x):-1);
  if(!question||options.length<2||!labels.length||correct.some(x=>x<0||x>=options.length)){alert("Question, at least two options and a valid answer are required.");return}
- q.question=question;q.options=options;q.correct=correct.length===1?correct[0]:correct;q.explanation=explanation;q.admin_tag=tag;q.admin_tag_enabled=!!(tag&&tagOn);
+ q.question=question;q.options=options;q.correct=correct.length===1?correct[0]:correct;q.explanation=explanation;q.admin_tag=tag;q.admin_tag_enabled=!!(tag&&tagOn);q.tag=tag;q.tag_enabled=!!(tag&&tagOn);
  if(reference){q.reference=reference;q.book_reference=reference}else{delete q.reference;delete q.book_reference}
  if(!q.question_id){q.question_id="HMQ-"+Math.random().toString(36).slice(2,14).toUpperCase();q.id=q.question_id}
  document.getElementById("hmTestQuestionEditModal")?.remove();if(s.inline){saveTestQuestionChanges(true);return}renderTestQuestionCards();
