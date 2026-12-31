@@ -233,3 +233,14 @@ def seed_jitendra_series(connect_database):
         raise
     finally:
         conn.close()
+
+
+def load_jitendra_series_records():
+    """Read the validated eight-set bundle from this repository without writing to a database."""
+    records, total_questions = _load_records()
+    if len(records) != 8 or total_questions != 600:
+        raise ValueError("Basic Horticulture source bundle must contain 8 sets and 600 questions.")
+    return [
+        {"test_id": test_id, "status": "published", "data": metadata}
+        for test_id, metadata in records
+    ]
