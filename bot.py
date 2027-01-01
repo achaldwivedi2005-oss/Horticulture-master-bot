@@ -12858,6 +12858,17 @@ def admin_question_content_hidden(layout, section=None, kind=None, identifier=No
     return False
 
 
+def admin_question_bank_subject(topic):
+    parts = re.split(r"\\s*[·|/]\\s*", str(topic or ""))
+    return (parts[0].strip() if parts else "") or "General / Other"
+
+def admin_question_test_subject(item, test_id=""):
+    if str(test_id).startswith("basic_horticulture_jitendra_singh_2026_set_"):
+        return "Basic Horticulture"
+    item = item if isinstance(item, dict) else {}
+    subject = str(item.get("series_group") or item.get("series_category") or "General Horticulture").strip()
+    return {"Fruit Science": "Fruit Science (Pomology)", "Vegetable Science": "Vegetable Science (Olericulture)"}.get(subject, subject)
+
 def load_jitendra_series_static_records():
     """Read Basic Horticulture questions from this repository bundle; never seed the database."""
     global _JITENDRA_SERIES_STATIC_CACHE
@@ -14154,8 +14165,7 @@ createEffects();loadHome();
             topics=[]
             layout=load_admin_question_layout()
             for item in grouped.values():
-                parts=re.split(r"\s*[·|/]\s*",str(item.get("topic") or ""))
-                subject=parts[0].strip() if len(parts)>1 else "General / Other"
+                subject=admin_question_bank_subject(item.get("topic"))
                 if not self._is_admin(user) and admin_question_content_hidden(layout,section="mini_quiz",kind="bank",identifier=item.get("topic"),subject=subject):
                     continue
                 item["is_locked"]=item["access_tier"]=="premium" and not (is_prime or self._is_admin(user))
@@ -14175,8 +14185,7 @@ createEffects();loadHome();
             shuffle_questions = str((params.get("shuffle") or ["1"])[0]).strip().lower() not in ("0", "false", "off", "no")
             if topic and not self._is_admin(user):
                 layout=load_admin_question_layout()
-                parts=re.split(r"\s*[·|/]\s*",topic)
-                subject=parts[0].strip() if len(parts)>1 else "General / Other"
+                subject=admin_question_bank_subject(topic)
                 if admin_question_content_hidden(layout,section="mini_quiz",kind="bank",identifier=topic,subject=subject):
                     self._json(404,{"error":"question_set_not_available","message":"This question set is not available right now."}); return
             with self._db() as db:
@@ -14282,7 +14291,7 @@ createEffects();loadHome();
                 item=json.loads(row["data"]); kind=item.get("test_type","full_mock"); category=item.get("series_category","")
                 if not admin_path:
                     section="mini_quiz" if item.get("source_quiz_id") or kind in ("mini_quiz","practice_quiz","topic_quiz") else ("test_series" if kind=="test_series" else "mock_test")
-                    subject=str(item.get("series_group") or item.get("series_category") or "General Horticulture")
+                    subject=admin_question_test_subject(item,row["test_id"])
                     if admin_question_content_hidden(layout,section=section,kind="test",identifier=row["test_id"],subject=subject):
                         continue
                 # Replace legacy non-Handbook Basic Horticulture sets with the
@@ -14354,7 +14363,7 @@ createEffects();loadHome();
             for row in rows:
                 if str(row["test_id"]).startswith("basic_horticulture_jitendra_singh_2026_set_"): continue
                 item=json.loads(row["data"])
-                subject=str(item.get("series_group") or item.get("series_category") or "General Horticulture")
+                subject=admin_question_test_subject(item,row["test_id"])
                 if admin_question_content_hidden(layout,section="test_series",kind="test",identifier=row["test_id"],subject=subject):
                     continue
                 # Do not show the previous database-backed Basic Horticulture
@@ -15924,8 +15933,7 @@ createEffects();loadHome();
                         visibility_section=str(test.get("source_section"))
                     else:
                         visibility_section="test_series" if kind=="test_series" else "mock_test"
-                    raw_subject=str(test.get("series_group") or test.get("series_category") or "General Horticulture")
-                    subject={"Fruit Science":"Fruit Science (Pomology)","Vegetable Science":"Vegetable Science (Olericulture)"}.get(raw_subject,raw_subject)
+                    subject=admin_question_test_subject(test,test_id)
                     if admin_question_content_hidden(load_admin_question_layout(),section=visibility_section,kind="test",identifier=test_id,subject=subject):
                         self._json(404,{"error":"test_unavailable"}); return
                 if kind=="test_series" and not test.get("is_handbook_series") and not test.get("access_tier_admin_set"): tier="premium"
