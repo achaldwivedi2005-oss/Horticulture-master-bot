@@ -15867,6 +15867,19 @@ createEffects();loadHome();
                         open_date=datetime.datetime.fromtimestamp(scheduled_at,datetime.timezone.utc).strftime("%d %b %Y %H:%M UTC")
                         self._json(403,{"error":"test_not_open","message":"This test opens on "+open_date+"."}); return
                 kind=str(test.get("test_type","full_mock"))
+                if not self._is_admin(user):
+                    if is_static_icar_pyq:
+                        visibility_section="pyq"
+                    elif test_id.startswith("basic_horticulture_jitendra_singh_2026_set_"):
+                        visibility_section="test_series"
+                    elif test.get("source_quiz_id") and test.get("source_section") in ("mini_quiz","pyq","test_series","mock_test"):
+                        visibility_section=str(test.get("source_section"))
+                    else:
+                        visibility_section="test_series" if kind=="test_series" else "mock_test"
+                    raw_subject=str(test.get("series_group") or test.get("series_category") or "General Horticulture")
+                    subject={"Fruit Science":"Fruit Science (Pomology)","Vegetable Science":"Vegetable Science (Olericulture)"}.get(raw_subject,raw_subject)
+                    if admin_question_content_hidden(load_admin_question_layout(),section=visibility_section,kind="test",identifier=test_id,subject=subject):
+                        self._json(404,{"error":"test_unavailable"}); return
                 if kind=="test_series" and not test.get("is_handbook_series") and not test.get("access_tier_admin_set"): tier="premium"
                 else: tier=test.get("access_tier") or ("premium" if kind=="test_series" or (test.get("source_quiz_id") and test.get("prime_only",True)) else "public")
                 if tier=="premium" or (test.get("source_quiz_id") and test.get("prime_only",True)):
