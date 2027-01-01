@@ -510,3 +510,95 @@ Explanation: Each litchi belt favors adapted cultivars."""
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuestionStudioMetadataImportTests(unittest.TestCase):
+    def test_tag_after_reference_is_saved_as_question_tag(self):
+        raw = """Q1. Which statement about guava is correct?
+A. Guava is a berry
+B. Guava is a drupe
+C. Guava is a pome
+D. Guava is a capsule
+Answer: A
+Reference: Horticulture Handbook, page 42 | Tag: V. Imp.
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(q["reference"], "Horticulture Handbook, page 42")
+        self.assertEqual(q["tag"], "V. Imp.")
+        self.assertEqual(q["admin_tag"], "V. Imp.")
+        self.assertTrue(q["admin_tag_enabled"])
+
+    def test_tag_on_own_line_is_saved_and_question_type_heading_is_ignored(self):
+        raw = """Q1. Which is a climacteric fruit?
+1. (Questions direct)
+A. Mango
+B. Grape
+C. Citrus
+D. Litchi
+Answer: A
+Reference: Standard Horticulture
+Tag: Prediction JRF/SRF
+"""
+        q = parse_question_text(raw)["questions"][0]
+        self.assertEqual(q["question"], "Which is a climacteric fruit?")
+        self.assertEqual(q["tag"], "Prediction JRF/SRF")
+        self.assertNotIn("Questions direct", q["question"])
+
+
+    def test_plum_pdf_sample_extracts_tags_and_ignores_question_format_labels(self):
+        raw = """Horticulture Master Prime
+Category: Fruit Science | Topic: Plum | Total Questions: 3
+Q1. [Direct]
+Tag: V. Imp.
+Natural interspecific hybridization gave rise to which cultivated allohexaploid plum species?
+A) Prunus salicina
+B) Prunus domestica
+C) Prunus americana
+D) Prunus cerasifera
+Answer: B
+Explanation: European plum is an allohexaploid.
+Reference: ICAR Handbook of Horticulture; Chadha, K.L. | Tag: V. Imp.
+
+Q2. [Direct]
+Tag: Imp.
+Where is the primary centre of origin of Japanese plum?
+A) Japan
+B) Iran
+C) China
+D) Italy
+Answer: C
+Reference: Bose, T.K. — Fruits: Tropical and Subtropical
+
+Q3. [Matching]
+Tag: Prediction JRF
+Match List I (Plum Species) with List II (Botanical Identity):
+List I
+A. Prunus domestica
+B. Prunus insititia
+C. Prunus cerasifera
+D. Prunus spinosa
+List II
+1. European hexaploid plum
+2. Damson or Bullace plum
+3. Diploid Myrobalan cherry plum
+4. Tetraploid sloe or blackthorn
+A) A-1, B-2, C-3, D-4
+B) A-2, B-1, C-4, D-3
+C) A-3, B-4, C-1, D-2
+D) A-4, B-3, C-2, D-1
+Answer: A
+Reference: Westwood, M.N. — Temperate-Zone Pomology
+"""
+        result = parse_question_text(raw, deduplicate=False)
+        self.assertEqual(result["parsed"], 3)
+        q1, q2, q3 = result["questions"]
+        self.assertEqual(q1["tag"], "V. Imp.")
+        self.assertEqual(q1["reference"], "ICAR Handbook of Horticulture; Chadha, K.L.")
+        self.assertEqual(q2["tag"], "Imp.")
+        self.assertEqual(q3["tag"], "Prediction JRF")
+        self.assertEqual(q3["correct"], 0)
+        self.assertEqual(len(q3["options"]), 4)
+        for question in result["questions"]:
+            self.assertTrue(question["admin_tag_enabled"])
+            self.assertNotRegex(question["question"], r"\\[(?:Direct|Matching)\\]")
+            self.assertNotIn("Questions direct", question["question"])

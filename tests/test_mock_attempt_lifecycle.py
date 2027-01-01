@@ -50,6 +50,16 @@ def extract_do_post():
         "json": json,
         "logger": NullLogger(),
         "load_icar_pyq_static_test": lambda test_id: None,
+        "load_admin_question_layout": lambda: {},
+        "admin_question_content_hidden": lambda *args, **kwargs: False,
+        "admin_question_test_subject": lambda item, test_id="": (
+            "Basic Horticulture" if str(test_id).startswith("basic_horticulture_jitendra_singh_2026_set_")
+            else {"Fruit Science": "Fruit Science (Pomology)", "Vegetable Science": "Vegetable Science (Olericulture)"}.get(
+                str((item or {}).get("series_group") or (item or {}).get("series_category") or "General Horticulture"),
+                str((item or {}).get("series_group") or (item or {}).get("series_category") or "General Horticulture")
+            )
+        ),
+        "admin_question_bank_subject": lambda topic: str(topic or "General / Other").split("·")[0].split("|")[0].split("/")[0].strip() or "General / Other",
         "needs_save": False,
         "random": random,
         "time": time,

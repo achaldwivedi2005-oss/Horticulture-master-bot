@@ -1,4 +1,4 @@
-/* ICAR Ph.D. JRF/SRF Previous Year Question Papers — GitHub static bank */
+/* Previous Year Papers Previous Year Question Papers — GitHub static bank */
 (function(){
 "use strict";
 const E=function(v){return typeof esc==="function"?esc(String(v==null?"":v)):String(v==null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));};
@@ -109,18 +109,18 @@ window.showPYQ=function(){
  setPage('<button class="back" onclick="showPractice()">← Practice Hub</button>'+
   '<div class="sectionhead"><h2>📜 Previous Year Questions</h2><span class="pill">Horticulture Master</span></div>'+
   '<div class="panel" style="border:1px solid #d6ad48;background:linear-gradient(145deg,#2c2615,#13251b);cursor:pointer" onclick="showIcarPyqFolder()">'+
-   '<div class="testrow"><b style="color:#ffe49a">♛ ICAR Ph.D. JRF/SRF</b><span class="prime-tag">PRIME</span></div>'+
-   '<h2 style="margin:8px 0">ICAR Ph.D. Previous Year Papers</h2>'+
+   '<div class="testrow"><b style="color:#ffe49a">♛ Previous Year Papers</b><span class="prime-tag">PRIME</span></div>'+
+   '<h2 style="margin:8px 0">Previous Year Papers</h2>'+
    '<p class="muted">Vegetable Science · Fruit Science · Floriculture</p>'+
    '<p class="muted">2020–2024 · 15 papers · 1,800 questions</p><button class="btn" style="width:100%">Open Prime Folder →</button></div>'+
   '<div class="panel" style="margin-top:12px;cursor:pointer" onclick="showIcarPgPYQ()">'+
-   '<b>📘 ICAR PG</b><p class="muted">Existing ICAR PG question collection</p><button class="btn secondary" style="width:100%">Open ICAR PG →</button></div>'+
-  '<div class="panel" style="margin-top:12px;cursor:pointer" onclick="showOtherPYQ()"><b>📚 Other Previous Year Questions</b><p class="muted">ASRB NET and other existing question collections</p><button class="btn secondary" style="width:100%">Open other PYQs →</button></div>');
+   '<b>📘 Graduate Previous Year Papers</b><p class="muted">Existing graduate-level question collection</p><button class="btn secondary" style="width:100%">Open graduate papers →</button></div>'+
+  '<div class="panel" style="margin-top:12px;cursor:pointer" onclick="showOtherPYQ()"><b>📚 Other Previous Year Questions</b><p class="muted">Other existing question collections</p><button class="btn secondary" style="width:100%">Open other PYQs →</button></div>');
 };
 window.showIcarPgPYQ=function(){
- setPage('<button class="back" onclick="showPYQ()">← Previous Year Questions</button><h2>📘 ICAR PG</h2>'+
-  '<p class="muted">Existing ICAR PG question collection. This folder is kept separate from ICAR Ph.D. JRF/SRF.</p>'+
-  '<select id="pyqexam" class="field"><option value="">All exams</option><option>ICAR JRF</option><option>ICAR SRF</option><option>ASRB NET</option></select>'+
+ setPage('<button class="back" onclick="showPYQ()">← Previous Year Questions</button><h2>📘 Graduate Previous Year Papers</h2>'+
+  '<p class="muted">Existing graduate-level question collection. This folder is kept separate from other paper collections.</p>'+
+  '<select id="pyqexam" class="field"><option value="">All exams</option></select>'+
   '<select id="pyqyear" class="field"><option value="">All years</option>'+Array.from({length:15},(_,i)=>'<option>'+(2026-i)+'</option>').join("")+'</select>'+
   '<button class="btn" style="width:100%" onclick="loadPYQ()">Find questions</button>');
 };
@@ -129,10 +129,10 @@ window.showIcarPyqFolder=async function(){
  window.hmCurrentMode=null;window.hmCurrentTestId=null;window.hmCurrentBrand=null;window.hmFeedbackById={};
  navActive(1);
  setPage('<button class="back" onclick="showPYQ()">← Previous Year Questions</button>'+
-  '<div class="sectionhead"><h2>♛ ICAR Ph.D. JRF/SRF</h2><span class="prime-tag">PRIME ONLY</span></div>'+
+  '<div class="sectionhead"><h2>♛ Previous Year Papers</h2><span class="prime-tag">PRIME ONLY</span></div>'+
   '<p class="muted">Official question-paper content supplied to Horticulture Master. Choose a subject and year to configure a complete paper.</p>'+
   '<div class="hero"><div class="eyebrow">Horticulture Master Prime</div><h2>15 Papers · 1,800 Questions</h2><p>2020–2024 · 120 questions per paper · 120 minutes · +4 / −1</p></div>'+
-  '<div id="icarPyqSubjects"><div class="panel">Loading ICAR papers…</div></div>');
+  '<div id="icarPyqSubjects"><div class="panel">Loading previous-year papers…</div></div>');
  try{
   const catalog=await api("/api/icar-pyq/catalog");
   window.hmIcarPyqCatalog=catalog;
@@ -151,25 +151,25 @@ window.showIcarPyqFolder=async function(){
       '<div style="margin-top:8px;color:#ffe49a;font-weight:800">Open Paper →</div></button>';
     }).join("")+'</div></section>';
   }).join("");
- }catch(e){const el=document.getElementById("icarPyqSubjects");if(el)el.innerHTML='<div class="panel">Unable to load ICAR papers: '+E(e.message)+'</div>';}
+ }catch(e){const el=document.getElementById("icarPyqSubjects");if(el)el.innerHTML='<div class="panel">Unable to load previous-year papers: '+E(e.message)+'</div>';}
 };
 window.configureIcarPyqTest=function(testId){
  const t=(window.hmIcarPyqTests||{})[testId];if(!t){alert("Paper details are unavailable. Reopen the ICAR folder.");return;}
  window.hmIcarPyqSelectedTestId=testId;
- setPage('<button class="back" onclick="showIcarPyqFolder()">← ICAR Ph.D. JRF/SRF</button>'+
+ setPage('<button class="back" onclick="showIcarPyqFolder()">← Previous Year Papers</button>'+
   '<div class="hm-series-head"><span class="hm-book-ribbon">✦ HORTICULTURE MASTER ✦</span><span class="prime-tag">♛ PRIME</span></div>'+
-  '<h2>'+E(t.title)+'</h2><p class="muted">120 original questions · Source Question IDs retained · +4 / −1 marking</p>'+
+  '<h2>'+E((t.subject||"Horticulture")+" · "+(t.year||"Previous Year Paper"))+'</h2><p class="muted">120 original questions · Source Question IDs retained · +4 / −1 marking</p>'+
   '<div class="panel"><h3>Choose Test Mode</h3>'+
    '<label class="testrow"><span><b>Exam Mode</b><small class="muted">No answers are shown while attempting. Answer key and review appear after submission.</small></span><input type="radio" name="icarMode" value="exam" checked></label>'+
    '<label class="testrow"><span><b>Practice Mode</b><small class="muted">See the answer and source reference immediately after each response.</small></span><input type="radio" name="icarMode" value="practice"></label></div>'+
   '<div class="panel"><h3>Number of Questions</h3><select id="icarCount" class="field"><option value="120">Full Paper · 120 Questions</option><option value="60">60 Questions · Random Selection</option><option value="30">30 Questions · Random Selection</option></select>'+
    '<h3 style="margin-top:14px">Time Limit (minutes)</h3><input id="icarDuration" class="field" type="number" min="1" max="600" value="120">'+
-   '<h3 style="margin-top:14px">Marking Scheme</h3><select id="icarMarking" class="field"><option value="4,1">+4 / −1 · ICAR Pattern</option><option value="1,0.25">+1 / −0.25</option><option value="1,0">+1 / 0</option></select></div>'+
+   '<h3 style="margin-top:14px">Marking Scheme</h3><select id="icarMarking" class="field"><option value="4,1">+4 / −1 · Standard marking</option><option value="1,0.25">+1 / −0.25</option><option value="1,0">+1 / 0</option></select></div>'+
   '<div class="panel"><b>♛ Prime Member Access</b><p class="muted">This complete paper is available to Horticulture Master Prime Members.</p></div>'+
   '<button class="btn" style="width:100%" onclick="startIcarPyqTest()">Start Test →</button>');
 };
 window.startIcarPyqTest=async function(){
- const id=window.hmIcarPyqSelectedTestId,t=(window.hmIcarPyqTests||{})[id];if(!t){alert("Select an ICAR paper first.");return;}
+ const id=window.hmIcarPyqSelectedTestId,t=(window.hmIcarPyqTests||{})[id];if(!t){alert("Select a paper first.");return;}
  const mode=(document.querySelector('input[name="icarMode"]:checked')||{}).value||"exam";
  const count=Number(document.getElementById("icarCount")?.value||120),duration=Number(document.getElementById("icarDuration")?.value||120);
  const marks=(document.getElementById("icarMarking")?.value||"4,1").split(",");
@@ -177,13 +177,13 @@ window.startIcarPyqTest=async function(){
  if(!Number.isInteger(duration)||duration<1||duration>600){alert("Enter a time limit from 1 to 600 minutes.");return;}
  try{
   const d=await api("/api/mock/start",{test_id:id,mode:mode,question_count:count,duration_minutes:duration,marking:{correct:positive,incorrect:negative},shuffle_questions:count<120});
-  window.hmCurrentMode=mode;window.hmCurrentTestId=id;window.hmFeedbackById={};window.hmTimerDurationSeconds=duration*60;
-  window.hmCurrentBrand="ICAR Ph.D. JRF/SRF · HORTICULTURE MASTER";
-  window.hmCurrentBackFn="showIcarPyqFolder()";window.hmCurrentBackLabel="ICAR Ph.D. JRF/SRF";
+  window.hmCurrentMode=mode;window.hmCurrentTestId=id;window.hmActiveTestId=id;window.hmFeedbackById={};window.hmTimerDurationSeconds=duration*60;
+  window.hmCurrentBrand="HORTICULTURE MASTER · PREVIOUS YEAR PAPERS";
+  window.hmCurrentBackFn="showIcarPyqFolder()";window.hmCurrentBackLabel="Previous Year Papers";
   attemptId=d.attempt_id;questions=d.questions||[];answers={};current=0;deadline=d.deadline;
   if(!questions.length){alert("No questions were returned for this paper.");return;}
   renderQuestion();clearInterval(timer);timer=setInterval(updateTimer,1000);updateTimer();
- }catch(e){if(e.message==="prime_membership_required"||e.message==="premium_required")showPrimePlans();else alert(e.message||"Could not start this ICAR paper.");}
+ }catch(e){if(e.message==="prime_membership_required"||e.message==="premium_required")showPrimePlans();else alert(e.message||"Could not start this paper.");}
 };
 const priorRender=window.renderQuestion;
 window.renderQuestion=function(){
@@ -191,6 +191,15 @@ window.renderQuestion=function(){
  const q=questions[current];if(!q)return;
  const key=String(q.id==null?current:q.id),chosen=answers[key],practice=window.hmCurrentMode==="practice",fb=(window.hmFeedbackById||{})[key];
  const sourceId=q.source_question_id||q.id||"",source=q.source_reference||("Horticulture Master, Question ID: "+sourceId);
+ const tag=(isAdmin&&q.admin_tag_enabled&&q.admin_tag)?'<div class="hm-admin-custom-tag"><img src="/assets/hm_admin_crown.png?v=1" alt="">'+E(q.admin_tag)+'</div>':'';
+ const adminTools=isAdmin?'<div class="hm-inline-question-actions" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:10px 0">'+
+  '<button class="btn" onclick="editActiveMockQuestion(&quot;edit&quot;)">✏️ Edit</button>'+
+  '<button class="btn secondary" onclick="editActiveMockQuestion(&quot;replace&quot;)">↻ Replace</button>'+
+  '<button class="btn secondary" onclick="removeActiveMockQuestion()">Remove</button>'+
+  '<button class="btn secondary" onclick="addActiveMockQuestion()">＋ Add question</button>'+
+  '<button class="btn secondary" onclick="downloadTestSet(window.hmCurrentTestId,&quot;word&quot;)">MS Word</button>'+
+  '<button class="btn secondary" onclick="downloadTestSet(window.hmCurrentTestId,&quot;pdf&quot;)">PDF</button>'+
+  '</div><button class="btn secondary" style="width:100%;margin:8px 0" onclick="openActiveQuestionUpload()">＋ Upload / Manual</button>':'';
  const opts=(q.options||[]).map((o,i)=>{
   let style="";
   if(fb&&fb.is_scored!==false&&Number.isInteger(fb.correct_index)&&fb.correct_index===i)style=' style="border-color:#91e5a3;background:#173b27;color:#fff"';
@@ -203,15 +212,16 @@ window.renderQuestion=function(){
   feedback='<div class="panel" style="margin-top:12px;border-color:'+(unscored?'#62706b':(fb.correct?'#75d69b':'#30343b'))+'"><b>'+(unscored?'Not scored':(fb.correct?'Correct answer ✓':'Incorrect answer'))+'</b>'+(unscored?'':('<p>Correct option: '+E(fb.correct_answer||"")+'</p>'))+'<p class="sub"><b>Source:</b> '+E(fb.source_reference||source)+'</p>'+((fb.explanation||fb.source_answer_note)?'<p><b>Explanation:</b> '+E(fb.explanation||fb.source_answer_note)+'</p>':'')+'</div>';
  }
  const stem=icarQuestionMarkup(q);
- setPage('<button class="back" onclick="showIcarPyqFolder()">← ICAR Ph.D. JRF/SRF</button>'+
+ setPage('<button class="back" onclick="showIcarPyqFolder()">← Previous Year Papers</button>'+
   '<div class="testrow"><span class="pill">'+(practice?'PRACTICE MODE':'EXAM MODE')+'</span><b id="clock" style="color:var(--gold);font-size:19px">--:--</b></div>'+
-  '<div class="hm-series-head"><span class="hm-book-ribbon">✦ ICAR PH.D. JRF/SRF ✦</span><span class="prime-tag">♛ PRIME</span></div>'+
+  '<div class="hm-series-head"><span class="hm-book-ribbon">✦ HORTICULTURE MASTER ✦</span><span class="prime-tag">♛ PRIME</span></div>'+
   '<div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div>'+
-  '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+' · QUESTION ID '+E(sourceId)+'</div>'+stem+
+  '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+' · QUESTION ID '+E(sourceId)+'</div>'+tag+adminTools+stem+
   '<p class="sub"><b>Source:</b> '+E(source)+'</p>'+opts+feedback+
   '<div class="testrow" style="margin-top:18px"><button class="btn secondary" onclick="moveQuestion(-1)" '+(current===0?'disabled':'')+'>← Previous</button><button class="btn" onclick="moveQuestion(1)">'+(current===questions.length-1?'Review':'Next →')+'</button></div>'+
   '<div class="section"><div class="sectionhead"><h2>Question Palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map((x,i)=>'<button class="pal '+(answers[String(x.id??i)]!==undefined?'done ':'')+(i===current?'current':'')+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>').join("")+'</div></div>'+
   '<button class="btn" style="width:100%" onclick="submitTest(true)">Submit Test</button>');
+
 };
 const priorChoose=window.chooseAnswer;
 window.chooseAnswer=async function(i,a){
@@ -226,7 +236,7 @@ window.chooseAnswer=async function(i,a){
 const priorSubmit=window.submitTest;
 window.submitTest=async function(confirmIt){
  if(!String(window.hmCurrentTestId||"").startsWith("icar_phd_jrf_srf__"))return priorSubmit(confirmIt);
- if(confirmIt&&!confirm("Submit this ICAR paper? The full answer key will be shown after submission."))return;
+ if(confirmIt&&!confirm("Submit this paper? The full answer key will be shown after submission."))return;
  clearInterval(timer);
  try{
   const d=await api("/api/mock/submit",{attempt_id:attemptId}),r=d.result||{},review=r.answer_review||[];
@@ -240,10 +250,10 @@ window.submitTest=async function(confirmIt){
    }).join("");
    return '<div class="panel" style="margin:10px 0"><b>Q'+(i+1)+(unscored?' · Not scored':(q.is_correct?' · Correct ✓':(q.user_answer==null?' · Unattempted':' · Incorrect')))+'</b><div style="margin:8px 0">'+icarQuestionMarkup({question:q.question,format_family:q.format_family,list1:q.list1,list2:q.list2,matching_rows:q.matching_rows})+'</div>'+opts+'<p><b>'+(unscored?'Scoring status:':'Correct answer:')+'</b> '+E(q.correct_answer||"Not available")+'</p>'+((q.explanation||q.source_answer_note)?'<p><b>Explanation:</b> '+E(q.explanation||q.source_answer_note)+'</p>':'')+'<p class="sub"><b>Source:</b> '+E(q.source_reference||"Horticulture Master")+'</p>'+(q.source_answer_note?'<p class="sub">'+E(q.source_answer_note)+'</p>':'')+'</div>';
   }).join("");
-  setPage('<button class="back" onclick="showIcarPyqFolder()">← ICAR Ph.D. JRF/SRF</button><div class="hm-series-head"><span class="hm-book-ribbon">✦ ICAR PH.D. JRF/SRF ✦</span><span class="prime-tag">♛ PRIME</span></div>'+
+  setPage('<button class="back" onclick="showIcarPyqFolder()">← Previous Year Papers</button><div class="hm-series-head"><span class="hm-book-ribbon">✦ PREVIOUS YEAR PAPERS ✦</span><span class="prime-tag">♛ PRIME</span></div>'+
    '<div class="hero"><div class="eyebrow">Test Completed</div><h1>Your Result is Ready</h1><div style="font-size:38px;color:var(--gold);font-weight:900;margin:15px 0">'+Number(r.percentage||0).toFixed(1)+'%</div><p>Score '+E(r.score)+' / '+E(r.maximum)+'</p></div>'+
    '<div class="stats"><div class="stat"><b>'+E(r.correct)+'</b><span>Correct</span></div><div class="stat"><b>'+E(r.incorrect)+'</b><span>Incorrect</span></div><div class="stat"><b>'+E(r.unattempted)+'</b><span>Unattempted</span></div><div class="stat"><b>'+E(r.unscored||0)+'</b><span>Not scored</span></div></div>'+
-   '<div class="section"><h2>Answer Key & Review</h2>'+cards+'</div><button class="btn" style="width:100%;margin-top:18px" onclick="showIcarPyqFolder()">Back to ICAR Papers</button>');
+   '<div class="section"><h2>Answer Key & Review</h2>'+cards+'</div><button class="btn" style="width:100%;margin-top:18px" onclick="showIcarPyqFolder()">Back to papers</button>');
  }catch(e){alert(e.message||"Could not submit this ICAR paper.");}
 };
 })();

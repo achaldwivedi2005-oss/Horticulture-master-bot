@@ -141,7 +141,7 @@ def _load_records():
             "series_order": 1000 + set_number,
             "set_number": set_number,
             "difficulty_label": str(source.get("difficulty_label") or ""),
-            "exam_level": str(source.get("exam_level") or "CUET / ICAR JRF / SRF / NET"),
+            "exam_level": "Advanced Horticulture",
             "access_tier": "premium",
             "series_badge": BRAND_TAG,
             "brand_tag": BRAND_TAG,
@@ -233,3 +233,14 @@ def seed_jitendra_series(connect_database):
         raise
     finally:
         conn.close()
+
+
+def load_jitendra_series_records():
+    """Read the validated eight-set bundle from this repository without writing to a database."""
+    records, total_questions = _load_records()
+    if len(records) != 8 or total_questions != 600:
+        raise ValueError("Basic Horticulture source bundle must contain 8 sets and 600 questions.")
+    return [
+        {"test_id": test_id, "status": "published", "data": metadata}
+        for test_id, metadata in records
+    ]

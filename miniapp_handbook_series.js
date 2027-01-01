@@ -20,11 +20,13 @@
   `;
   if (!document.getElementById("hmHandbookStyles")) { const st=document.createElement("style");st.id="hmHandbookStyles";st.textContent=BADGE_CSS;document.head.appendChild(st); }
   const safe=(v)=>typeof esc==="function"?esc(String(v??"")):String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  // Backward-compatible escape helper used by the series renderer.
+  const E=safe;
   const groupOf=(s)=>String(s.series_group||s.subject||s.group||"").toLowerCase();
   function groupFor(s){const n=groupOf(s);if(n.includes("pomo")||n.includes("fruit"))return"Pomology";if(n.includes("oleri")||n.includes("vegetable"))return"Olericulture";if(n.includes("basic")||n.includes("general"))return"Basic Horticulture";return"";}
   function categoryFor(g){return g==="Pomology"?"Fruit Science":g==="Olericulture"?"Vegetable Science":"General Horticulture";}
   function setNo(s){return Number(s.set_number||s.set||0);}
-  function difficultyFor(g,n){if(g==="Pomology"||g==="Olericulture")return["","Hard","Harder","Very Hard","Very Hard+","Advanced JRF","Advanced JRF+","SRF Level","Expert SRF"][n]||"Expert SRF";return["","Hard","Hard","Very Hard","Very Hard","Advanced JRF","Advanced SRF"][n]||"Advanced JRF";}
+  function difficultyFor(g,n){if(g==="Pomology"||g==="Olericulture")return["","Hard","Harder","Very Hard","Very Hard+","Advanced","Advanced+","Expert","Expert+"][n]||"Expert";return["","Hard","Hard","Very Hard","Very Hard","Advanced","Expert"][n]||"Advanced";}
   function validateSeries(root){
     const sets=Array.isArray(root)?root:root.sets,errors=[];
     if(!Array.isArray(sets)||sets.length!==23)return{errors:["JSON must contain exactly 23 sets (6 Basic Horticulture, 9 Pomology, 8 Olericulture)."],sets:[]};
@@ -70,7 +72,7 @@
     anchor.insertAdjacentHTML("beforebegin",`
       <div class="panel" id="hmHandbookImport" style="border:1px solid #c49b43">
         <div class="hm-series-head"><span class="hm-book-ribbon">✦ ${BRAND} ✦</span><span class="pill">23 SETS · 1,380 QUESTIONS</span></div>
-        <h3>Bulk import complete JRF/SRF series</h3>
+        <h3>Bulk import complete question series</h3>
         <p class="muted">Upload the final JSON. The importer checks all 23 sets, 60 questions per set, the required question-format mix, references and exactly one Free set before publishing.</p>
         <input id="hmSeriesJson" class="field" type="file" accept=".json,application/json">
         <button class="btn secondary" style="width:100%;margin-top:8px" onclick="hmValidateHandbookFile()">Validate JSON</button>
@@ -103,8 +105,8 @@
         const payload={test_id:"hm_handbook_2026_"+g.toLowerCase().replace(/[^a-z]+/g,"_")+"_set_"+String(n).padStart(2,"0"),
           title,questions:s.questions,test_type:"test_series",series_category:categoryFor(g),access_tier:free?"public":"premium",
           strict_question_count:60,duration_minutes:Number(s.duration_minutes||120),marking:s.marking||{correct:4,incorrect:1},
-          book_tag:s.book_title||"ICAR, Handbook of Horticulture, Volume I",book_author:s.book_author||"ICAR",
-          book_edition:s.book_edition||"",chapter_tag:s.coverage||s.chapter_tag||"",source_tag:s.source_tag||"Horticulture Master · JRF/SRF",
+          book_tag:s.book_title||"Handbook of Horticulture, Volume I",book_author:s.book_author||"Horticulture",
+          book_edition:s.book_edition||"",chapter_tag:s.coverage||s.chapter_tag||"",source_tag:s.source_tag||"Horticulture Master · Advanced series",
           series_name:BRAND,series_code:"HANDBOOK_HORTICULTURE_2026",series_group:g,series_order:order,set_number:n,
           difficulty_label:s.difficulty_label||difficultyFor(g,n),series_badge:BRAND,brand_tag:BRAND,is_handbook_series:true,
           source_mode:g==="Basic Horticulture"?"Handbook + current official statistics":"Handbook of Horticulture"};
@@ -162,7 +164,7 @@
   window.showTests=function(kind="full_mock"){
     if(kind!=="test_series")return oldShowTests(kind);
     navActive(1);
-    setPage('<button class="back" onclick="home()">← Home</button><div class="hero-actions"><button class="btn secondary" onclick="showTests(\'full_mock\')">Full Mock Tests</button><button class="btn" onclick="showTests(\'test_series\')">Test Series</button></div><div class="sectionhead"><h2>📚 Handbook of Horticulture · Test Series</h2><span class="pill">ICAR JRF / SRF</span></div><div class="hm-series-head"><span class="hm-book-ribbon">✦ '+BRAND+' ✦</span><span class="pill">23 SETS · 1,380 QUESTIONS</span></div><p class="muted">Progressive difficulty · 60 questions in every set · Explanations with printed source references.</p><div id="testlist"><div class="panel">Loading test series…</div></div>'+(isAdmin?'<div class="panel"><b>Admin controls</b><button class="btn" style="width:100%;margin-top:8px" onclick="adminPanel()">Manage and upload series</button><button class="btn secondary" style="width:100%;margin-top:8px" onclick="manageSeriesLocks()">Category access locks</button></div>':""));
+    setPage('<button class="back" onclick="home()">← Home</button><div class="hero-actions"><button class="btn secondary" onclick="showTests(\'full_mock\')">Full Mock Tests</button><button class="btn" onclick="showTests(\'test_series\')">Test Series</button></div><div class="sectionhead"><h2>📚 Handbook of Horticulture · Test Series</h2><span class="pill">Advanced Horticulture</span></div><div class="hm-series-head"><span class="hm-book-ribbon">✦ '+BRAND+' ✦</span><span class="pill">23 SETS · 1,380 QUESTIONS</span></div><p class="muted">Progressive difficulty · 60 questions in every set · Explanations with printed source references.</p><div id="testlist"><div class="panel">Loading test series…</div></div>'+(isAdmin?'<div class="panel"><b>Admin controls</b><button class="btn" style="width:100%;margin-top:8px" onclick="adminPanel()">Manage and upload series</button><button class="btn secondary" style="width:100%;margin-top:8px" onclick="manageSeriesLocks()">Category access locks</button></div>':""));
     api("/api/test-series").then(d=>{
       const el=document.getElementById("testlist");if(!el)return;
       const source=d.tests||[];
@@ -220,13 +222,13 @@ window.configureHandbookTest=function(id){
  const m=t.marking||{};
  setPage('<button class="back" onclick="showTests(&quot;test_series&quot;)">← Test Series</button>'+
  '<div class="hm-series-head"><span class="hm-book-ribbon">✦ HANDBOOK OF HORTICULTURE ✦</span><span class="pill">'+E(t.series_group)+' · SET '+E(t.set_number)+'</span></div>'+
- '<h2>'+E(t.title)+'</h2><p class="muted">Choose a mode, question count, time limit and marking scheme.</p>'+
+ '<h2>'+E((t.series_group||"Horticulture")+" · Set "+(t.set_number||""))+'</h2><p class="muted">Choose a mode, question count, time limit and marking scheme.</p>'+
  '<div class="panel"><h3>Test mode</h3><label class="testrow"><span><b>Exam Mode</b><small class="muted">No answers appear while attempting. The full answer key and references appear only after all selected questions are submitted.</small></span><input type="radio" name="hm_mode" value="exam" checked onchange="updateHandbookModeNote()"></label>'+
  '<label class="testrow"><span><b>Practice Mode</b><small class="muted">The correct answer, explanation and reference appear immediately after each response.</small></span><input type="radio" name="hm_mode" value="practice" onchange="updateHandbookModeNote()"></label><div id="hmModeNote" class="hm-mode-note" role="status" aria-live="polite">EXAM MODE selected — the complete answer key is revealed only after all selected questions are submitted.</div></div>'+
  '<div class="panel"><h3>Number of questions</h3><select id="hmQuestionCount" class="field"><option value="60">All 60 questions</option><option value="30">30 questions · Random selection</option></select>'+
  '<h3 style="margin-top:14px">Time limit (minutes)</h3><input id="hmDuration" class="field" type="number" min="1" max="600" value="'+Number(t.duration_minutes||120)+'">'+
  '<h3 style="margin-top:14px">Marking scheme</h3><select id="hmMarkPreset" class="field" onchange="document.getElementById(&quot;hmCustomMarks&quot;).style.display=this.value===&quot;custom&quot;?&quot;grid&quot;:&quot;none&quot;">'+
- '<option value="4,1">+4 / −1 · ICAR default</option><option value="1,0.25">+1 / −0.25</option><option value="1,0">+1 / 0</option><option value="custom">Custom marking</option></select>'+
+ '<option value="4,1">+4 / −1 · Standard marking</option><option value="1,0.25">+1 / −0.25</option><option value="1,0">+1 / 0</option><option value="custom">Custom marking</option></select>'+
  '<div id="hmCustomMarks" class="formgrid" style="display:none;margin-top:10px"><label>Correct answer marks<input id="hmCorrectMarks" class="field" type="number" step="0.25" value="'+Number(m.correct==null?4:m.correct)+'"></label><label>Incorrect answer penalty<input id="hmWrongMarks" class="field" type="number" step="0.25" value="'+Number(m.incorrect==null?1:m.incorrect)+'"></label></div></div>'+
  '<button class="btn" style="width:100%;margin-top:14px" onclick="startHandbookTest()">Start Test →</button>');
  window.hmSelectedTestId=id;
@@ -248,7 +250,7 @@ window.startHandbookTest=async function(){
  if(!Number.isFinite(positive)||!Number.isFinite(penalty)||positive<0||penalty<0||positive>100||penalty>100){alert("Enter valid marking values from 0 to 100.");return;}
  try{
   const d=await api("/api/mock/start",{test_id:id,mode:mode,question_count:count,duration_minutes:duration,marking:{correct:positive,incorrect:penalty}});
-  window.hmCurrentMode=mode;window.hmCurrentTestId=id;window.hmFeedbackById={};window.hmTimerDurationSeconds=duration*60;
+  window.hmCurrentMode=mode;window.hmCurrentTestId=id;window.hmActiveTestId=id;window.hmFeedbackById={};window.hmTimerDurationSeconds=duration*60;
   attemptId=d.attempt_id;questions=d.questions||[];answers={};current=0;deadline=d.deadline;
   if(!questions.length){alert("No questions were returned for this set.");return;}
   renderQuestion();clearInterval(timer);timer=setInterval(updateTimer,1000);updateTimer();
@@ -260,6 +262,15 @@ window.renderQuestion=function(){
  const q=questions[current];if(!q)return;
  const key=String(q.id==null?current:q.id),chosen=answers[key],practice=window.hmCurrentMode==="practice",fb=(window.hmFeedbackById||{})[key];
  const stem=typeof questionContentMarkup==="function"?questionContentMarkup(q):'<div class="qtext">'+E(q.question||q.text||"")+'</div>';
+ const tag=(isAdmin&&q.admin_tag_enabled&&q.admin_tag)?'<div class="hm-admin-custom-tag"><img src="/assets/hm_admin_crown.png?v=1" alt="">'+E(q.admin_tag)+'</div>':'';
+ const adminTools=isAdmin?'<div class="hm-inline-question-actions" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:10px 0">'+
+  '<button class="btn" onclick="editActiveMockQuestion(&quot;edit&quot;)">✏️ Edit</button>'+
+  '<button class="btn secondary" onclick="editActiveMockQuestion(&quot;replace&quot;)">↻ Replace</button>'+
+  '<button class="btn secondary" onclick="removeActiveMockQuestion()">Remove</button>'+
+  '<button class="btn secondary" onclick="addActiveMockQuestion()">＋ Add question</button>'+
+  '<button class="btn secondary" onclick="downloadTestSet(window.hmCurrentTestId,&quot;word&quot;)">MS Word</button>'+
+  '<button class="btn secondary" onclick="downloadTestSet(window.hmCurrentTestId,&quot;pdf&quot;)">PDF</button>'+
+  '</div><button class="btn secondary" style="width:100%;margin:8px 0" onclick="openActiveQuestionUpload()">＋ Upload / Manual</button>':'';
  const opts=(q.options||[]).map(function(o,i){
   let st="";if(fb&&Number(fb.correct_index)===i)st=' style="border-color:#91e5a3;background:#173b27"';else if(fb&&Number(chosen)===i)st=' style="border-color:#e58f80;background:#3a201e"';
   return '<button class="option '+(String(chosen)===String(i)?"selected":"")+'"'+st+(practice&&chosen!==undefined?' disabled':'')+' onclick="chooseAnswer('+current+','+i+')">'+String.fromCharCode(65+i)+'. '+E(o)+'</button>';
@@ -272,10 +283,11 @@ window.renderQuestion=function(){
   (fb.source_reference?'<p><a target="_blank" rel="noopener" href="'+E(fb.source_reference)+'">Open source reference</a></p>':'')+'</div>';
  setPage('<button class="back" onclick="showTests(&quot;test_series&quot;)">← Test Series</button><div class="testrow"><span class="pill">'+(practice?'PRACTICE MODE':'EXAM MODE')+'</span><b id="clock" style="color:var(--gold);font-size:19px">--:--</b></div>'+
   '<div class="hm-series-head"><span class="hm-book-ribbon">✦ HANDBOOK OF HORTICULTURE ✦</span></div><div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div>'+
-  '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+'</div>'+stem+opts+feedback+
+  '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+'</div>'+tag+adminTools+stem+opts+feedback+
   '<div class="testrow" style="margin-top:18px"><button class="btn secondary" onclick="moveQuestion(-1)" '+(current===0?'disabled':'')+'>← Previous</button><button class="btn" onclick="moveQuestion(1)">'+(current===questions.length-1?'Review':'Next →')+'</button></div>'+
   '<div class="section"><div class="sectionhead"><h2>Question palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map(function(x,i){const k=String(x.id==null?i:x.id);return '<button class="pal '+(answers[k]!==undefined?'done ':'')+(i===current?'current':'')+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>';}).join("")+'</div></div>'+
   '<button class="btn" style="width:100%" onclick="submitTest(true)">Submit test</button>');
+
 };
 const priorChoose=window.chooseAnswer;
 window.chooseAnswer=async function(i,a){
@@ -314,7 +326,7 @@ function hmEditBookQuestion(q,isNew){
  const explanation=ask("Explanation",q.explanation||"");if(explanation===null)return false;
  const questionId=ask("Question / source ID",q.source_question_id||q.question_id||q.id||"");if(questionId===null)return false;
  const refType=ask("Reference type: handbook or official_statistics",q.source_type||q.source_mode||(q.source_title?"official_statistics":"handbook"));if(refType===null)return false;
- const book=ask("Book title / tag",q.book_tag||q.book_title||"ICAR, Handbook of Horticulture, Volume I");if(book===null)return false;
+ const book=ask("Book title / tag",q.book_tag||q.book_title||"Handbook of Horticulture, Volume I");if(book===null)return false;
  const author=ask("Book author",q.book_author||"");if(author===null)return false;
  const edition=ask("Book edition",q.book_edition||"");if(edition===null)return false;
  const bookReference=ask("Full book reference",q.book_reference||"");if(bookReference===null)return false;
@@ -327,7 +339,7 @@ function hmEditBookQuestion(q,isNew){
  const chapter=ask("Chapter / coverage tag",q.chapter_tag||"");if(chapter===null)return false;
  const tag=ask("Question tag",q.tag||"HANDBOOK OF HORTICULTURE");if(tag===null)return false;
  const family=ask("Question format family",q.format_family||"direct");if(family===null)return false;
- const level=ask("Exam level",q.exam_level||"ICAR JRF/SRF");if(level===null)return false;
+ const level=ask("Exam level",q.exam_level||"Advanced Horticulture");if(level===null)return false;
  const sourceTag=ask("Source tag",q.source_tag||"HANDBOOK OF HORTICULTURE");if(sourceTag===null)return false;
  const oldPhoto=q.photo||"",photoDefault=oldPhoto.startsWith("data:image/")?"[uploaded image retained]":oldPhoto;
  const photo=ask("Optional image HTTPS URL or Telegram photo file ID; keep uploaded image marker to retain",photoDefault);if(photo===null)return false;
@@ -356,7 +368,7 @@ function hmEditBookQuestion(q,isNew){
 window.editTestQuestion=function(index){const s=window.hmEditingTest;if(!s)return;const q=s.questions[Number(index)];if(q&&hmEditBookQuestion(q,false))window.editTestQuestionsRender();};
 window.hmAddHandbookQuestion=function(){
  const s=window.hmEditingTest;if(!s||!Array.isArray(s.questions))return;
- const q={id:"hm_admin_"+Date.now()+"_"+(s.questions.length+1),question:"",options:[],correct:0,explanation:"",book_tag:"ICAR, Handbook of Horticulture, Volume I",book_reference:"",page_reference:"",reference_pages:[],tag:"HANDBOOK OF HORTICULTURE",brand_tag:"HANDBOOK OF HORTICULTURE",series_badge:"HANDBOOK OF HORTICULTURE"};
+ const q={id:"hm_admin_"+Date.now()+"_"+(s.questions.length+1),question:"",options:[],correct:0,explanation:"",book_tag:"Handbook of Horticulture, Volume I",book_reference:"",page_reference:"",reference_pages:[],tag:"HANDBOOK OF HORTICULTURE",brand_tag:"HANDBOOK OF HORTICULTURE",series_badge:"HANDBOOK OF HORTICULTURE"};
  if(hmEditBookQuestion(q,true))window.editTestQuestionsRender();
 };
 const priorEditor=window.editTestQuestionsRender;

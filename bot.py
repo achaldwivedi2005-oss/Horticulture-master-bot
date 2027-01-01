@@ -64,7 +64,7 @@ from question_studio import (
     build_generation_prompt, validate_generated_questions, is_duplicate, normalize_sequence_question,
     BulkQuestionEditError, prepare_bulk_question_updates, normalize_practice_question_for_import,
 )
-from jitendra_series_seed import seed_jitendra_series
+from jitendra_series_seed import load_jitendra_series_records
 from live_quiz_reporting import (
     append_compact_question_bank,
     build_live_quiz_ranking,
@@ -1469,8 +1469,15 @@ async def cleanup_stale_sessions():
                 creation.pop(uid, None)
             to_delete_sessions = []
             for sid, sess in group_sessions.items():
-                if not sess.get("running") and sess.get("state") == "lobby":
+                if sess.get("running"):
+                    continue
+                if sess.get("state") == "lobby":
                     if current_time - sess.get("question_start", current_time) > 14400:
+                        to_delete_sessions.append(sid)
+                elif sess.get("state") == "finished":
+                    # Keep final-question admin ticks available for 24 hours.
+                    completed_at = float(sess.get("completed_at") or sess.get("question_start") or current_time)
+                    if current_time - completed_at > 86400:
                         to_delete_sessions.append(sid)
             for sid in to_delete_sessions:
                 group_sessions.pop(sid, None)
@@ -2250,11 +2257,15 @@ def parse_question(block):
     image_tokens = re.findall(r"\[\[HMP_IMAGE_(\d+)\]\]", block)
     if image_tokens:
         block = re.sub(r"\[\[HMP_IMAGE_\d+\]\]", "", block)
-    tag_match = re.search(r"(?im)^\s*(tag|exam|year|book|chapter)\s*:\s*(.+?)\s*$", block)
-    question_tag_type = tag_match.group(1).strip().lower() if tag_match else ""
-    question_tag = tag_match.group(2).strip() if tag_match else ""
+    # Tags may be printed at the end of the question heading (e.g. "Q1. [Direct] Tag: V. Imp.")
+    # or on a separate line. Extract the tag value, but never treat labels such as [Direct]
+    # or [Matching] as question text or as the custom tag itself.
+    tag_match = re.search(r"(?im)(?:^|[ \t])tag\s*:\s*([^\r\n]+)", block)
+    question_tag_type = "tag" if tag_match else ""
+    question_tag = tag_match.group(1).strip() if tag_match else ""
     if tag_match:
         block = block[:tag_match.start()] + block[tag_match.end():]
+    block = re.sub(r"(?im)^\s*\[(?:direct|matching|assertion\s*[–-]?\s*reason|statement|consider\s+the\s+following\s+(?:statements|pairs))\]\s*", "", block)
     custom_timer = None
     timer_match = TIMER_REGEX.search(block)
     if timer_match:
@@ -6221,21 +6232,6 @@ async def send_group_question(sid, context):
                     except Exception:
                         pass
 
-                try:
-                    admin_control = await context.bot.send_message(
-                        session["chat_id"],
-                        f"🛠 Admin control · Q{idx + 1}/{len(questions)}",
-                        reply_markup=InlineKeyboardMarkup([[
-                            InlineKeyboardButton(
-                                "🔴 ADMIN Marked" if q.get("admin_marked") is True else "☑️ Admin Tick",
-                                callback_data=f"admin_tick|{sid}|{idx}",
-                            )
-                        ]]),
-                    )
-                    session.setdefault("admin_control_msg_ids", {})[str(idx)] = admin_control.message_id
-                    session.setdefault("sent_msgs", []).append(admin_control.message_id)
-                except Exception as admin_control_error:
-                    logger.debug("Could not add live quiz admin tick for Q%s: %s", idx + 1, admin_control_error.__class__.__name__)
                 break
             except RetryAfter as e:
                 logger.warning(f"Flood control {e.retry_after}s")
@@ -6576,10 +6572,14 @@ def build_quiz_attempt_record(quiz, session, player):
 async def finish_group(sid, context):
     """End quiz + reward referrals + rich leaderboard + MS Word."""
     global needs_save, system_data
-    session = group_sessions.pop(sid, None)
+    # Keep the completed session briefly so the admin-only question tick
+    # controls remain usable after the final poll/leaderboard is posted.
+    session = group_sessions.get(sid)
     if not session or not session.get("running"):
         return
     session["running"] = False
+    session["state"] = "finished"
+    session["completed_at"] = time.time()
     stop_quiz_typing_indicator(session)
     needs_save = True
     question_bank_task = None
@@ -6654,8 +6654,8 @@ async def finish_group(sid, context):
             bool(leaderboard_sent),
         )
 
-        # Cleanup cannot hold up the report or block the bot event loop.
-        asyncio.create_task(force_remove_session_db(sid))
+        # The finished session remains in the normal database snapshot until
+        # stale-session cleanup removes it, preserving admin tick state.
 
         channel_delivery_enabled = bool(system_data.get("feat_share_channel", True))
         report_destination = session["chat_id"]
@@ -7767,8 +7767,14 @@ def sync_generate_pdf_question_bank(quiz):
             logo_flowable.hAlign = "CENTER"
             story.extend([logo_flowable, Spacer(1, 8)])
 
-        pdf_title = "Horticulture Master Question Bank"
+        pdf_title = str(body.get("document_title") or "Horticulture Master Question Bank").strip()[:160]
+        document_heading = str(body.get("document_heading") or "").strip()[:160]
+        document_subheading = str(body.get("document_subheading") or "").strip()[:240]
         story.append(Paragraph(escape(pdf_title), title_style))
+        if document_heading:
+            story.append(Paragraph(escape(document_heading), ParagraphStyle("HMPOptionalHeading", parent=body_style, fontSize=base_font_size+2, textColor=heading_color, alignment=TA_CENTER, spaceAfter=5)))
+        if document_subheading:
+            story.append(Paragraph(escape(document_subheading), ParagraphStyle("HMPOptionalSubheading", parent=body_style, alignment=TA_CENTER, spaceAfter=8)))
         story.append(Paragraph(f"<b>Category:</b> {escape(str(quiz.get('subject', 'General')))}", metadata_style))
         story.append(Paragraph(f"<b>Topic:</b> {escape(str(quiz.get('topic', 'Quiz')))}", metadata_style))
         story.append(Paragraph(f"<b>Total Questions:</b> {len(quiz.get('questions', []))}", metadata_style))
@@ -8759,15 +8765,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     uid = query.from_user.id
     data = query.data or ""
-    # The Admin Tick control is visible in the group, but only the configured
-    # Horticulture Master admin can use it.
-    if data.startswith("admin_tick|") and uid != ADMIN_ID:
-        try:
-            await query.answer("Only the Horticulture Master admin can mark questions.", show_alert=True)
-        except BadRequest:
-            pass
-        return
-
     # Acknowledge immediately so Telegram's short callback deadline is not
     # consumed by database checks, network requests, or concurrent handlers.
     try:
@@ -8779,40 +8776,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         raise
 
     if await is_banned(uid):
-        return
-    if data.startswith("admin_tick|"):
-        parts = data.split("|", 2)
-        if len(parts) != 3:
-            return
-        sid, raw_index = parts[1], parts[2]
-        session = group_sessions.get(sid)
-        if not session or not session.get("running"):
-            return
-        try:
-            question_index = int(raw_index)
-        except (TypeError, ValueError):
-            return
-        questions = session.get("questions") or []
-        if not 0 <= question_index < len(questions):
-            return
-        question = questions[question_index]
-        if not isinstance(question, dict):
-            return
-        marked = question.get("admin_marked") is not True
-        question["admin_marked"] = marked
-        needs_save = True
-        button_label = "🔴 ADMIN Marked" if marked else "☑️ Admin Tick"
-        try:
-            await query.edit_message_reply_markup(
-                reply_markup=InlineKeyboardMarkup([[
-                    InlineKeyboardButton(
-                        button_label,
-                        callback_data=f"admin_tick|{sid}|{question_index}",
-                    )
-                ]])
-            )
-        except Exception as exc:
-            logger.warning("Could not refresh admin tick button for Q%s: %s", question_index + 1, exc.__class__.__name__)
         return
     if data.startswith("qrep|"):
         if uid != ADMIN_ID:
@@ -12619,6 +12582,317 @@ def load_icar_pyq_matching_overrides():
     return _ICAR_PYQ_MATCHING_OVERRIDES_CACHE
 
 
+_JITENDRA_SERIES_STATIC_CACHE = None
+STATIC_QUESTION_OVERRIDES_PATH = os.path.join(RENDER_DISK_PATH, "hm_static_question_overrides.json")
+STATIC_QUESTION_OVERRIDES_LOCK = Lock()
+STATIC_QUESTION_EDITABLE_FIELDS = (
+    "question", "text", "options", "correct", "explanation", "reference",
+    "book_reference", "page_reference", "reference_pages", "admin_tag",
+    "admin_tag_enabled", "tag", "tag_enabled", "matching_rows", "list1",
+    "list2", "list1_title", "list2_title", "format_family", "sequence_items",
+    "sequence_direction",
+)
+STATIC_QUESTION_GITHUB_REPO = "achaldwivedi2005-oss/Horticulture-master-bot"
+STATIC_QUESTION_GITHUB_BRANCH = "hm-question-bank-data"
+STATIC_QUESTION_GITHUB_PATH = "runtime/question_overrides.json"
+_STATIC_QUESTION_GITHUB_CACHE = {"data": None, "sha": "", "loaded_at": 0.0}
+
+def _github_question_data_request(method, payload=None):
+    token = (os.getenv("HM_GITHUB_TOKEN") or "").strip()
+    if not token:
+        raise RuntimeError("GitHub question backup is not configured. Add HM_GITHUB_TOKEN to Render environment variables.")
+    url = "https://api.github.com/repos/" + STATIC_QUESTION_GITHUB_REPO + "/contents/" + STATIC_QUESTION_GITHUB_PATH
+    if method == "GET":
+        url += "?ref=" + urllib.parse.quote(STATIC_QUESTION_GITHUB_BRANCH, safe="")
+    data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=data,
+        method=method,
+        headers={
+            "Authorization": "Bearer " + token,
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "Horticulture-Master-Bot",
+            **({"Content-Type": "application/json"} if data is not None else {}),
+        },
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+def load_static_question_overrides():
+    token = (os.getenv("HM_GITHUB_TOKEN") or "").strip()
+    if token:
+        now = time.monotonic()
+        with STATIC_QUESTION_OVERRIDES_LOCK:
+            cache = _STATIC_QUESTION_GITHUB_CACHE
+            if isinstance(cache.get("data"), dict) and now - float(cache.get("loaded_at") or 0) < 20:
+                return copy.deepcopy(cache["data"])
+            try:
+                remote = _github_question_data_request("GET")
+                encoded = str(remote.get("content") or "").replace("\n", "")
+                decoded = base64.b64decode(encoded).decode("utf-8") if encoded else "{}"
+                data = json.loads(decoded)
+                if not isinstance(data, dict):
+                    raise ValueError("GitHub override backup must contain a JSON object.")
+                _STATIC_QUESTION_GITHUB_CACHE.update({
+                    "data": data, "sha": str(remote.get("sha") or ""), "loaded_at": now,
+                })
+                return copy.deepcopy(data)
+            except Exception:
+                logger.exception("STATIC_QUESTION_OVERRIDES_GITHUB_READ_FAILED")
+                if isinstance(cache.get("data"), dict):
+                    return copy.deepcopy(cache["data"])
+    with STATIC_QUESTION_OVERRIDES_LOCK:
+        try:
+            with open(STATIC_QUESTION_OVERRIDES_PATH, "r", encoding="utf-8") as source_file:
+                data = json.load(source_file)
+            return data if isinstance(data, dict) else {}
+        except FileNotFoundError:
+            return {}
+        except Exception:
+            logger.exception("STATIC_QUESTION_OVERRIDES_READ_FAILED")
+            return {}
+
+def apply_static_question_overrides(test_id, test):
+    overrides = load_static_question_overrides().get(str(test_id), {})
+    if not isinstance(overrides, dict) or not overrides:
+        return test
+    output = copy.deepcopy(test)
+    set_marker=overrides.get("__set__",{})
+    if isinstance(set_marker,dict) and set_marker.get("__deleted") is True:
+        output["_admin_deleted"]=True
+    base_questions = output.get("questions") if isinstance(output.get("questions"), list) else []
+    merged = []
+    for question in base_questions:
+        q = copy.deepcopy(question)
+        qid = str(q.get("question_id") or q.get("id") or q.get("source_question_id") or "")
+        patch = overrides.get(qid, {})
+        if isinstance(patch, dict) and patch.get("__removed") is True:
+            continue
+        if isinstance(patch, dict):
+            for key in STATIC_QUESTION_EDITABLE_FIELDS:
+                if key in patch:
+                    q[key] = copy.deepcopy(patch[key])
+        merged.append(q)
+    for qid, patch in overrides.items():
+        if isinstance(patch, dict) and isinstance(patch.get("__new"), dict):
+            merged.append(copy.deepcopy(patch["__new"]))
+    output["questions"] = merged
+    output["question_count"] = len(merged)
+    return output
+
+def save_static_question_overrides(test_id, source_test, updated_questions):
+    """Persist compact question deltas in the Bot repo data branch, not Supabase."""
+    if not (os.getenv("HM_GITHUB_TOKEN") or "").strip():
+        raise RuntimeError("Persistent backup is not configured yet. Add HM_GITHUB_TOKEN to Render environment variables before saving these edits.")
+    source_questions = source_test.get("questions") if isinstance(source_test, dict) else []
+    updated_questions = updated_questions if isinstance(updated_questions, list) else []
+    base = {
+        str(q.get("question_id") or q.get("id") or q.get("source_question_id") or ""): q
+        for q in source_questions if isinstance(q, dict)
+    }
+    current = {
+        str(q.get("question_id") or q.get("id") or q.get("source_question_id") or ""): q
+        for q in updated_questions if isinstance(q, dict)
+    }
+    if not all(base) or not all(current):
+        raise ValueError("Every question needs a stable Question ID before it can be saved.")
+    delta = {}
+    for qid, original in base.items():
+        if qid not in current:
+            delta[qid] = {"__removed": True}
+            continue
+        changed = {
+            key: copy.deepcopy(current[qid].get(key))
+            for key in STATIC_QUESTION_EDITABLE_FIELDS
+            if current[qid].get(key) != original.get(key)
+        }
+        if changed:
+            delta[qid] = changed
+    for qid, question in current.items():
+        if qid not in base:
+            delta[qid] = {"__new": copy.deepcopy(question)}
+    existing = load_static_question_overrides()
+    existing[str(test_id)] = delta
+    serialized = json.dumps(existing, ensure_ascii=False, separators=(",", ":"))
+    with STATIC_QUESTION_OVERRIDES_LOCK:
+        sha = str(_STATIC_QUESTION_GITHUB_CACHE.get("sha") or "")
+        if not sha:
+            remote = _github_question_data_request("GET")
+            sha = str(remote.get("sha") or "")
+        payload = {
+            "message": "Update Mini App question overrides for " + str(test_id),
+            "content": base64.b64encode(serialized.encode("utf-8")).decode("ascii"),
+            "branch": STATIC_QUESTION_GITHUB_BRANCH,
+            "sha": sha,
+        }
+        updated = _github_question_data_request("PUT", payload)
+        _STATIC_QUESTION_GITHUB_CACHE.update({
+            "data": existing,
+            "sha": str((updated.get("content") or {}).get("sha") or sha),
+            "loaded_at": time.monotonic(),
+        })
+        try:
+            os.makedirs(os.path.dirname(STATIC_QUESTION_OVERRIDES_PATH), exist_ok=True)
+            temp_path = STATIC_QUESTION_OVERRIDES_PATH + ".tmp"
+            with open(temp_path, "w", encoding="utf-8") as output_file:
+                output_file.write(serialized)
+                output_file.flush()
+                os.fsync(output_file.fileno())
+            os.replace(temp_path, STATIC_QUESTION_OVERRIDES_PATH)
+        except Exception:
+            logger.warning("STATIC_QUESTION_OVERRIDES_LOCAL_MIRROR_FAILED", exc_info=True)
+    return {
+        "changed": sum(1 for value in delta.values() if not value.get("__removed") and not value.get("__new")),
+        "removed": sum(1 for value in delta.values() if value.get("__removed")),
+        "added": sum(1 for value in delta.values() if value.get("__new")),
+        "backup": "github",
+    }
+
+def save_static_question_set_deletion(test_id):
+    """Persist a delete tombstone for a repository-backed static set in the Bot data branch."""
+    if not (os.getenv("HM_GITHUB_TOKEN") or "").strip():
+        raise RuntimeError("Persistent backup is not configured. Add HM_GITHUB_TOKEN to Render before deleting repository-backed sets.")
+    existing=load_static_question_overrides()
+    existing[str(test_id)]={"__set__":{"__deleted":True}}
+    serialized=json.dumps(existing,ensure_ascii=False,separators=(",",":"))
+    with STATIC_QUESTION_OVERRIDES_LOCK:
+        sha=str(_STATIC_QUESTION_GITHUB_CACHE.get("sha") or "")
+        if not sha:
+            remote=_github_question_data_request("GET")
+            sha=str(remote.get("sha") or "")
+        payload={"message":"Delete static question set "+str(test_id),
+                 "content":base64.b64encode(serialized.encode("utf-8")).decode("ascii"),
+                 "branch":STATIC_QUESTION_GITHUB_BRANCH,"sha":sha}
+        updated=_github_question_data_request("PUT",payload)
+        _STATIC_QUESTION_GITHUB_CACHE.update({"data":existing,"sha":str((updated.get("content") or {}).get("sha") or sha),"loaded_at":time.monotonic()})
+        try:
+            os.makedirs(os.path.dirname(STATIC_QUESTION_OVERRIDES_PATH),exist_ok=True)
+            temp_path=STATIC_QUESTION_OVERRIDES_PATH+".tmp"
+            with open(temp_path,"w",encoding="utf-8") as output_file:
+                output_file.write(serialized);output_file.flush();os.fsync(output_file.fileno())
+            os.replace(temp_path,STATIC_QUESTION_OVERRIDES_PATH)
+        except Exception:
+            logger.warning("STATIC_QUESTION_SET_DELETE_LOCAL_MIRROR_FAILED",exc_info=True)
+    return True
+
+
+ADMIN_QUESTION_LAYOUT_KEY = "__admin_layout__"
+ADMIN_QUESTION_LAYOUT_SECTIONS = ("mini_quiz", "mock_test", "test_series", "pyq")
+
+def normalize_admin_question_layout(value):
+    value = value if isinstance(value, dict) else {}
+    base = list(ADMIN_QUESTION_LAYOUT_SECTIONS)
+    order = [str(x) for x in value.get("categoryOrder", []) if str(x) in base] if isinstance(value.get("categoryOrder"), list) else []
+    order = order + [x for x in base if x not in order]
+    def clean_keys(items, limit=2000):
+        if not isinstance(items, list):
+            return []
+        return list(dict.fromkeys(str(x).strip()[:240] for x in items if str(x).strip()))[:limit]
+    def clean_order_map(mapping):
+        if not isinstance(mapping, dict):
+            return {}
+        cleaned = {}
+        for key, items in list(mapping.items())[:120]:
+            if isinstance(items, list):
+                cleaned[str(key)[:180]] = clean_keys(items, 300)
+        return cleaned
+    return {
+        "categoryOrder": order,
+        "hidden": clean_keys(value.get("hidden")),
+        "showHidden": bool(value.get("showHidden", False)),
+        "folderOrder": clean_order_map(value.get("folderOrder")),
+        "itemOrder": clean_order_map(value.get("itemOrder")),
+    }
+
+def load_admin_question_layout():
+    document = load_static_question_overrides()
+    return normalize_admin_question_layout(document.get(ADMIN_QUESTION_LAYOUT_KEY, {}))
+
+def save_admin_question_layout(value):
+    """Persist admin section/folder/set layout preferences in the Bot repo data branch."""
+    if not (os.getenv("HM_GITHUB_TOKEN") or "").strip():
+        raise RuntimeError("GitHub backup is not configured. Add HM_GITHUB_TOKEN to Render before saving admin layout changes.")
+    existing = load_static_question_overrides()
+    existing[ADMIN_QUESTION_LAYOUT_KEY] = normalize_admin_question_layout(value)
+    serialized = json.dumps(existing, ensure_ascii=False, separators=(",", ":"))
+    with STATIC_QUESTION_OVERRIDES_LOCK:
+        sha = str(_STATIC_QUESTION_GITHUB_CACHE.get("sha") or "")
+        if not sha:
+            remote = _github_question_data_request("GET")
+            sha = str(remote.get("sha") or "")
+        payload = {
+            "message": "Update Horticulture Master question bank layout",
+            "content": base64.b64encode(serialized.encode("utf-8")).decode("ascii"),
+            "branch": STATIC_QUESTION_GITHUB_BRANCH,
+            "sha": sha,
+        }
+        updated = _github_question_data_request("PUT", payload)
+        _STATIC_QUESTION_GITHUB_CACHE.update({
+            "data": existing,
+            "sha": str((updated.get("content") or {}).get("sha") or sha),
+            "loaded_at": time.monotonic(),
+        })
+        try:
+            os.makedirs(os.path.dirname(STATIC_QUESTION_OVERRIDES_PATH), exist_ok=True)
+            temp_path = STATIC_QUESTION_OVERRIDES_PATH + ".tmp"
+            with open(temp_path, "w", encoding="utf-8") as output_file:
+                output_file.write(serialized)
+                output_file.flush()
+                os.fsync(output_file.fileno())
+            os.replace(temp_path, STATIC_QUESTION_OVERRIDES_PATH)
+        except Exception:
+            logger.warning("ADMIN_QUESTION_LAYOUT_LOCAL_MIRROR_FAILED", exc_info=True)
+    return existing[ADMIN_QUESTION_LAYOUT_KEY]
+
+def admin_question_content_hidden(layout, section=None, kind=None, identifier=None, subject=None):
+    settings = normalize_admin_question_layout(layout)
+    hidden = set(settings.get("hidden", []))
+    if section and "category:" + str(section) in hidden:
+        return True
+    if section and subject and "folder:" + str(section) + ":" + str(subject) in hidden:
+        return True
+    if kind and identifier and "item:" + str(kind) + ":" + str(identifier) in hidden:
+        return True
+    return False
+
+
+def admin_question_bank_subject(topic):
+    parts = re.split(r"\\s*[·|/]\\s*", str(topic or ""))
+    return (parts[0].strip() if parts else "") or "General / Other"
+
+def admin_question_test_subject(item, test_id=""):
+    if str(test_id).startswith("basic_horticulture_jitendra_singh_2026_set_"):
+        return "Basic Horticulture"
+    item = item if isinstance(item, dict) else {}
+    subject = str(item.get("series_group") or item.get("series_category") or "General Horticulture").strip()
+    return {"Fruit Science": "Fruit Science (Pomology)", "Vegetable Science": "Vegetable Science (Olericulture)"}.get(subject, subject)
+
+def load_jitendra_series_static_records():
+    """Read Basic Horticulture questions from this repository bundle; never seed the database."""
+    global _JITENDRA_SERIES_STATIC_CACHE
+    if _JITENDRA_SERIES_STATIC_CACHE is None:
+        records = load_jitendra_series_records()
+        _JITENDRA_SERIES_STATIC_CACHE = {}
+        for item in records:
+            key=str(item["test_id"])
+            static={"test_id":key,"status":"published",**copy.deepcopy(item["data"])}
+            if not apply_static_question_overrides(key,static).get("_admin_deleted"):
+                _JITENDRA_SERIES_STATIC_CACHE[key]=static
+    return _JITENDRA_SERIES_STATIC_CACHE
+
+def load_jitendra_series_static_test(test_id, apply_overrides=True):
+    key = str(test_id or "").strip()
+    if not key.startswith("basic_horticulture_jitendra_singh_2026_set_"):
+        return None
+    item = load_jitendra_series_static_records().get(key)
+    if not item:
+        return None
+    copied = copy.deepcopy(item)
+    return apply_static_question_overrides(key, copied) if apply_overrides else copied
+
+
 def load_icar_pyq_catalog():
     global _ICAR_PYQ_CATALOG_CACHE
     if _ICAR_PYQ_CATALOG_CACHE is None:
@@ -12627,16 +12901,19 @@ def load_icar_pyq_catalog():
             catalog = json.load(source_file)
         if not isinstance(catalog, dict) or not isinstance(catalog.get("tests"), list):
             raise ValueError("Invalid ICAR Ph.D. JRF/SRF catalog")
+        deleted=load_static_question_overrides()
+        catalog["tests"]=[entry for entry in catalog["tests"] if not (isinstance(deleted.get(str(entry.get("test_id"))),dict) and deleted[str(entry.get("test_id"))].get("__set__",{}).get("__deleted") is True)]
         _ICAR_PYQ_CATALOG_CACHE = catalog
     return _ICAR_PYQ_CATALOG_CACHE
 
 
-def load_icar_pyq_static_test(test_id):
+def load_icar_pyq_static_test(test_id, apply_overrides=True):
     test_id = str(test_id or "").strip()
     if not test_id.startswith("icar_phd_jrf_srf__"):
         return None
     if test_id in _ICAR_PYQ_TEST_CACHE:
-        return _ICAR_PYQ_TEST_CACHE[test_id]
+        cached = _ICAR_PYQ_TEST_CACHE[test_id]
+        return apply_static_question_overrides(test_id, cached) if apply_overrides else copy.deepcopy(cached)
     catalog = load_icar_pyq_catalog()
     entry = next((item for item in catalog["tests"] if str(item.get("test_id")) == test_id), None)
     if not entry:
@@ -12683,7 +12960,7 @@ def load_icar_pyq_static_test(test_id):
             question["matching_rows"] = []
 
     _ICAR_PYQ_TEST_CACHE[test_id] = test
-    return test
+    return apply_static_question_overrides(test_id, test) if apply_overrides else copy.deepcopy(test)
 
 
 class MiniAppHandler(BaseHTTPRequestHandler):
@@ -13030,7 +13307,7 @@ button:disabled{opacity:.65;cursor:not-allowed}
 .guest-qnum.current{outline:2px solid #f4cc70;border-color:#f4cc70}
 .guest-qnum.done{background:#263342;border-color:#8db8d8;color:#fff}
 @media(max-width:380px){.guest-match{gap:6px;padding:8px}.guest-match-row{padding:8px 5px;font-size:12px}.guest-qgrid{grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.guest-qnum{min-height:36px}}
-</style></head><body><div id="snow"></div><div id="hm-splash" role="status" aria-live="polite"><div class="hm-splash-logo-wrap"><img class="hm-splash-logo" src="/assets/miniapp_leaf_crown.png?v=37" alt="Horticulture Master official logo"></div><div class="hm-splash-name"><span class="brand-green">HORTICULTURE</span><span class="brand-gold">MASTER</span></div><div class="hm-please-wait">PLEASE WAIT<span class="hm-wait-dots">...</span></div><div class="hm-version">V37.0</div></div><main class="wrap">
+ .hm-admin-custom-tag{display:inline-flex;align-items:center;gap:6px;margin:8px 0 5px;padding:5px 10px;border:1px solid #f5d47a;border-radius:999px;color:#ffe49b;background:linear-gradient(100deg,#2c2108,#725315,#2c2108);font-size:11px;font-weight:900;box-shadow:0 0 12px #f5d47a88;animation:hmAdminTagShine 1.7s ease-in-out infinite}.hm-admin-custom-tag img{width:16px;height:16px;object-fit:contain;display:inline-block}.hm-inline-question-actions{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.hm-test-question-edit{width:min(620px,100%)}@keyframes hmAdminTagShine{50%{filter:brightness(1.45);box-shadow:0 0 20px #ffe49baa}}</style></head><body><div id="snow"></div><div id="hm-splash" role="status" aria-live="polite"><div class="hm-splash-logo-wrap"><img class="hm-splash-logo" src="/assets/miniapp_leaf_crown.png?v=37" alt="Horticulture Master official logo"></div><div class="hm-splash-name"><span class="brand-green">HORTICULTURE</span><span class="brand-gold">MASTER</span></div><div class="hm-please-wait">PLEASE WAIT<span class="hm-wait-dots">...</span></div><div class="hm-version">V37.0</div></div><main class="wrap">
 <header class="top"><div class="brand"><img class="brand-mark" src="/assets/miniapp_leaf_crown.png?v=37" alt="Horticulture Master crown and leaves"><div class="brandcopy"><div class="brandname"><span class="brand-green">HORTICULTURE</span><span class="brand-gold">MASTER</span></div></div></div><div class="avatar" id="avatar">HM</div></header>
 <div id="app"><div class="hero"><div class="eyebrow">Premium learning space</div><h1>Grow your knowledge.<br>Master your goals.</h1><p>Competitive exam preparation for the next generation of horticulture professionals.</p><div class="hero-actions"><button class="btn" onclick="showTests()">Explore Mock Tests</button><button class="btn secondary" onclick="showGames()">Play & Learn</button></div></div></div>
 </main><nav class="bottom"><button class="nav active" onclick="home()"><span>⌂</span>Home</button><button class="nav" onclick="showTests()"><span>▤</span>Tests</button><button class="nav" onclick="showGames()"><span>♟</span>Games</button><button class="nav" onclick="showProfile()"><span>◉</span>Profile</button></nav>
@@ -13205,8 +13482,88 @@ function renderGuestDemo(){
 
 async function loadHome(){try{let d=await api("/api/dashboard");userName=d.name||"Student";isAdmin=!!d.admin;miniappPrime=!!d.miniapp_prime;window.hmEffects={...(d.effects||{}),snow:true};createEffects();phoneVerified=!!d.phone_verified;phoneMasked=d.phone_masked||"";streak=Number(d.streak||0);userXP=Number(d.xp||0);userPlayed=Number(d.played||0);userPhoto=(tg.initDataUnsafe&&tg.initDataUnsafe.user&&tg.initDataUnsafe.user.photo_url)||"";let av=document.getElementById("avatar");av.classList.toggle("prime",miniappPrime);if(userPhoto)av.innerHTML='<img src="'+esc(userPhoto)+'" alt="'+esc(userName)+'" style="width:100%;height:100%;border-radius:50%;object-fit:cover">';else av.textContent=(userName[0]||"H").toUpperCase();let t=await api("/api/mock/tests?kind=full_mock");tests=t.tests||[];pingPresence();setInterval(pingPresence,30000)}catch(e){userName="Guest";tests=[]}await Promise.all([home(),loadAnnouncements()]);await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));hideSplash()}
 function showPractice(){navActive(1);setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>📚 Horticulture Practice Hub</h2><span class="pill">10-question drills</span></div>'+(isAdmin?'<button class="btn secondary" style="width:100%;margin:8px 0" onclick="practiceAdminPanel()">＋ Upload / Manage Question Bank & PYQs</button>':'')+'<div class="grid"><div class="tile" onclick="showPYQ()"><div class="ico">📜</div><b>Previous Year Questions</b><small>ICAR JRF • SRF • ASRB NET</small></div><div class="tile" onclick="showFlashcards()"><div class="ico">🃏</div><b>Flashcards</b><small>Scientific names, families, varieties</small></div></div><button class="btn secondary" style="width:100%;margin:12px 0" onclick="showHandbookSeries()">📘 Handbook of Horticulture · JRF/SRF 12 Sets</button><div class="sectionhead" style="margin-top:20px"><h2>Topic-wise Mini Quizzes</h2><span class="sub">10 questions each</span></div><div id="topics" class="panel">Loading subjects…</div>');api("/api/practice/topics").then(d=>{let el=document.getElementById("topics");if(!el)return;let a=d.topics||[];if(!a.length){el.innerHTML="<b>Practice questions are being added.</b><p class=muted>Pomology, Olericulture, Floriculture and Post-Harvest Technology will appear here.</p>";return}el.innerHTML=a.map(x=>'<div class="testrow" style="padding:10px 0;border-bottom:1px solid #ffffff15"><div><b>'+esc(x.topic)+'</b><p class="muted">'+x.count+' questions available</p></div>'+(x.is_locked?'<span class="pill">⭐ Prime · Locked</span>':(x.count?'<button class="btn" data-topic="'+esc(x.topic)+'" onclick="startPractice(this.dataset.topic)">Start →</button>':'<span class="pill">Coming Soon</span>'))+'</div>').join("")}).catch(e=>{let el=document.getElementById("topics");if(el)el.textContent=e.message})}
-function startPractice(topic,query="",limit=10){practiceTopic=topic||(query.includes("type=truefalse")?"Horti Rapid Fire":query.includes("type=origin")?"Crop Origin Match":"Previous Year Questions");practiceScore=0;practiceIndex=0;practiceAnswered=false;api("/api/practice/questions?topic="+encodeURIComponent(topic)+query+"&limit="+Math.max(1,Math.min(50,Number(limit)||10))).then(d=>{practiceQs=d.questions||[];if(topic.startsWith("Handbook JRF/SRF · Set "))practiceQs.sort((a,b)=>Number(a.order_index||0)-Number(b.order_index||0));if(!practiceQs.length){alert("This set has not been uploaded yet.");return}renderPractice()}).catch(e=>{if(e.message==="premium_required")showPrimePlans();else alert(e.message)})}
-function renderPractice(){let q=practiceQs[practiceIndex];if(!q)return;setPage('<button class="back" onclick="showPractice()">← Practice Hub</button><div class="sectionhead"><h2>'+esc(practiceTopic)+'</h2><span class="pill">'+(practiceIndex+1)+' / '+practiceQs.length+'</span></div><div class="bar"><i style="width:'+((practiceIndex+1)/practiceQs.length*100)+'%"></i></div><div class="panel" style="'+(q.is_golden?'border:1px solid #d4a72c;box-shadow:0 0 18px #d4a72c55;background:linear-gradient(145deg,#2b230d,#10251b)':'')+'">'+(q.is_golden?'<div style="color:#ffd700;font-weight:900;text-shadow:0 0 9px #ffd70088;margin-bottom:8px">✨ GOLDEN QUESTION ✨</div>':'')+'<div class="sub">QUESTION '+(practiceIndex+1)+'</div>'+(q.photo_url?'<img src="'+esc(q.photo_url)+'" alt="Question image" style="display:block;width:100%;max-height:280px;object-fit:contain;border-radius:13px;margin:10px 0;background:#0a1a12">':'')+renderQuestionStem(q)+''+(q.options||[]).map((o,i)=>'<button class="option" id="pracopt'+i+'" onclick="answerPractice('+i+')">'+String.fromCharCode(65+i)+'. '+esc(o)+'</button>').join("")+'<div id="pracfeedback" class="muted" style="margin-top:12px"></div><button id="pracnext" class="btn" style="width:100%;margin-top:14px" disabled onclick="nextPractice()">'+(practiceIndex===practiceQs.length-1?"Finish drill":"Next question →")+'</button></div>')}
+function startPractice(topic,query="",limit=10){practiceTopic=topic||(query.includes("type=truefalse")?"Horti Rapid Fire":query.includes("type=origin")?"Crop Origin Match":"Previous Year Questions");window.hmPracticeApiTopic=topic;window.hmPracticeQuery=query;window.hmPracticeLimit=Math.max(1,Math.min(50,Number(limit)||10));practiceScore=0;practiceIndex=0;practiceAnswered=false;api("/api/practice/questions?topic="+encodeURIComponent(topic)+query+"&limit="+window.hmPracticeLimit).then(d=>{practiceQs=d.questions||[];if(topic.startsWith("Handbook JRF/SRF · Set "))practiceQs.sort((a,b)=>Number(a.order_index||0)-Number(b.order_index||0));if(!practiceQs.length){alert("This set has not been uploaded yet.");return}renderPractice()}).catch(e=>{if(e.message==="premium_required")showPrimePlans();else alert(e.message)})}
+function renderPractice(){
+ let q=practiceQs[practiceIndex];if(!q)return;
+ let tag=String(q.admin_tag||q.tag||""),tagOn=q.admin_tag?!!q.admin_tag_enabled:q.tag_enabled!==false;
+ setPage('<button class="back" onclick="showPractice()">← Practice Hub</button><div class="sectionhead"><h2>'+esc(practiceTopic)+'</h2><span class="pill">'+(practiceIndex+1)+' / '+practiceQs.length+'</span></div>'+
+  '<div class="bar"><i style="width:'+((practiceIndex+1)/practiceQs.length*100)+'%"></i></div>'+
+  '<div class="panel" style="'+(q.is_golden?'border:1px solid #d4a72c;box-shadow:0 0 18px #d4a72c55;background:linear-gradient(145deg,#2b230d,#10251b)':'')+'">'+
+  (q.is_golden?'<div style="color:#ffd700;font-weight:900;text-shadow:0 0 9px #ffd70088;margin-bottom:8px">✨ GOLDEN QUESTION ✨</div>':'')+
+  '<div class="sub">QUESTION '+(practiceIndex+1)+'</div>'+
+  (isAdmin&&tag&&tagOn?'<div class="hm-admin-custom-tag"><img src="/assets/hm_admin_crown.png?v=1" alt="">'+esc(tag)+'</div>':'')+
+  (q.photo_url?'<img src="'+esc(q.photo_url)+'" alt="Question image" style="display:block;width:100%;max-height:280px;object-fit:contain;border-radius:13px;margin:10px 0;background:#0a1a12">':'')+
+  renderQuestionStem(q)+
+  (isAdmin?'<div class="hm-inline-question-actions"><button class="btn" onclick="editActivePracticeQuestion()">✏️ Edit</button><button class="btn secondary" onclick="replaceActivePracticeQuestion()">↻ Replace</button><button class="btn secondary" onclick="removeActivePracticeQuestion()">Remove</button></div>':'')+
+  (q.options||[]).map((o,i)=>'<button class="option" id="pracopt'+i+'" onclick="answerPractice('+i+')">'+String.fromCharCode(65+i)+'. '+esc(o)+'</button>').join("")+
+  '<div id="pracfeedback" class="muted" style="margin-top:12px"></div>'+
+  '<button id="pracnext" class="btn" style="width:100%;margin-top:14px" disabled onclick="nextPractice()">'+(practiceIndex===practiceQs.length-1?"Finish drill":"Next question →")+'</button>'+
+  (isAdmin?'<button class="btn secondary" style="width:100%;margin-top:8px" onclick="addActivePracticeQuestion()">＋ Add question</button><button class="btn secondary" style="width:100%;margin-top:8px" onclick="practiceAdminPanel()">Upload file / manual entry</button>':'')+
+  '</div>');
+}
+async function refreshActivePracticeQuestions(focusId){
+ const topic=window.hmPracticeApiTopic??practiceTopic,query=window.hmPracticeQuery||"",limit=window.hmPracticeLimit||50;
+ const d=await api("/api/practice/questions?topic="+encodeURIComponent(topic)+query+"&limit="+limit);
+ practiceQs=d.questions||[];
+ const ix=practiceQs.findIndex(x=>String(x.id||x.question_id||"")===String(focusId||""));
+ if(ix>=0)practiceIndex=ix;else practiceIndex=Math.max(0,Math.min(practiceIndex,practiceQs.length-1));
+ practiceAnswered=false;renderPractice();
+}
+async function openActivePracticeEditor(mode){
+ if(!isAdmin){alert("Admin access required");return}
+ const q=practiceQs[practiceIndex]||{};
+ const id=mode==="add"?"":String(q.id||q.question_id||"");
+ let source={...q};
+ if(mode!=="add"){
+  const d=await api("/api/admin/practice-sets");
+  let entry=null;for(const set of d.sets||[]){entry=(set.questions||[]).find(x=>String(x.id)===id);if(entry)break}
+  if(!entry)throw new Error("Question not found in the saved question bank.");
+  source=entry.question||source;source.question_type=entry.question_type||source.question_type||"mcq";
+ }
+ const answer=Array.isArray(source.correct)?source.correct.map(x=>Number.isInteger(x)?String.fromCharCode(65+x):String(x)).join(","):Number.isInteger(source.correct)?String.fromCharCode(65+source.correct):String(source.correct??"");
+ const tag=source.admin_tag||source.tag||"",tagOn=source.admin_tag?!!source.admin_tag_enabled:source.tag_enabled!==false;
+ const html='<div class="hm-edit-overlay" id="hmActivePracticeEditModal"><div class="hm-edit-modal hm-test-question-edit"><div class="testrow"><h3>'+(mode==="add"?"Add question":"Edit question")+'</h3><button class="btn secondary" onclick="document.getElementById(\'hmActivePracticeEditModal\').remove()">Close</button></div>'+
+  '<label>Question<textarea id="hmPracEditQuestion" class="field" rows="4">'+esc(source.question||source.text||"")+'</textarea></label>'+
+  '<label>Options · one per line<textarea id="hmPracEditOptions" class="field" rows="5">'+esc((source.options||[]).join("\n"))+'</textarea></label>'+
+  '<label>Correct answer · A or A,C<input id="hmPracEditAnswer" class="field" value="'+esc(answer)+'"></label>'+
+  '<label>Explanation<textarea id="hmPracEditExplanation" class="field" rows="3">'+esc(source.explanation||"")+'</textarea></label>'+
+  '<label>Reference<textarea id="hmPracEditReference" class="field" rows="2">'+esc(source.reference||source.book_reference||source.page_reference||"")+'</textarea></label>'+
+  '<label>Custom tag<input id="hmPracEditTag" class="field" maxlength="48" value="'+esc(tag)+'" placeholder="Type any tag"></label>'+
+  '<label><input type="checkbox" id="hmPracEditTagOn" '+(tagOn?"checked":"")+'> Show crown tag above this question</label>'+
+  '<button class="btn" style="width:100%;margin-top:12px" onclick="saveActivePracticeQuestion(\''+mode+'\',\''+esc(id)+'\')">Save question</button></div></div>';
+ document.getElementById("app").insertAdjacentHTML("beforeend",html);
+}
+async function editActivePracticeQuestion(){try{await openActivePracticeEditor("edit")}catch(e){alert(e.message)}}
+async function replaceActivePracticeQuestion(){try{await openActivePracticeEditor("replace")}catch(e){alert(e.message)}}
+async function addActivePracticeQuestion(){try{await openActivePracticeEditor("add")}catch(e){alert(e.message)}}
+async function saveActivePracticeQuestion(mode,id){
+ const question=document.getElementById("hmPracEditQuestion").value.trim(),options=document.getElementById("hmPracEditOptions").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),answerText=document.getElementById("hmPracEditAnswer").value.trim().toUpperCase(),explanation=document.getElementById("hmPracEditExplanation").value.trim(),reference=document.getElementById("hmPracEditReference").value.trim(),tag=document.getElementById("hmPracEditTag").value.trim(),tagOn=document.getElementById("hmPracEditTagOn").checked;
+ const labels=answerText.split(/[\s,;/]+/).filter(Boolean),correct=labels.map(x=>/^[A-Z]$/.test(x)?x.charCodeAt(0)-65:/^\d+$/.test(x)?Number(x):-1);
+ if(!question||options.length<2||!labels.length||correct.some(x=>x<0||x>=options.length)){alert("Enter the question, at least two options and a valid answer.");return}
+ const payload={question,options,correct:correct.length===1?correct[0]:correct,explanation,reference,book_reference:reference,tag,tag_enabled:!!(tag&&tagOn),admin_tag:tag,admin_tag_enabled:!!(tag&&tagOn)};
+ try{
+  if(mode==="add"){
+   let topic=window.hmPracticeApiTopic||practiceTopic||"Previous Year Questions";
+   const result=await api("/api/admin/practice-questions",{topic:topic,question_type:"mcq",access_tier:"premium",questions:[payload]});
+   document.getElementById("hmActivePracticeEditModal")?.remove();
+   await refreshActivePracticeQuestions(result.question_ids?.[0]?.id||"");
+   alert("Question added to "+topic+".");
+  }else{
+   payload.action="edit";payload.question_id=id;payload.question_type=(practiceQs[practiceIndex]||{}).question_type||"mcq";
+   await api("/api/admin/practice-questions/manage",payload);
+   document.getElementById("hmActivePracticeEditModal")?.remove();
+   await refreshActivePracticeQuestions(id);
+   alert(mode==="replace"?"Question replaced.":"Question updated.");
+  }
+ }catch(e){alert(e.message||"Could not save this question.")}
+}
+async function removeActivePracticeQuestion(){
+ if(!isAdmin)return;
+ let q=practiceQs[practiceIndex]||{},id=String(q.id||q.question_id||"");
+ if(!id){alert("Question ID not available.");return}
+ if(!confirm("Remove this question from the question bank?"))return;
+ try{await api("/api/admin/practice-questions/manage",{action:"delete",question_id:id});await refreshActivePracticeQuestions("");alert("Question removed from the question bank.")}catch(e){alert(e.message)}
+}
 function answerPractice(i){if(practiceAnswered)return;practiceAnswered=true;let q=practiceQs[practiceIndex],ok=Array.isArray(q.correct)?q.correct.includes(i):Number(q.correct)===i;if(ok)practiceScore++;(q.options||[]).forEach((o,j)=>{let el=document.getElementById("pracopt"+j);if(el){el.disabled=true;if(Array.isArray(q.correct)?q.correct.includes(j):Number(q.correct)===j)el.style.borderColor="#8fe7a1";else if(j===i)el.style.borderColor="#e58f80"}});let fb=document.getElementById("pracfeedback");if(fb)fb.innerHTML=(ok?"<b style=color:#9bea9a>Correct! ✓</b>":"<b style=color:#ffb6a9>Incorrect</b>")+"<p>Correct answer: "+esc(Array.isArray(q.correct)?q.correct.map(x=>q.options[x]).join(", "):q.options[Number(q.correct)]||q.correct)+"</p>"+(q.explanation?'<p>'+esc(q.explanation)+'</p>':"")+(q.book_reference?'<p class="guest-bookref"><b>Book reference:</b> '+esc(q.book_reference)+'</p>':q.page_reference?'<p class="guest-bookref"><b>Book reference:</b> '+esc(q.page_reference)+'</p>':"");let n=document.getElementById("pracnext");if(n)n.disabled=false}
 function nextPractice(){if(!practiceAnswered)return;practiceIndex++;practiceAnswered=false;if(practiceIndex>=practiceQs.length){api("/api/practice/complete",{score:practiceScore,total:practiceQs.length}).catch(()=>{});setPage('<button class="back" onclick="showPractice()">← Practice Hub</button><div class="hero"><div class="eyebrow">Drill completed</div><h1>Good work! 🌱</h1><div style="font-size:36px;color:var(--gold);font-weight:900">'+practiceScore+' / '+practiceQs.length+'</div><p>Your practice score</p></div><button class="btn" style="width:100%;margin-top:16px" onclick="startPractice(\''+esc(practiceTopic)+'\',\'\',50)">Retry set</button>');return}renderPractice()}
 async function showHandbookSeries(){
@@ -13236,23 +13593,85 @@ async function adminAnnouncements(){if(!isAdmin)return;setPage('<button class="b
 function adminEffects(){if(!isAdmin)return;let fx=window.hmEffects||{snow:true,stars:true};setPage('<button class="back" onclick="home()">← Home</button><h2>✨ Mini App Visual Effects</h2><div class="panel"><label style="display:flex;align-items:center;gap:12px;padding:12px 0"><input id="snowToggle" type="checkbox" '+(fx.snow?'checked':'')+'> ❄️ Snowfall animation</label><label style="display:flex;align-items:center;gap:12px;padding:12px 0"><input id="starToggle" type="checkbox" '+(fx.stars?'checked':'')+'> ⭐ Starfall animation</label><button class="btn" style="width:100%" onclick="saveEffects()">Save effects settings</button></div>')}async function saveEffects(){let snow=document.getElementById("snowToggle").checked,stars=document.getElementById("starToggle").checked;try{await api("/api/admin/effects",{snow:snow,stars:stars});window.hmEffects={snow:snow,stars:stars};createEffects();alert("Visual effects settings saved.")}catch(e){alert(e.message)}}
 async function aiProviderStudio(){if(!isAdmin)return;setPage('<button class="back" onclick="home()">← Home</button><h2>🤖 AI Provider & Model Studio</h2><p class="muted">Gemini, ChatGPT/OpenAI, Claude, Grok, Groq, OpenRouter, Mistral and custom HTTPS-compatible APIs. API keys are encrypted on the server and never displayed again.</p><div class="panel"><label class="sub">AI Provider</label><select id="aiProvider" class="field" onchange="loadAIProviderFields()"></select><label class="sub">Model ID / alias</label><input id="aiModel" class="field" placeholder="Provider model ID or supported alias (Auto only if supported)"><label class="sub">API Base URL (HTTPS)</label><input id="aiBase" class="field" placeholder="Provider default endpoint"><label class="sub">API Key (leave blank to keep saved key)</label><input id="aiKey" class="field" type="password" autocomplete="new-password" placeholder="Paste API key here"><label><input id="aiPublic" type="checkbox"> Allow non-admin users to use Telegram AI assistant</label><div id="aiKeyStatus" class="muted"></div><button class="btn" style="width:100%;margin-top:12px" onclick="saveAIProvider()">Save & Activate Provider</button></div><div id="aiProviderList" class="panel">Loading…</div>');try{let d=await api("/api/admin/ai-settings");window.hmAIProviders=d.providers||[];let sel=document.getElementById("aiProvider");sel.innerHTML=window.hmAIProviders.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.label)+'</option>').join("");sel.value=d.active_provider||"gemini";document.getElementById("aiPublic").checked=!!d.public_enabled;loadAIProviderFields();document.getElementById("aiProviderList").innerHTML="<b>Provider key status</b>"+window.hmAIProviders.map(p=>'<p>'+esc(p.label)+' · '+(p.configured?'Key saved ✓':'Key not configured')+' · '+esc(p.model||'No model selected')+'</p>').join("")}catch(e){let el=document.getElementById("aiProviderList");if(el)el.textContent=e.message}}function loadAIProviderFields(){let p=(window.hmAIProviders||[]).find(x=>x.id===document.getElementById("aiProvider")?.value);if(!p)return;document.getElementById("aiModel").value=p.model||"";document.getElementById("aiBase").value=p.base_url||"";document.getElementById("aiKey").value="";document.getElementById("aiKeyStatus").textContent=p.configured?"API key already saved. Leave blank to keep it.":"No API key saved."}async function saveAIProvider(){let provider=document.getElementById("aiProvider").value,model=document.getElementById("aiModel").value.trim(),base_url=document.getElementById("aiBase").value.trim(),api_key=document.getElementById("aiKey").value,public_enabled=document.getElementById("aiPublic").checked;if(!model){alert("Enter a model ID or provider-supported alias.");return}let saved=(window.hmAIProviders||[]).find(p=>p.id===provider)?.configured;if(!api_key&&!saved){alert("Enter this provider's API key.");return}try{await api("/api/admin/ai-settings",{provider:provider,model:model,base_url:base_url,api_key:api_key,public_enabled:public_enabled});document.getElementById("aiKey").value="";alert("Provider saved and activated. API key is encrypted and hidden.");aiProviderStudio()}catch(e){alert(e.message)}}async function myQuizAdminPanel(){if(!isAdmin){alert("Admin access required");return}setPage('<button class="back" onclick="home()">← Home</button><h2>✏️ Edit Quiz · Section Placement</h2><p class="muted">Choose where each saved Bot quiz appears. Add or remove Test Series, Mini Quiz, PYQ and Mock Test independently; removing one destination will not remove the others.</p><div id="myquizadmin" class="panel">Loading your quizzes…</div>');try{let d=await api("/api/admin/my-quizzes"),el=document.getElementById("myquizadmin");if(!el)return;let a=d.quizzes||[];if(!a.length){el.textContent="No Bot quizzes found.";return}el.innerHTML=a.map(q=>'<div class="panel" style="margin:10px 0"><b>'+esc(q.title)+'</b><p class="muted">'+esc(q.subject)+' · '+q.questions+' questions</p><p class="muted">Current sections: '+((q.assigned_sections||[]).join(", ")||"None")+'</p>'+[['test_series','Test Series'],['mini_quiz','Mini Quiz'],['pyq','PYQ'],['mock_test','Mock Test']].map(([v,l])=>'<label style="display:block;padding:5px 0"><input type="checkbox" class="quizAssign" data-section="'+v+'" data-id="'+esc(q.id)+'" '+((q.assigned_sections||[]).includes(v)?'checked':'')+'> '+l+'</label>').join('')+'<button class="btn" style="width:100%;margin-top:10px" data-id="'+esc(q.id)+'" onclick="saveQuizAssignments(this.dataset.id)">Save section assignments</button></div>').join("")}catch(e){let el=document.getElementById("myquizadmin");if(el)el.textContent=e.message}}async function saveQuizAssignments(id){let nodes=Array.from(document.querySelectorAll(".quizAssign")).filter(x=>x.dataset.id===id),sections=nodes.filter(x=>x.checked).map(x=>x.dataset.section);if(!confirm("Apply these independent quiz sections: "+(sections.join(", ")||"None")+"?"))return;try{await api("/api/admin/my-quiz/manage",{quiz_id:id,action:"assign_sections",sections:sections});alert("Quiz sections updated.");myQuizAdminPanel()}catch(e){alert(e.message)}}async function manageMiniQuiz(id,action){try{await api("/api/admin/my-quiz/manage",{quiz_id:id,action:action});myQuizAdminPanel()}catch(e){alert(e.message)}}function showTests(kind="full_mock"){navActive(1);setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>Tests & Test Series</h2><span class="pill">Exam practice</span></div><div class="hero-actions"><button class="btn '+(kind==='test_series'?'secondary':'')+'" onclick="showTests(\'full_mock\')">Full Mock Tests</button><button class="btn '+(kind==='full_mock'?'secondary':'')+'" onclick="showTests(\'test_series\')">Test Series</button></div><p class="muted">'+(kind==='test_series'?'Subject-wise practice grouped by horticulture science.':'Timed full-length exams with instant reports.')+'</p><div id="testlist"><div class="panel">Loading tests…</div></div>'+(isAdmin?'<div class="panel"><b>Admin tools</b><p class="muted">Upload, edit and lock Test Series categories.</p><button class="btn" style="width:100%;margin:6px 0" onclick="adminPanel()">＋ Manage test uploads</button><button class="btn secondary" style="width:100%;margin:6px 0" onclick="manageSeriesLocks()">🔒 Test Series locks</button></div>':''));let endpoint=kind==='test_series'?"/api/test-series":"/api/mock/tests?kind=full_mock";api(endpoint).then(d=>{let el=document.getElementById("testlist");if(!el)return;let a=d.tests||[];if(!a.length){el.innerHTML='<div class="panel"><b>'+ (kind==='test_series'?'No unlocked Test Series yet':'No Full Mock Tests yet')+'</b><p class="muted">New material will appear when uploaded by the admin.</p></div>';return}if(kind==='test_series'){let cats=['Fruit Science','Vegetable Science','General Horticulture'];el.innerHTML=cats.map(c=>{let group=a.filter(t=>t.series_category===c);return group.length?'<h3>'+esc(categoryLabel(c))+'</h3>'+group.map(renderTestCard).join(''):''}).join('')}else el.innerHTML=a.map(renderTestCard).join('')}).catch(e=>{let el=document.getElementById("testlist");if(el)el.textContent=e.message})}function categoryLabel(c){return c==="Fruit Science"?"Fruit Science (Pomology)":c==="Vegetable Science"?"Vegetable Science (Olericulture)":c}function renderTestCard(t){let upcoming=t.status==="upcoming",premium=t.access_tier==="premium",locked=premium&&!miniappPrime;let label=upcoming?"Upcoming":premium?"⭐ Premium": "🌐 Public";return '<div class="panel '+(premium?"prime-row":"")+'"><div class="testrow"><div><h3>'+esc(t.title)+'</h3><p>'+(t.questions_count||120)+' Questions · '+(t.duration_minutes||120)+' Minutes</p></div><span class="pill">'+label+'</span></div>'+(upcoming?'<button class="btn secondary" style="width:100%;margin-top:14px" disabled>Coming soon</button>':locked?'<button class="btn secondary" style="width:100%;margin-top:14px" onclick="primeInterest()">⭐ Unlock with Prime</button>':'<button class="btn" style="width:100%;margin-top:14px" onclick="startTest(this.dataset.id)" data-id="'+esc(t.id)+'">Start →</button>')+'</div>'}
 
-async function startTest(id){try{let d=await api("/api/mock/start",{test_id:id});attemptId=d.attempt_id;questions=d.questions||[];answers={};current=0;deadline=d.deadline;renderQuestion();clearInterval(timer);timer=setInterval(updateTimer,1000);updateTimer()}catch(e){alert(e.message==="public_mock_attempt_used"?"You have already used your one attempt for this public mock test. Join Prime for unlimited premium mock tests.":e.message)}}
+async function startTest(id){try{window.hmActiveTestId=id;let d=await api("/api/mock/start",{test_id:id});attemptId=d.attempt_id;questions=d.questions||[];answers={};current=0;deadline=d.deadline;renderQuestion();clearInterval(timer);timer=setInterval(updateTimer,1000);updateTimer()}catch(e){alert(e.message==="public_mock_attempt_used"?"You have already used your one attempt for this public mock test. Join Prime for unlimited premium mock tests.":e.message)}}
 function updateTimer(){let sec=Math.max(0,deadline-Math.floor(Date.now()/1000));let el=document.getElementById("clock");if(el)el.textContent=String(Math.floor(sec/60)).padStart(2,"0")+":"+String(sec%60).padStart(2,"0");if(sec<=0){clearInterval(timer);submitTest(false)}}
 function renderQuestionStem(q){let raw=String(q.question||q.text||"").replace(/\r/g,""),parts=raw.split("\n").map(x=>x.trim()).filter(Boolean),isMatch=/List\s*I/i.test(raw)&&/List\s*II/i.test(raw),rows=[];if(isMatch){for(const line of parts){if(!line.includes("|"))continue;let pair=line.split("|");if(pair.length>=2&&/^[A-D][.)]/i.test(pair[0].trim())&&/^\s*[1-4][.)]/.test(pair[1]))rows.push([pair[0].trim(),pair.slice(1).join("|").trim()])}}if(isMatch&&rows.length){let intro=parts.filter(x=>!x.includes("|")&&!/^List\s*I/i.test(x)).join("\n");return (intro?'<div class="qtext" style="white-space:pre-line">'+esc(intro)+'</div>':"")+'<div style="overflow-x:auto;margin:12px 0"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:9px;border:1px solid #477a4f">List I</th><th style="text-align:left;padding:9px;border:1px solid #477a4f">List II</th></tr></thead><tbody>'+rows.map(r=>'<tr><td style="padding:9px;border:1px solid #345842;vertical-align:top">'+esc(r[0])+'</td><td style="padding:9px;border:1px solid #345842;vertical-align:top">'+esc(r[1])+'</td></tr>').join("")+'</tbody></table></div>'}return '<div class="qtext" style="white-space:pre-line">'+esc(raw)+'</div>';}
-function renderQuestion(){let q=questions[current];if(!q)return;let key=String(q.id??current),chosen=answers[key];setPage('<div class="testrow"><span class="pill">MOCK TEST</span><b id="clock" style="color:var(--gold);font-size:19px">120:00</b></div><div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div><div class="sub">QUESTION '+(current+1)+' OF '+questions.length+'</div>'+(q.photo_url?'<img src="'+esc(q.photo_url)+'" alt="Question image" style="display:block;width:100%;max-height:300px;object-fit:contain;border-radius:13px;margin:12px 0;background:#0a1a12">':'')+'<div class="question-stem">'+renderQuestionStem(q)+'</div>'+(q.options||[]).map((o,i)=>'<button class="option '+(String(chosen)===String(i)?"selected":"")+'" onclick="chooseAnswer('+current+','+i+')">'+String.fromCharCode(65+i)+'. '+esc(o)+'</button>').join("")+'<div class="testrow" style="margin-top:18px"><button class="btn secondary" onclick="moveQuestion(-1)" '+(current===0?"disabled":"")+'>← Previous</button><button class="btn" onclick="moveQuestion(1)">'+(current===questions.length-1?"Review":"Next →")+'</button></div><div class="section"><div class="sectionhead"><h2>Question palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map((x,i)=>'<button class="pal '+(answers[String(x.id??i)]!==undefined?"done ":"")+(i===current?"current":"")+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>').join("")+'</div></div><button class="btn" style="width:100%" onclick="submitTest(true)">Submit test</button>');}
+function renderQuestion(){
+ let q=questions[current];if(!q)return;
+ let key=String(q.id??current),chosen=answers[key],tag=String(q.admin_tag||q.tag||""),tagOn=q.admin_tag?!!q.admin_tag_enabled:q.tag_enabled!==false;
+ setPage('<div class="testrow"><span class="pill">MOCK TEST</span><b id="clock" style="color:var(--gold);font-size:19px">120:00</b></div>'+
+  '<div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div>'+
+  '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+'</div>'+
+  (isAdmin&&tag&&tagOn?'<div class="hm-admin-custom-tag"><img src="/assets/hm_admin_crown.png?v=1" alt="">'+esc(tag)+'</div>':'')+
+  (q.photo_url?'<img src="'+esc(q.photo_url)+'" alt="Question image" style="display:block;width:100%;max-height:300px;object-fit:contain;border-radius:13px;margin:12px 0;background:#0a1a12">':'')+
+  '<div class="question-stem">'+renderQuestionStem(q)+'</div>'+
+  (isAdmin?'<div class="hm-inline-question-actions"><button class="btn" onclick="editActiveMockQuestion()">✏️ Edit</button><button class="btn secondary" onclick="replaceActiveMockQuestion()">↻ Replace</button><button class="btn secondary" onclick="removeActiveMockQuestion()">Remove</button></div>':'')+
+  (q.options||[]).map((o,i)=>'<button class="option '+(String(chosen)===String(i)?"selected":"")+'" onclick="chooseAnswer('+current+','+i+')">'+String.fromCharCode(65+i)+'. '+esc(o)+'</button>').join("")+
+  '<div class="testrow" style="margin-top:18px"><button class="btn secondary" onclick="moveQuestion(-1)" '+(current===0?"disabled":"")+' >← Previous</button><button class="btn" onclick="moveQuestion(1)">'+(current===questions.length-1?"Review":"Next →")+'</button></div>'+
+  '<div class="section"><div class="sectionhead"><h2>Question palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map((x,i)=>'<button class="pal '+(answers[String(x.id??i)]!==undefined?"done ":"")+(i===current?"current":"")+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>').join("")+'</div></div>'+
+  '<button class="btn" style="width:100%" onclick="submitTest(true)">Submit test</button>'+
+  (isAdmin?'<button class="btn secondary" style="width:100%;margin-top:8px" onclick="addActiveMockQuestion()">＋ Add question to set</button>':''));
+}
 async function chooseAnswer(i,a){let q=questions[i],key=String(q.id??i);answers[key]=a;try{await api("/api/mock/answer",{attempt_id:attemptId,question_id:key,answer:a})}catch(e){alert(e.message)}renderQuestion()}
 function moveQuestion(n){current=Math.max(0,Math.min(questions.length-1,current+n));renderQuestion()}
 async function submitTest(confirmIt){if(confirmIt&&!confirm("Are you sure you want to submit this test?"))return;clearInterval(timer);try{let d=await api("/api/mock/submit",{attempt_id:attemptId}),r=d.result;setPage('<button class="back" onclick="home()">← Home</button><div class="hero"><div class="eyebrow">Test completed</div><h1>Your result is ready 🎉</h1><div style="font-size:38px;color:var(--gold);font-weight:900;margin:15px 0">'+Number(r.percentage).toFixed(1)+'%</div><p>Score '+r.score+' / '+r.maximum+'</p></div><div class="stats"><div class="stat"><b>'+r.correct+'</b><span>Correct</span></div><div class="stat"><b>'+r.incorrect+'</b><span>Incorrect</span></div><div class="stat"><b>'+r.unattempted+'</b><span>Skipped</span></div></div><button class="btn" style="width:100%;margin-top:20px" onclick="showTests()">Back to tests</button>')}catch(e){alert(e.message)}}
 function adminPanel(){if(!isAdmin){alert("Admin access required");return}setPage('<button class="back" onclick="showTests()">← Tests</button><div class="hero-actions"><button class="btn secondary" onclick="practiceAdminPanel()">＋ Add Practice Questions</button></div><h2>Upload / Edit Test</h2><select id="test_export_target" class="field" multiple size="5"><option value="private">Send to Private Chat</option><option value="channel">Horticulture Master Channel</option></select><p class="muted">Upload Q/A text, TXT, CSV, PDF, MS Word or JSON; choose Full Mock Test or Test Series.</p><div id="testadminlist" class="panel">Loading saved tests…</div><input id="editid" type="hidden"><input id="duration_original" type="hidden"><input id="testtitle" class="field" placeholder="Test name"><select id="testkind" class="field" onchange="document.getElementById(\'seriescategory\').classList.toggle(\'hidden\',this.value!==\'test_series\')"><option value="full_mock">Mock Test</option><option value="test_series">Test Series</option></select><select id="testtier" class="field"><option value="public">Public – Everyone · One mock attempt</option><option value="premium">Premium – Prime Members · Unlimited attempts</option></select><select id="seriescategory" class="field hidden"><option value=\"Fruit Science\">Fruit Science (Pomology)</option><option value=\"Vegetable Science\">Vegetable Science (Olericulture)</option><option value=\"General Horticulture\">General Horticulture</option></select><input id="duration" class="field" type="number" value="120" min="1" max="600" placeholder="Duration in minutes"><select id="teststatus" class="field"><option value="published">Publish immediately</option><option value="upcoming">Show as Upcoming</option></select><input id="testbook" class="field" placeholder="Book / source title (optional)"><input id="testauthor" class="field" placeholder="Book author (optional)"><input id="testedition" class="field" placeholder="Book edition (optional)"><input id="testchapter" class="field" placeholder="Chapter / page range (optional)"><input id="testsource" class="field" placeholder="Source tag / publisher / exam (optional)"><select id="testimportmode" class="field"><option value="normal">Normal PDF / Word extraction</option><option value="extract">Source-only smart extraction</option><option value="generate">Generate new questions</option><option value="book_generate">Generate only from uploaded book</option></select><input id="testcount" class="field" type="number" min="1" max="100" value="20" placeholder="Number of questions"><select id="testlevel" class="field"><option>Easy</option><option selected>Moderate</option><option>Hard</option><option>Very Hard</option><option>ASRB NET</option></select><label class="sub">Question formats (select multiple)</label><select id="testformats" class="field" multiple size="5"><option value="direct" selected>Direct MCQ</option><option value="matching">Matching</option><option value="assertion_reason">Assertion–Reason</option><option value="four_statement">Four Statements / Correct Combination</option><option value="sequence">Sequence / Arrangement</option><option value="multiple_correct">Multiple Correct</option><option value="case_based">Case-based</option><option value="fill_blank">Fill in the Blank</option></select><textarea id="testprompt" class="field" rows="3" placeholder="Optional instructions / prompt"></textarea><input id="qfile" class="field" type="file" accept=".json,.txt,.csv,.pdf,.docx,application/json,text/plain"><p class="sub">Text format: Q1 / Question 1, options A–D, and Answer: A. Scanned image-only PDFs need OCR.</p><button class="btn" style="width:100%" onclick="uploadTest()">Save test</button><div id="uploadstatus" class="muted" style="margin-top:12px"></div>');fillExportTargets("test_export_target");api("/api/admin/mock-tests").then(d=>{let el=document.getElementById("testadminlist");if(!el)return;let a=d.tests||[];el.innerHTML='<b>Existing tests</b>'+(!a.length?'<p class="muted">No tests yet.</p>':a.map(t=>'<div class="testrow" style="margin-top:10px"><span>'+esc(t.title)+' · '+esc(t.test_type||"full_mock")+' · '+esc(categoryLabel(t.series_category||""))+' · '+(t.access_tier==="premium"?"⭐ Premium":"🌐 Public")+'</span><button class="btn secondary" data-test="'+esc(t.id)+'" onclick="editTest(this.dataset.test)">Edit Quiz</button><button class="btn secondary" data-test="'+esc(t.id)+'" onclick="editTestQuestions(this.dataset.test)">Questions / Answers</button><button class="btn secondary" data-test="'+esc(t.id)+'" onclick="exportTestSet(this.dataset.test,\'word\')">MS Word</button><button class="btn secondary" data-test="'+esc(t.id)+'" onclick="exportTestSet(this.dataset.test,\'pdf\')">PDF</button></div>').join(''))}).catch(e=>{let el=document.getElementById("testadminlist");if(el)el.textContent=e.message})}async function editTest(id){let d=await api("/api/admin/mock-tests"),t=(d.tests||[]).find(x=>x.id===id);if(!t)return;document.getElementById("editid").value=id;document.getElementById("testtitle").value=t.title||"";document.getElementById("testkind").value=t.test_type||"full_mock";document.getElementById("testtier").value=t.access_tier||"public";document.getElementById("seriescategory").value=t.series_category||"Fruit Science";document.getElementById("seriescategory").classList.toggle("hidden",t.test_type!=="test_series");document.getElementById("duration").value=t.duration_minutes||120;document.getElementById("duration_original").value=t.duration_minutes||120;document.getElementById("teststatus").value=t.status==="upcoming"?"upcoming":"published";document.getElementById("uploadstatus").textContent="Editing "+t.title+". Leave file empty to preserve questions."}async function editTestQuestions(id){try{let d=await api("/api/admin/mock-tests"),t=(d.tests||[]).find(x=>x.id===id);if(!t)return;let qs=t.questions||[];window.hmEditingTest={id:id,test:t,questions:qs};editTestQuestionsRender()}catch(e){alert(e.message)}}
 function editTestQuestionsRender(){let s=window.hmEditingTest;if(!s)return;let qs=s.questions;setPage('<button class="back" onclick="adminPanel()">← Tests</button><h2>'+esc(s.test.title)+' · Questions</h2><p class="muted">'+qs.length+' questions · Full question, options, answer and explanation.</p>'+qs.map((q,i)=>'<div class="panel" style="margin:8px 0"><b>Q'+(i+1)+(q.source_question_id?' · ID '+esc(q.source_question_id):'')+'</b><p>'+esc(q.question||'')+'</p><p class="muted">'+(q.options||[]).map((o,j)=>String.fromCharCode(65+j)+') '+esc(o)).join('<br>')+'</p><p class="muted">Correct: '+(Number.isInteger(q.correct)?String.fromCharCode(65+q.correct):'Not set')+' · '+esc(q.explanation||'No explanation')+'</p>'+(q.book_tag?'<p class="muted">Book: '+esc(q.book_tag)+'</p>':'')+(q.book_author?'<p class="muted">Author: '+esc(q.book_author)+'</p>':'')+(q.book_edition?'<p class="muted">Edition: '+esc(q.book_edition)+'</p>':'')+(q.chapter_tag?'<p class="muted">Chapter: '+esc(q.chapter_tag)+'</p>':'')+(q.source_tag?'<p class="muted">Source: '+esc(q.source_tag)+'</p>':'')+'<button class="btn secondary" data-index="'+i+'" onclick="moveTestQuestion(this.dataset.index,-1)" '+(i===0?'disabled':'')+'>↑</button> <button class="btn secondary" data-index="'+i+'" onclick="moveTestQuestion(this.dataset.index,1)" '+(i===qs.length-1?'disabled':'')+'>↓</button> <button class="btn secondary" data-index="'+i+'" onclick="editTestQuestion(this.dataset.index)">Edit</button> <button class="btn secondary" data-index="'+i+'" onclick="deleteTestQuestion(this.dataset.index)">Delete</button></div>').join('')+'<button class="btn" style="width:100%" onclick="saveTestQuestionChanges()">Save all question changes</button>')}
-function editTestQuestion(index){let s=window.hmEditingTest;if(!s)return;let q=s.questions[Number(index)],question=prompt("Question text",q.question||"");if(question===null)return;let options=prompt("Options (one per line)",(q.options||[]).join("\n"));if(options===null)return;let answer=prompt("Correct option letter (A, B, C...)",Number.isInteger(q.correct)?String.fromCharCode(65+q.correct):"");if(answer===null)return;let explanation=prompt("Explanation",q.explanation||"");if(explanation===null)return;let sourceQuestionId=prompt("Source Question ID",q.source_question_id||"");if(sourceQuestionId===null)return;let book=prompt("Book / source title",q.book_tag||"");if(book===null)return;let author=prompt("Book author",q.book_author||"");if(author===null)return;let edition=prompt("Book edition",q.book_edition||"");if(edition===null)return;let chapter=prompt("Chapter",q.chapter_tag||"");if(chapter===null)return;let sourceTag=prompt("Source tag",q.source_tag||"");if(sourceTag===null)return;let opts=options.split("\n").map(x=>x.trim()).filter(Boolean),correct=answer.trim().toUpperCase().charCodeAt(0)-65;if(opts.length<2||!Number.isInteger(correct)||correct<0||correct>=opts.length){alert("Select a valid correct answer and check options.");return}q.question=question;q.options=opts;q.correct=correct;q.explanation=explanation;for(const [k,v] of Object.entries({source_question_id:sourceQuestionId,book_tag:book,book_author:author,book_edition:edition,chapter_tag:chapter,source_tag:sourceTag})){if(v.trim())q[k]=v.trim();else delete q[k]}editTestQuestionsRender()}
+function editTestQuestion(index){
+ if(!isAdmin)return;
+ let s=window.hmEditingTest;if(!s)return;
+ let i=Number(index),q=s.questions[i];if(!q)return;
+ let correct=Array.isArray(q.correct)?q.correct.map(x=>Number.isInteger(x)?String.fromCharCode(65+x):String(x)).join(","):Number.isInteger(q.correct)?String.fromCharCode(65+q.correct):String(q.correct??"");
+ let html='<div class="hm-edit-overlay" id="hmTestQuestionEditModal"><div class="hm-edit-modal hm-test-question-edit"><div class="testrow"><h3>Edit Question · Q'+(i+1)+'</h3><button class="btn secondary" onclick="document.getElementById(\'hmTestQuestionEditModal\').remove()">Close</button></div><label>Question<textarea id="hmTestEditQuestion" class="field" rows="4">'+esc(q.question||q.text||"")+'</textarea></label><label>Options · one per line<textarea id="hmTestEditOptions" class="field" rows="5">'+esc((q.options||[]).join("\n"))+'</textarea></label><label>Correct answer · A or A,C<input id="hmTestEditAnswer" class="field" value="'+esc(correct)+'"></label><label>Explanation<textarea id="hmTestEditExplanation" class="field" rows="3">'+esc(q.explanation||"")+'</textarea></label><label>Reference<textarea id="hmTestEditReference" class="field" rows="2">'+esc(q.reference||q.book_reference||q.page_reference||"")+'</textarea></label><label>Custom tag<input id="hmTestEditTag" class="field" maxlength="48" value="'+esc(q.admin_tag||"")+'" placeholder="Write your own tag"></label><label><input type="checkbox" id="hmTestEditTagOn" '+(q.admin_tag_enabled?"checked":"")+'> Show crown tag above this question</label><button class="btn" style="width:100%;margin-top:12px" onclick="saveTestQuestionEdit('+i+')">Save Question</button></div></div>';
+ document.getElementById("app").insertAdjacentHTML("beforeend",html);
+}
+async function saveTestQuestionEdit(index){
+ let s=window.hmEditingTest,q=s?.questions[Number(index)];if(!q)return;
+ let question=document.getElementById("hmTestEditQuestion").value.trim(),options=document.getElementById("hmTestEditOptions").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),answerText=document.getElementById("hmTestEditAnswer").value.trim().toUpperCase(),explanation=document.getElementById("hmTestEditExplanation").value.trim(),reference=document.getElementById("hmTestEditReference").value.trim(),tag=document.getElementById("hmTestEditTag").value.trim(),tagOn=document.getElementById("hmTestEditTagOn").checked;
+ let labels=answerText.split(/[\s,;/]+/).filter(Boolean),correct=labels.map(x=>/^[A-Z]$/.test(x)?x.charCodeAt(0)-65:/^\d+$/.test(x)?Number(x):-1);
+ if(!question||options.length<2||!labels.length||correct.some(x=>x<0||x>=options.length)){alert("Enter question, at least two options and a valid answer.");return}
+ q.question=question;q.options=options;q.correct=correct.length===1?correct[0]:correct;q.explanation=explanation;q.reference=reference;q.book_reference=reference;q.tag=tag;q.tag_enabled=!!(tag&&tagOn);q.admin_tag=tag;q.admin_tag_enabled=!!(tag&&tagOn);
+ if(s.inline){await saveTestQuestionChanges(true);return}
+ document.getElementById("hmTestQuestionEditModal")?.remove();editTestQuestionsRender();
+}
+async function loadActiveAdminTest(){
+ if(!isAdmin)throw new Error("Admin access required");
+ let id=window.hmActiveTestId||window.hmCurrentTestId;if(!id)throw new Error("Test ID is not available.");
+ let d=await api("/api/admin/mock-tests"),t=(d.tests||[]).find(x=>String(x.id||x.test_id)===String(id));
+ if(!t)throw new Error("This test set could not be found.");
+ window.hmEditingTest={id:id,test:t,questions:JSON.parse(JSON.stringify(t.questions||[])),inline:true};
+ return window.hmEditingTest;
+}
+async function editActiveMockQuestion(){
+ try{let s=await loadActiveAdminTest(),q=questions[current]||{},qid=String(q.question_id||q.id||q.source_question_id||""),ix=s.questions.findIndex(x=>String(x.question_id||x.id||x.source_question_id||"")===qid);if(ix<0)ix=Math.min(current,s.questions.length-1);if(ix<0)throw new Error("Question not found in saved set.");editTestQuestion(ix)}catch(e){alert(e.message)}
+}
+async function replaceActiveMockQuestion(){editActiveMockQuestion()}
+async function removeActiveMockQuestion(){
+ try{let s=await loadActiveAdminTest(),q=questions[current]||{},qid=String(q.question_id||q.id||q.source_question_id||""),ix=s.questions.findIndex(x=>String(x.question_id||x.id||x.source_question_id||"")===qid);if(ix<0)ix=Math.min(current,s.questions.length-1);if(ix<0)throw new Error("Question not found in saved set.");if(!confirm("Remove this question from the question set? Current attempt remains unchanged."))return;s.questions.splice(ix,1);await saveTestQuestionChanges(true);alert("Question removed from the saved set. Existing attempt is unchanged.")}catch(e){alert(e.message)}
+}
+async function addActiveMockQuestion(){
+ try{let s=await loadActiveAdminTest(),q={question:"",options:["","","",""],correct:0,explanation:"",question_id:"HMQ-"+Math.random().toString(36).slice(2,14).toUpperCase()};q.id=q.question_id;s.questions.push(q);editTestQuestion(s.questions.length-1)}catch(e){alert(e.message)}
+}
 function deleteTestQuestion(index){let s=window.hmEditingTest;if(!s||!confirm("Delete this question?"))return;s.questions.splice(Number(index),1);editTestQuestionsRender()}function moveTestQuestion(index,delta){let s=window.hmEditingTest;if(!s)return;let from=Number(index),to=from+Number(delta);if(to<0||to>=s.questions.length)return;let item=s.questions.splice(from,1)[0];s.questions.splice(to,0,item);editTestQuestionsRender()}
-async function saveTestQuestionChanges(){let s=window.hmEditingTest;if(!s)return;try{let t=s.test;await api("/api/admin/mock-tests/update",{test_id:s.id,title:t.title,duration_minutes:t.duration_minutes||120,test_type:t.test_type||"full_mock",series_category:t.series_category||"",access_tier:t.access_tier||"public",marking:t.marking||{correct:4,incorrect:1},is_handbook_series:!!t.is_handbook_series,series_group:t.series_group||"",set_number:t.set_number||0,series_name:t.series_name||"HANDBOOK OF HORTICULTURE",series_code:t.series_code||"",series_order:t.series_order||0,difficulty_label:t.difficulty_label||"",series_badge:t.series_badge||"",brand_tag:t.brand_tag||"",source_mode:t.source_mode||"",source_title:t.source_title||"",source_date:t.source_date||"",source_reference:t.source_reference||"",questions:s.questions});alert("Question changes saved.");adminPanel()}catch(e){alert(e.message)}}
+async function saveTestQuestionChanges(inline){
+ let s=window.hmEditingTest;if(!s)return;
+ try{
+  let t=s.test;
+  await api("/api/admin/mock-tests/update",{test_id:s.id,title:t.title,duration_minutes:t.duration_minutes||120,test_type:t.test_type||"full_mock",series_category:t.series_category||"",access_tier:t.access_tier||"public",marking:t.marking||{correct:4,incorrect:1},is_handbook_series:!!t.is_handbook_series,series_group:t.series_group||"",set_number:t.set_number||0,series_name:t.series_name||"HANDBOOK OF HORTICULTURE",series_code:t.series_code||"",series_order:t.series_order||0,difficulty_label:t.difficulty_label||"",series_badge:t.series_badge||"",brand_tag:t.brand_tag||"",source_mode:t.source_mode||"",source_title:t.source_title||"",source_date:t.source_date||"",source_reference:t.source_reference||"",questions:s.questions});
+  if(inline||s.inline){document.getElementById("hmTestQuestionEditModal")?.remove();window.hmEditingTest=null;renderQuestion();}else{alert("Question changes saved.");window.hmEditingTest=null;adminPanel();}
+ }catch(e){alert(e.message)}
+}
 async function manageSeriesLocks(){try{let d=await api("/api/test-series/categories"),rows=d.categories||[];setPage('<button class="back" onclick="showTests(\'test_series\')">← Test Series</button><h2>🔒 Test Series access</h2><p class="muted">Locked categories are hidden from learners.</p>'+rows.map(c=>'<div class="panel testrow"><b>'+esc(categoryLabel(c.category))+'</b><button class="btn '+(c.locked?'':'secondary')+'" onclick="toggleSeriesLock(\''+esc(c.category)+'\','+(!c.locked)+')">'+(c.locked?'Locked · Unlock':'Unlocked · Lock')+'</button></div>').join(''))}catch(e){alert(e.message)}}async function toggleSeriesLock(category,locked){try{await api("/api/admin/test-series/category-lock",{category:category,locked:locked});manageSeriesLocks()}catch(e){alert(e.message)}}
 function practiceAdminPanel(){if(!isAdmin){alert("Admin access required");return}setPage('<button class="back" onclick="adminPanel()">← Admin</button><h2>📚 Question Bank Manager</h2><div class="panel"><h3>📘 Import Handbook JRF/SRF · 12 Sets</h3><p class="muted">Upload the JSON bundle. It must contain exactly 12 sets × 50 questions. Set 1 is free; Sets 2–12 are Prime-only. Every question requires four options, one answer, an explanation and a printed-page reference.</p><input id="jrfSrfSetFile" class="field" type="file" accept=".json,application/json"><button class="btn" style="width:100%" onclick="uploadHandbookJrfSrfSets()">Import 12 sets</button><div id="jrfSrfUploadStatus" class="muted" style="margin-top:8px"></div></div><select id="p_export_target" class="field" multiple size="5"><option value="private">Send to Private Chat</option><option value="channel">Horticulture Master Channel</option></select><p class="muted">Add Previous Year Questions manually or extract MCQs from Microsoft Word (.docx), PDF, TXT, CSV or JSON files. Explanation is optional; questions can be saved without it. New content defaults to Premium; choose Public when needed.</p><div class="panel"><h3>＋ Add Questions</h3><input id="ptopic" class="field" placeholder="Topic / Set name (e.g. Pomology · Mango)"><select id="ptype" class="field"><option value="mcq">MCQs / PYQs</option><option value="flashcard">Flashcards</option><option value="truefalse">Rapid Fire True / False</option><option value="origin">Crop Origin Match</option></select><input id="pexam" class="field" placeholder="Exam (optional): ICAR JRF / ICAR SRF / ASRB NET"><input id="pyear" class="field" type="number" placeholder="Year (optional)"><input id="pbook" class="field" placeholder="Book / source title (optional)"><input id="pauthor" class="field" placeholder="Book author (optional)"><input id="pedition" class="field" placeholder="Book edition (optional)"><input id="pchapter" class="field" placeholder="Chapter / page range (optional)"><input id="psourcetag" class="field" placeholder="Source tag / publisher / exam (optional)"><select id="pimportmode" class="field"><option value="normal">Normal PDF / Word extraction</option><option value="extract">Source-only smart extraction</option><option value="generate">Generate new questions</option><option value="book_generate">Generate only from uploaded book</option></select><input id="pcount" class="field" type="number" min="1" max="100" value="20" placeholder="Number of questions"><select id="plevel" class="field"><option>Easy</option><option selected>Moderate</option><option>Hard</option><option>Very Hard</option><option>ASRB NET</option></select><label class="sub">Question formats (select multiple)</label><select id="pformats" class="field" multiple size="5"><option value="direct" selected>Direct MCQ</option><option value="matching">Matching</option><option value="assertion_reason">Assertion–Reason</option><option value="four_statement">Four Statements / Correct Combination</option><option value="sequence">Sequence / Arrangement</option><option value="multiple_correct">Multiple Correct</option><option value="case_based">Case-based</option><option value="fill_blank">Fill in the Blank</option></select><textarea id="pprompt" class="field" rows="3" placeholder="Optional instructions / prompt"></textarea><select id="ptier" class="field"><option value="premium">⭐ Premium · Prime Members</option><option value="public">🌐 Public · Everyone</option></select><label class="sub" style="display:flex;gap:9px;align-items:center;margin:12px 0"><input id="pgolden" type="checkbox"> ✨ Mark all uploaded questions as Golden</label><label class="sub">Manual Question Entry (Explanation is optional)</label><textarea id="pmanual" class="field" rows="8" placeholder="1. Which is the king of fruits?\nA) Apple\nB) Mango\nC) Guava\nD) Banana\nAnswer: B\nExplanation: Optional — you may leave this out."></textarea><p class="sub">Required: question, at least two options and correct answer. Optional: explanation. Separate questions with numbering (1., Q1., etc.).</p><label class="sub">Or Upload a Question File (Word / PDF / TXT / CSV / JSON)</label><input id="pfile" class="field" type="file" accept=".json,.txt,.csv,.pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"><button class="btn" style="width:100%" onclick="uploadPracticeBank()">Upload / Save Questions</button><div id="pstatus" class="muted"></div></div><div class="sectionhead"><h3>Manage Existing Question Sets</h3><span class="sub">Public / Premium · Golden tags</span></div><div id="practiceSetAdmin" class="panel">Loading existing sets…</div>');loadPracticeSetAdmin();fillExportTargets("p_export_target")}
 async function loadPracticeSetAdmin(){try{let d=await api("/api/admin/practice-sets"),el=document.getElementById("practiceSetAdmin");if(!el)return;let sets=d.sets||[];window.hmPracticeSets=sets;el.innerHTML=sets.map(x=>'<div class="panel" style="margin:10px 0"><b>'+esc(x.topic)+'</b><p class="muted">'+x.count+' questions · '+(x.golden_count||0)+' Golden</p><label class="sub">Filter by book</label><select class="field" id="bookfilter_'+esc(x.topic).replace(/[^a-z0-9]/gi,'_')+'" data-topic="'+esc(x.topic)+'" onchange="togglePracticeSetQuestions(this.dataset.topic)"><option value="">All books</option>'+Array.from(new Set((x.questions||[]).map(q=>(q.question||{}).book_tag).filter(Boolean))).map(book=>'<option value="'+esc(book)+'">'+esc(book)+'</option>').join('')+'</select><div style="display:flex;gap:8px;flex-wrap:wrap"><select class="field" style="flex:1;min-width:140px" id="tier_'+esc(x.topic).replace(/[^a-z0-9]/gi,'_')+'"><option value="public" '+(x.access_tier==="public"?'selected':'')+'>🌐 Public</option><option value="premium" '+(x.access_tier==="premium"?'selected':'')+'>⭐ Premium</option></select><button class="btn secondary" data-topic="'+esc(x.topic)+'" onclick="savePracticeSetTier(this.dataset.topic,document.getElementById(\'tier_'+esc(x.topic).replace(/[^a-z0-9]/gi,'_')+'\').value)">Save</button><button class="btn secondary" data-topic="'+esc(x.topic)+'" onclick="togglePracticeSetQuestions(this.dataset.topic)">Questions / Golden tags</button><button class="btn secondary" data-topic="'+esc(x.topic)+'" onclick="exportPracticeSet(this.dataset.topic,\'word\')">Send Word</button><button class="btn secondary" data-topic="'+esc(x.topic)+'" onclick="downloadPracticeSet(this.dataset.topic)">⬇ Download DOCX</button><button class="btn secondary" data-topic="'+esc(x.topic)+'" onclick="exportPracticeSet(this.dataset.topic,\'pdf\')">PDF</button></div><div id="questions_'+esc(x.topic).replace(/[^a-z0-9]/gi,'_')+'"></div></div>').join("")||'<p>No question sets uploaded yet.</p>'}catch(e){let el=document.getElementById("practiceSetAdmin");if(el)el.textContent=e.message}}
-async function exportPracticeSet(topic,format){try{let targets=Array.from(document.getElementById("p_export_target")?.selectedOptions||[]).map(x=>x.value);if(!targets.length)targets=["private"];let d=await api("/api/admin/question-export",{topic:topic,format:format,targets:targets});alert("Sent "+d.questions+" questions as "+format.toUpperCase()+" to "+targets.join(", ")+".")}catch(e){alert(e.message)}}
-async function exportTestSet(id,format){try{let targets=Array.from(document.getElementById("test_export_target")?.selectedOptions||[]).map(x=>x.value);if(!targets.length)targets=["private"];let d=await api("/api/admin/question-export",{test_id:id,format:format,targets:targets});alert("Sent "+d.questions+" questions as "+format.toUpperCase()+" to "+targets.join(", ")+".")}catch(e){alert(e.message)}}
+function askOptionalWordMeta(){
+ let document_title=prompt("Optional document title. Leave blank to skip.","");if(document_title===null)return null;
+ let document_heading=prompt("Optional heading. Leave blank to skip.","");if(document_heading===null)return null;
+ let document_subheading=prompt("Optional subheading. Leave blank to skip.","");if(document_subheading===null)return null;
+ return {document_title:document_title.trim(),document_heading:document_heading.trim(),document_subheading:document_subheading.trim()};
+}
+async function exportPracticeSet(topic,format){try{let targets=Array.from(document.getElementById("p_export_target")?.selectedOptions||[]).map(x=>x.value);if(!targets.length)targets=["private"];let meta=format==="word"?askOptionalWordMeta():{};if(meta===null)return;let d=await api("/api/admin/question-export",{topic:topic,format:format,targets:targets,...meta});alert("Sent "+d.questions+" questions as "+format.toUpperCase()+" to "+targets.join(", ")+".")}catch(e){alert(e.message)}}
+async function exportTestSet(id,format){try{let targets=Array.from(document.getElementById("test_export_target")?.selectedOptions||[]).map(x=>x.value);if(!targets.length)targets=["private"];let meta=format==="word"?askOptionalWordMeta():{};if(meta===null)return;let d=await api("/api/admin/question-export",{test_id:id,format:format,targets:targets,...meta});alert("Sent "+d.questions+" questions as "+format.toUpperCase()+" to "+targets.join(", ")+".")}catch(e){alert(e.message)}}
 async function fillExportTargets(id){try{let d=await api("/api/admin/export-targets"),el=document.getElementById(id);if(!el)return;el.innerHTML='<option value="private" selected>Send to Private Chat</option>'+(d.channel?'<option value="channel">Horticulture Master Channel</option>':'')+(d.groups||[]).map(g=>'<option value="'+esc(g.id)+'">Group · '+esc(g.title)+'</option>').join('')}catch(e){}}
 async function savePracticeSetTier(topic,tier){try{let d=await api("/api/admin/practice-questions/manage",{action:"set",topic:topic,access_tier:tier});alert("Updated "+d.updated+" questions in "+topic+" to "+tier.toUpperCase()+".");loadPracticeSetAdmin()}catch(e){alert(e.message)}}
 async function togglePracticeSetQuestions(topic){
@@ -13345,12 +13764,12 @@ async function uploadHandbookJrfSrfSets(){
 async function downloadPracticeSet(topic){
  if(!isAdmin)return;
  try{
-  const response=await fetch("/api/admin/question-export",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json","Cache-Control":"no-cache","X-Telegram-Init-Data":tg.initData||""},body:JSON.stringify({topic,format:"word",download_only:true})});
+  const meta=askOptionalWordMeta();if(meta===null)return;
+  const response=await fetch("/api/admin/question-export",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json","Cache-Control":"no-cache","X-Telegram-Init-Data":tg.initData||""},body:JSON.stringify({topic,format:"word",download_only:true,...meta})});
   if(!response.ok){let data={};try{data=await response.json()}catch(e){}throw Error(data.message||data.error||"DOCX download failed")}
-  const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=(topic.replace(/[^a-z0-9_-]+/gi,"_")||"Horticulture_Set")+".docx";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1200);
+  const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=(topic.replace(/[^a-z0-9_-]+/gi,"_")||"Horticulture_Set")+".docx";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }catch(e){alert(e.message||"Unable to download the Word file.")}
 }
-
 async function uploadTest(){let title=document.getElementById("testtitle").value.trim(),duration=Number(document.getElementById("duration").value),kind=document.getElementById("testkind").value,category=document.getElementById("seriescategory").value,file=document.getElementById("qfile").files[0],testId=document.getElementById("editid").value,mode=document.getElementById("testimportmode").value;if(!title){alert("Enter a test name");return}if((mode==="extract"||mode==="book_generate")&&!file){alert("Upload a PDF or Word source first.");return}if(!testId&&mode==="normal"&&!file){alert("Upload a PDF, Word or question file.");return}try{let originalDuration=Number(document.getElementById("duration_original").value||120);let body={title:title,test_type:kind,series_category:kind==="test_series"?category:"",access_tier:document.getElementById("testtier").value,test_id:testId||undefined,book_tag:document.getElementById("testbook").value.trim(),book_author:document.getElementById("testauthor").value.trim(),book_edition:document.getElementById("testedition").value.trim(),chapter_tag:document.getElementById("testchapter").value.trim(),source_tag:document.getElementById("testsource").value.trim(),ai_mode:mode==="normal"?"":mode,question_count:Number(document.getElementById("testcount").value||20),difficulty:document.getElementById("testlevel").value,formats:Array.from(document.getElementById("testformats").selectedOptions).map(x=>x.value),custom_prompt:document.getElementById("testprompt").value.trim()};if(!testId||duration!==originalDuration)body.duration_minutes=duration;if(file){let bytes=new Uint8Array(await file.arrayBuffer()),binary="";for(let i=0;i<bytes.length;i++)binary+=String.fromCharCode(bytes[i]);body.file_base64=btoa(binary);body.file_name=file.name;if(file.name.toLowerCase().endsWith(".json")){let parsed=JSON.parse(await file.text());body.questions=Array.isArray(parsed)?parsed:(parsed.questions||[])}}let d=await api(testId?"/api/admin/mock-tests/update":"/api/admin/mock-tests",body);document.getElementById("uploadstatus").textContent="Saved "+d.questions+" questions · "+(kind==="test_series"?category:"Full Mock Test");if(confirm("Save this test with status: "+(document.getElementById("teststatus").value==="upcoming"?"Upcoming":"Published")+"?")){await api("/api/admin/mock-tests/publish",{test_id:d.test_id,status:document.getElementById("teststatus").value});document.getElementById("uploadstatus").textContent="Test saved as "+document.getElementById("teststatus").value+"."}document.getElementById("editid").value="";adminPanel()}catch(e){alert(e.message)}}
 
 function showGames(){navActive(2);setPage('<button class="back" onclick="home()">← Home</button><div class="sectionhead"><h2>Mind Games Arena</h2><span class="pill">Play & learn</span></div><div class="grid"><div class="tile" onclick="rapidFire()"><div class="ico">⚡</div><b>Horti Rapid Fire</b><small>True / False challenge</small></div><div class="tile" onclick="originMatch()"><div class="ico">🌍</div><b>Crop Origin Match</b><small>Match crops with their origin</small></div><div class="tile" onclick="hortiWordle()"><div class="ico">🔤</div><b>Horti Wordle</b><small>Alternating 4, 5 and 6 letter words</small></div><div class="tile" onclick="ticTacToe()"><div class="ico">⭕</div><b>Tic-Tac-Toe</b><small>Challenge the computer</small></div><div class="tile" onclick="puzzle()"><div class="ico">🧠</div><b>Brain Puzzle</b><small>Quick logic challenge</small></div><div class="tile" onclick="chessInfo()"><div class="ico">♟️</div><b>Chess Arena</b><small>Full rules · Computer / 2 players</small></div><div class="tile" onclick="showQuote()"><div class="ico">💡</div><b>Scientist Quotes</b><small>Get inspired</small></div></div>')}
@@ -13411,7 +13830,7 @@ createEffects();loadHome();
             page_bytes = page.encode("utf-8")
             self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0"); self.send_header("Pragma", "no-cache"); self.send_header("Expires", "0"); self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https:; font-src 'self' data: https:"); self.send_header("Content-Length", str(len(page_bytes))); self.end_headers(); self.wfile.write(page_bytes)
             return
-        if path in ("/assets/miniapp_leaf_crown.png", "/assets/chess.js", "/assets/handbook-series.js", "/assets/icar-pyq.js"):
+        if path in ("/assets/miniapp_leaf_crown.png", "/assets/hm_admin_crown.png", "/assets/chess.js", "/assets/handbook-series.js", "/assets/icar-pyq.js"):
             asset_name = path.rsplit("/", 1)[-1]
             asset_filename = (
                 "miniapp_chess.js" if asset_name == "chess.js"
@@ -13422,9 +13841,13 @@ createEffects();loadHome();
             if asset_name == "icar-pyq.js":
                 asset_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "public", "icar-pyq.js")
             try:
-                if asset_name == "miniapp_leaf_crown.png":
-                    encoded_logo_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_leaf_crown.b64")
-                    with open(encoded_logo_path, "r", encoding="ascii") as asset_file:
+                if asset_name in ("miniapp_leaf_crown.png", "hm_admin_crown.png"):
+                    encoded_asset_name = (
+                        "miniapp_leaf_crown.b64" if asset_name == "miniapp_leaf_crown.png"
+                        else "hm_admin_crown_48.png.b64"
+                    )
+                    encoded_asset_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), encoded_asset_name)
+                    with open(encoded_asset_path, "r", encoding="ascii") as asset_file:
                         asset_bytes = base64.b64decode(asset_file.read())
                 else:
                     with open(asset_path, "rb") as asset_file:
@@ -13445,9 +13868,20 @@ createEffects();loadHome();
         if not user:
             self._json(401, {"error": "invalid_or_expired_init_data"}); return
         uid = str(user["id"])
+        if path == "/api/admin/question-bank-layout":
+            if not self._is_admin(user): self._json(403, {"error":"admin_only"}); return
+            try:
+                self._json(200, {"layout":load_admin_question_layout(), "storage":"github_question_data_branch"})
+            except Exception as exc:
+                self._json(200, {"layout":normalize_admin_question_layout({}), "storage":"github_question_data_branch", "warning":str(exc)[:160]})
+            return
         if path == "/api/icar-pyq/catalog":
             try:
                 catalog = load_icar_pyq_catalog()
+                if not self._is_admin(user):
+                    layout=load_admin_question_layout()
+                    catalog=copy.deepcopy(catalog)
+                    catalog["tests"]=[entry for entry in catalog.get("tests",[]) if not admin_question_content_hidden(layout,section="pyq",kind="test",identifier=entry.get("test_id"))]
                 self._json(200, catalog)
             except Exception:
                 logger.exception("ICAR_PYQ_CATALOG_READ_FAILED")
@@ -13456,6 +13890,8 @@ createEffects();loadHome();
         if path == "/api/icar-pyq/questions":
             params=urllib.parse.parse_qs(urlparse(self.path).query)
             test_id=str((params.get("test_id") or [""])[0]).strip()
+            if not self._is_admin(user) and admin_question_content_hidden(load_admin_question_layout(),section="pyq",kind="test",identifier=test_id):
+                self._json(404,{"error":"icar_pyq_paper_not_found"}); return
             try:
                 test=load_icar_pyq_static_test(test_id)
                 if not test:
@@ -13727,7 +14163,11 @@ createEffects();loadHome();
                 item["count"]+=int(x["total"])
                 if x["access_tier"]=="premium": item["access_tier"]="premium"
             topics=[]
+            layout=load_admin_question_layout()
             for item in grouped.values():
+                subject=admin_question_bank_subject(item.get("topic"))
+                if not self._is_admin(user) and admin_question_content_hidden(layout,section="mini_quiz",kind="bank",identifier=item.get("topic"),subject=subject):
+                    continue
                 item["is_locked"]=item["access_tier"]=="premium" and not (is_prime or self._is_admin(user))
                 topics.append(item)
             existing={x["topic"] for x in topics}
@@ -13743,6 +14183,11 @@ createEffects();loadHome();
             try: limit=max(1,min(500,int((params.get("limit") or ["500"])[0])))
             except Exception: limit=500
             shuffle_questions = str((params.get("shuffle") or ["1"])[0]).strip().lower() not in ("0", "false", "off", "no")
+            if topic and not self._is_admin(user):
+                layout=load_admin_question_layout()
+                subject=admin_question_bank_subject(topic)
+                if admin_question_content_hidden(layout,section="mini_quiz",kind="bank",identifier=topic,subject=subject):
+                    self._json(404,{"error":"question_set_not_available","message":"This question set is not available right now."}); return
             with self._db() as db:
                 prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
                 is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
@@ -13823,7 +14268,7 @@ createEffects();loadHome();
                         internal_id="HMQ-"+uuid.uuid4().hex[:12].upper()
                         question_item["question_id"]=internal_id
                         ids_changed=True
-                    question_index.append({"id":internal_id,"question":str(question_item.get("question") or question_item.get("text") or question_item.get("front") or "")[:500],"options":[str(option)[:250] for option in question_item.get("options",[])[:8]] if isinstance(question_item.get("options"),list) else [],"source_question_id":str(question_item.get("source_question_id") or "")[:100]})
+                    question_index.append({"id":internal_id,"question":str(question_item.get("question") or question_item.get("text") or question_item.get("front") or "")[:500],"options":[str(option)[:250] for option in question_item.get("options",[])[:8]] if isinstance(question_item.get("options"),list) else [],"correct":question_item.get("correct",question_item.get("answer",question_item.get("answer_key"))),"explanation":str(question_item.get("explanation") or question_item.get("explanation_text") or question_item.get("back") or "")[:3000],"reference":str(question_item.get("reference") or question_item.get("book_reference") or question_item.get("page_reference") or "")[:600],"source_question_id":str(question_item.get("source_question_id") or "")[:100],"admin_tag":str(question_item.get("admin_tag") or "")[:80],"admin_tag_enabled":bool(question_item.get("admin_tag_enabled")),"tag":str(question_item.get("tag") or "")[:100]})
                 if ids_changed:
                     with self._db() as db:
                         db.execute("UPDATE quizzes SET data=? WHERE quiz_id=?",(json.dumps(q,ensure_ascii=False),str(qid)))
@@ -13840,8 +14285,25 @@ createEffects();loadHome();
                 prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
             locks={str(x["category"]):bool(x["locked"]) for x in lock_rows}; items=[]
             is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
+            layout=load_admin_question_layout() if not admin_path else {}
             for row in rows:
+                if str(row["test_id"]).startswith("basic_horticulture_jitendra_singh_2026_set_"): continue
                 item=json.loads(row["data"]); kind=item.get("test_type","full_mock"); category=item.get("series_category","")
+                if not admin_path:
+                    section="mini_quiz" if item.get("source_quiz_id") or kind in ("mini_quiz","practice_quiz","topic_quiz") else ("test_series" if kind=="test_series" else "mock_test")
+                    subject=admin_question_test_subject(item,row["test_id"])
+                    if admin_question_content_hidden(layout,section=section,kind="test",identifier=row["test_id"],subject=subject):
+                        continue
+                # Replace legacy non-Handbook Basic Horticulture sets with the
+                # repository-backed Jitendra Singh 8-set/600-question series.
+                # Keep the separate Handbook of Horticulture collection intact.
+                legacy_basic = any(
+                    "basic horticulture" in str(item.get(field) or "").strip().lower()
+                    for field in ("series_group", "series_name", "book_title", "title")
+                )
+                if (legacy_basic and not item.get("is_handbook_series")
+                    and str(item.get("series_code") or "")!="BASIC_HORTICULTURE_JITENDRA_SINGH_2026"):
+                    continue
                 if not admin_path and (kind!=wanted or (kind=="test_series" and locks.get(category,False))): continue
                 if not admin_path and item.get("source_quiz_id") and item.get("is_locked",False): continue
                 item["id"]=row["test_id"]; item["status"]=row["status"]; item["test_type"]=kind
@@ -13870,6 +14332,21 @@ createEffects();loadHome();
                 item["questions_count"]=len(item.get("questions",[]));
                 if not admin_path: item.pop("questions",None)
                 items.append(item)
+            # Basic Horticulture Jitendra Singh sets are shipped in this Bot repository.
+            # Serve them from the source bundle; do not duplicate 600 questions into Supabase.
+            existing_ids={str(item.get("id")) for item in items}
+            if admin_path or wanted=="test_series":
+                for static_id, static_test in load_jitendra_series_static_records().items():
+                    if static_id in existing_ids:
+                        continue
+                    if not admin_path and admin_question_content_hidden(layout,section="test_series",kind="test",identifier=static_id,subject="Basic Horticulture"):
+                        continue
+                    item=copy.deepcopy(static_test)
+                    item["id"]=static_id; item["status"]="published"
+                    item["questions_count"]=len(item.get("questions",[]))
+                    item["access_tier"]="premium"; item["scheduled_open_at"]=0
+                    if not admin_path: item.pop("questions",None)
+                    items.append(item)
             self._json(200,{"tests":items}); return
         if path == "/api/test-series/categories":
             with self._db() as db: rows=db.execute("SELECT category,locked FROM test_series_category_locks").fetchall()
@@ -13882,8 +14359,22 @@ createEffects();loadHome();
                 prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
             locks={str(x["category"]):bool(x["locked"]) for x in lock_rows}; items=[]
             is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
+            layout=load_admin_question_layout()
             for row in rows:
+                if str(row["test_id"]).startswith("basic_horticulture_jitendra_singh_2026_set_"): continue
                 item=json.loads(row["data"])
+                subject=admin_question_test_subject(item,row["test_id"])
+                if admin_question_content_hidden(layout,section="test_series",kind="test",identifier=row["test_id"],subject=subject):
+                    continue
+                # Do not show the previous database-backed Basic Horticulture
+                # sets alongside the replacement GitHub bundle.
+                legacy_basic = any(
+                    "basic horticulture" in str(item.get(field) or "").strip().lower()
+                    for field in ("series_group", "series_name", "book_title", "title")
+                )
+                if (legacy_basic and not item.get("is_handbook_series")
+                    and str(item.get("series_code") or "")!="BASIC_HORTICULTURE_JITENDRA_SINGH_2026"):
+                    continue
                 if item.get("test_type")!="test_series" or locks.get(item.get("series_category",""),False): continue
                 if item.get("source_quiz_id") and item.get("is_locked",False): continue
                 item["id"]=row["test_id"]; item["status"]=row["status"]
@@ -13893,6 +14384,18 @@ createEffects();loadHome();
                 scheduled_at=int(item.get("scheduled_open_at") or 0); item["scheduled_open_at"]=scheduled_at
                 if scheduled_at>int(time.time()) and row["status"] in ("published","active"): item["status"]="upcoming"
                 item["questions_count"]=len(item.get("questions",[])); item.pop("questions",None); items.append(item)
+            # Include the repository-backed Basic Horticulture sets without DB writes.
+            existing_ids={str(item.get("id")) for item in items}
+            for static_id, static_test in load_jitendra_series_static_records().items():
+                if static_id in existing_ids or locks.get("General Horticulture",False):
+                    continue
+                if admin_question_content_hidden(layout,section="test_series",kind="test",identifier=static_id,subject="Basic Horticulture"):
+                    continue
+                item=copy.deepcopy(static_test)
+                item["id"]=static_id; item["status"]="published"
+                item["access_tier"]="premium"; item["scheduled_open_at"]=0
+                item["questions_count"]=len(item.get("questions",[])); item.pop("questions",None)
+                items.append(item)
             self._json(200,{"tests":items}); return
         if path == "/api/my/statistics":
             # Combine Mini App attempts (mini quizzes, test series and mock tests)
@@ -14077,7 +14580,14 @@ createEffects();loadHome();
                 row=db.execute("SELECT * FROM mock_attempts WHERE attempt_id=? AND uid=? AND status='running'",(aid,uid)).fetchone()
                 if not row: self._json(404,{"error":"attempt_unavailable"}); return
                 testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-            test=json.loads(testrow["data"]); stored=json.loads(row["answers_json"] or "{}"); settings=stored.pop("__settings__",{}) if isinstance(stored.get("__settings__"),dict) else {}
+            resume_test_id=str(row["test_id"])
+            if testrow and not resume_test_id.startswith(("basic_horticulture_jitendra_singh_2026_set_","icar_phd_jrf_srf__")):
+                test=json.loads(testrow["data"] or "{}")
+            else:
+                test=load_icar_pyq_static_test(resume_test_id) or load_jitendra_series_static_test(resume_test_id)
+            if not test:
+                self._json(404,{"error":"attempt_question_source_unavailable"}); return
+            stored=json.loads(row["answers_json"] or "{}"); settings=stored.pop("__settings__",{}) if isinstance(stored.get("__settings__"),dict) else {}
             selected_ids=set(str(x) for x in settings.get("question_ids",[]))
             resume_questions=[q for i,q in enumerate(test.get("questions",[])) if not selected_ids or str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i) in selected_ids]
             safe=self._with_question_photo_urls([{k:v for k,v in q.items() if k not in ("correct","answer","answer_key","explanation","book_reference","page_reference","reference_pages","source_title","source_date","source_reference","source_url")} for q in resume_questions], uid)
@@ -14126,6 +14636,15 @@ createEffects();loadHome();
         uid=str(user["id"]); path=urlparse(self.path).path
         try: body=self._body()
         except Exception: self._json(400,{"error":"invalid_json"}); return
+        if path == "/api/admin/question-bank-layout":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            try:
+                layout = save_admin_question_layout(body.get("layout"))
+                self._json(200, {"layout":layout, "storage":"github_question_data_branch"})
+            except Exception as exc:
+                logger.exception("ADMIN_QUESTION_LAYOUT_SAVE_FAILED")
+                self._json(400, {"error":"admin_layout_save_failed", "message":str(exc)[:180]})
+            return
         if path == "/api/question/report":
             question_id = str(body.get("question_id") or "").strip()[:180]
             if not question_id:
@@ -14406,8 +14925,68 @@ createEffects();loadHome();
                 db.execute("UPDATE gallery_entries SET visibility=?,status=?,updated_at=? WHERE entry_id=?",(visibility,status,time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),eid))
                 db.execute("INSERT INTO gallery_audit(entry_id,actor_uid,action,details,created_at) VALUES(?,?,?,?,?)",(eid,uid,"visibility_change",visibility,time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())))
             self._json(200,{"entry_id":eid,"visibility":visibility,"status":status}); return
+        if path == "/api/admin/question-set/delete":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            kind=str(body.get("kind") or "").strip().lower()
+            identifier=str(body.get("id") or "").strip()
+            if not identifier or len(identifier)>160:
+                self._json(400,{"error":"invalid_question_set_id"}); return
+            if kind=="test":
+                if identifier.startswith(("basic_horticulture_jitendra_singh_2026_set_","icar_phd_jrf_srf__")):
+                    try:
+                        save_static_question_set_deletion(identifier)
+                        global _JITENDRA_SERIES_STATIC_CACHE, _ICAR_PYQ_CATALOG_CACHE
+                        _JITENDRA_SERIES_STATIC_CACHE=None
+                        _ICAR_PYQ_CATALOG_CACHE=None
+                        _ICAR_PYQ_TEST_CACHE.pop(identifier,None)
+                        self._json(200,{"deleted":True,"kind":"test","id":identifier,"storage":"github_question_data_branch"}); return
+                    except Exception as exc:
+                        self._json(400,{"error":"static_set_delete_failed","message":str(exc)[:180]}); return
+                with self._db() as db:
+                    row=db.execute("SELECT test_id FROM mock_tests WHERE test_id=?",(identifier,)).fetchone()
+                    if not row: self._json(404,{"error":"test_set_not_found"}); return
+                    db.execute("DELETE FROM mock_tests WHERE test_id=?",(identifier,))
+                self._json(200,{"deleted":True,"kind":"test","id":identifier}); return
+            if kind=="bank":
+                with self._db() as db:
+                    count=db.execute("SELECT COUNT(*) FROM practice_questions WHERE topic=?",(identifier,)).fetchone()[0]
+                    if not count: self._json(404,{"error":"question_bank_set_not_found"}); return
+                    db.execute("DELETE FROM practice_questions WHERE topic=?",(identifier,))
+                self._json(200,{"deleted":True,"kind":"bank","id":identifier,"questions":int(count)}); return
+            if kind=="quiz":
+                quiz=quizzes.get(identifier)
+                if not quiz: self._json(404,{"error":"quiz_not_found"}); return
+                safe_id=re.sub(r"[^A-Za-z0-9_-]","_",identifier)
+                mini_prefix="quizstudio_"+safe_id+"_mini_quiz_"
+                with self._db() as db:
+                    db.execute("DELETE FROM mock_tests WHERE test_id LIKE ?",("botquiz_"+identifier+"%",))
+                    db.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?",(len(mini_prefix),mini_prefix))
+                    db.execute("DELETE FROM quizzes WHERE quiz_id=?",(identifier,))
+                quizzes.pop(identifier,None)
+                needs_save=True
+                self._json(200,{"deleted":True,"kind":"quiz","id":identifier}); return
+            self._json(400,{"error":"unsupported_question_set_kind"}); return
         if path in ("/api/admin/mock-tests","/api/admin/mock-tests/update"):
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            static_id=str(body.get("test_id") or "").strip()
+            if path.endswith("/update") and isinstance(body.get("questions"), list) and (
+                static_id.startswith("basic_horticulture_jitendra_singh_2026_set_")
+                or static_id.startswith("icar_phd_jrf_srf__")
+            ):
+                try:
+                    source_test = (
+                        load_jitendra_series_static_test(static_id, apply_overrides=False)
+                        if static_id.startswith("basic_horticulture_jitendra_singh_2026_set_")
+                        else load_icar_pyq_static_test(static_id, apply_overrides=False)
+                    )
+                    if not source_test:
+                        self._json(404, {"error":"static_question_set_not_found"}); return
+                    counts=save_static_question_overrides(static_id, source_test, body.get("questions"))
+                    self._json(200, {"test_id":static_id,"status":"saved","questions":len(body["questions"]),
+                                     "storage":"render_disk_question_overrides","delta":counts}); return
+                except Exception as exc:
+                    logger.exception("STATIC_QUESTION_OVERRIDE_SAVE_FAILED: %s", static_id)
+                    self._json(400, {"error":"static_question_override_save_failed","message":str(exc)[:180]}); return
             title=str(body.get("title", "")).strip()[:120]; questions=body.get("questions"); duration=body.get("duration_minutes"); marking=body.get("marking",{}); kind=str(body.get("test_type","full_mock")); category=str(body.get("series_category","")); access_tier=str(body.get("access_tier","public"))
             if kind not in ("full_mock","test_series") or access_tier not in ("public","premium") or (kind=="test_series" and category not in ("Fruit Science","Vegetable Science","General Horticulture")):
                 self._json(400,{"error":"invalid_test_type_or_category"}); return
@@ -14432,6 +15011,11 @@ createEffects();loadHome();
                         parsed=json.loads(txt); questions=parsed if isinstance(parsed,list) else parsed.get("questions",[])
                     else: questions=parse_question_text(txt, deduplicate=False).get("questions",[])
                 except Exception as exc: self._json(400,{"error":"file_parse_failed","detail":str(exc)[:160]}); return
+            manual_text=str(body.get("manual_text") or "").strip()
+            if not body.get("file_base64") and manual_text:
+                source_text=manual_text
+                try: questions=parse_question_text(manual_text, deduplicate=False).get("questions",[])
+                except Exception as exc: self._json(400,{"error":"manual_question_parse_failed","detail":str(exc)[:160]}); return
             ai_mode=str(body.get("ai_mode","")).strip().lower()
             if ai_mode in ("extract","generate","book_generate"):
                 if ai_mode in ("extract","book_generate") and not source_text.strip():
@@ -14569,8 +15153,8 @@ createEffects();loadHome();
             data.update({"title":title,"questions":questions,"duration_minutes":duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
             if kind=="test_series": data["access_tier_admin_set"]=True
             data["marking"]={"correct":float(marking.get("correct",data.get("marking",{}).get("correct",4))),"incorrect":max(0,float(marking.get("incorrect",data.get("marking",{}).get("incorrect",1))))}
-            for meta_key in ("series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
-                if meta_key in body: data[meta_key]=body.get(meta_key)
+            for meta_key in ("series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series","heading","subheading"):
+                if meta_key in body: data[meta_key]=str(body.get(meta_key) or "").strip()[:160] if meta_key in ("heading","subheading") else body.get(meta_key)
             data["question_count"]=len(questions)
             with self._db() as db:
                 if path.endswith("/update"):
@@ -14605,6 +15189,54 @@ createEffects();loadHome();
             quiz=quizzes.get(qid)
             if not quiz or (str(quiz.get("owner"))!=uid and not self._is_admin(user)):
                 self._json(404,{"error":"quiz_not_found"}); return
+            if action in ("add_question","edit_question","delete_question"):
+                questions=quiz.get("questions",[])
+                if not isinstance(questions,list):
+                    self._json(400,{"error":"quiz_questions_invalid"}); return
+                try: index=int(body.get("index",-1))
+                except (ValueError,TypeError): index=-1
+                if action=="delete_question":
+                    if not 0<=index<len(questions): self._json(400,{"error":"invalid_question_index"}); return
+                    removed=questions.pop(index)
+                    stable_id=str((removed or {}).get("question_id") or (removed or {}).get("id") or "") if isinstance(removed,dict) else ""
+                else:
+                    candidate=body.get("question")
+                    if not isinstance(candidate,dict):
+                        self._json(400,{"error":"question_object_required"}); return
+                    if action=="edit_question" and not 0<=index<len(questions):
+                        self._json(400,{"error":"invalid_question_index"}); return
+                    original=questions[index] if action=="edit_question" and isinstance(questions[index],dict) else {}
+                    updated=copy.deepcopy(original)
+                    allowed=("question","text","front","options","correct","answer","answer_key","explanation","explanation_text","back","reference","book_reference","page_reference","source_question_id","admin_tag","admin_tag_enabled","tag","tag_enabled")
+                    for field in allowed:
+                        if field in candidate: updated[field]=candidate[field]
+                    question_text=str(updated.get("question") or updated.get("text") or updated.get("front") or "").strip()[:5000]
+                    options=updated.get("options") if isinstance(updated.get("options"),list) else []
+                    options=[str(option).strip()[:500] for option in options if str(option).strip()][:8]
+                    correct=updated.get("correct",updated.get("answer",updated.get("answer_key",0)))
+                    if isinstance(correct,str) and correct.strip().upper() in "ABCDEFGH":
+                        correct=ord(correct.strip().upper())-65
+                    if not question_text or len(options)<2:
+                        self._json(400,{"error":"invalid_question","message":"Enter the question and at least two options."}); return
+                    valid_values=correct if isinstance(correct,list) else [correct]
+                    if not valid_values or any(not isinstance(value,int) or value<0 or value>=len(options) for value in valid_values):
+                        self._json(400,{"error":"invalid_answer","message":"Choose a valid answer option."}); return
+                    updated["question"]=question_text
+                    updated["options"]=options
+                    updated["correct"]=correct
+                    updated["explanation"]=str(updated.get("explanation") or updated.get("explanation_text") or updated.get("back") or "")[:5000]
+                    stable_id=str(original.get("question_id") or original.get("id") or "").strip()
+                    if action=="add_question" or not stable_id:
+                        stable_id="HMQ-"+uuid.uuid4().hex[:12].upper()
+                    updated["id"]=stable_id
+                    updated["question_id"]=stable_id
+                    if action=="add_question": questions.append(updated); index=len(questions)-1
+                    else: questions[index]=updated
+                quiz["questions"]=questions
+                with self._db() as db:
+                    db.execute("UPDATE quizzes SET data=? WHERE quiz_id=?",(json.dumps(quiz,ensure_ascii=False),qid))
+                needs_save=True
+                self._json(200,{"saved":True,"action":action,"index":index,"question_id":stable_id if action!="delete_question" else stable_id,"questions":len(questions)}); return
             if action=="update_settings":
                 try:
                     timer=max(5,min(3600,int(body.get("timer",quiz.get("timer",40)))))
@@ -14786,10 +15418,18 @@ createEffects();loadHome();
             if fmt not in ("pdf","word") or not BOT_TOKEN: self._json(400,{"error":"export_unavailable"}); return
             title="Question Bank"; questions=[]; data={}
             if test_id:
-                with self._db() as db:
-                    row=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
-                if not row: self._json(404,{"error":"test_not_found"}); return
-                data=json.loads(row["data"] or "{}"); title=str(data.get("title") or "Test Series"); questions=data.get("questions",[])
+                static_test=None
+                if test_id.startswith("basic_horticulture_jitendra_singh_2026_set_"):
+                    static_test=load_jitendra_series_static_test(test_id)
+                elif test_id.startswith("icar_phd_jrf_srf__"):
+                    static_test=load_icar_pyq_static_test(test_id)
+                if static_test:
+                    data=static_test; title=str(data.get("title") or "Test Series"); questions=data.get("questions",[])
+                else:
+                    with self._db() as db:
+                        row=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
+                    if not row: self._json(404,{"error":"test_not_found"}); return
+                    data=json.loads(row["data"] or "{}"); title=str(data.get("title") or "Test Series"); questions=data.get("questions",[])
             elif topic:
                 with self._db() as db:
                     rows=db.execute("SELECT question_json FROM practice_questions WHERE topic=? AND question_type='mcq' ORDER BY created_at ASC",(topic,)).fetchall()
@@ -14823,8 +15463,15 @@ createEffects();loadHome();
                 if fmt=="word":
                     if not HAS_DOCX: raise ValueError("MS Word export is unavailable")
                     document=docx.Document()
-                    document.add_heading("Horticulture Master",0)
-                    document.add_heading(title,1)
+                    normal_style=document.styles["Normal"]
+                    normal_style.font.name="Calibri"
+                    normal_style.font.size=docx.shared.Pt(12)
+                    custom_title=str(body.get("document_title") or "").strip()[:160]
+                    custom_heading=str(body.get("document_heading") or "").strip()[:160]
+                    custom_subheading=str(body.get("document_subheading") or "").strip()[:240]
+                    if custom_title: document.add_heading(custom_title,0)
+                    if custom_heading: document.add_heading(custom_heading,1)
+                    if custom_subheading: document.add_paragraph(custom_subheading)
                     if data.get("is_handbook_series"):
                         brand=document.add_paragraph()
                         run=brand.add_run("✦ HANDBOOK OF HORTICULTURE ✦")
@@ -14843,7 +15490,10 @@ createEffects();loadHome();
                                 question_text=str(matching_info.get("question") or question_text)
                                 matching_data=matching_info.get("matching_rows") or []
                         question_lines=question_text.replace("\r\n","\n").replace("\r","\n").split("\n")
-                        document.add_heading("Q"+str(index)+". "+(question_lines[0] if question_lines else ""),2)
+                        q_paragraph=document.add_paragraph()
+                        q_run=q_paragraph.add_run("Q"+str(index)+". "+(question_lines[0] if question_lines else ""))
+                        q_run.bold=True
+                        q_run.font.size=docx.shared.Pt(12)
                         for extra_line in question_lines[1:]:
                             if extra_line.strip(): document.add_paragraph(extra_line)
                         question_id=str(q.get("question_id") or q.get("id") or q.get("source_question_id") or "").strip()
@@ -14962,8 +15612,6 @@ createEffects();loadHome();
                         story.append(KeepTogether(block))
                     SimpleDocTemplate(output,pagesize=A4,title=title).build(story); filename=safe_title+"_Question_Bank.pdf"; mime="application/pdf"
                 if body.get("download_only"):
-                    if fmt != "word":
-                        self._json(400,{"error":"docx_download_only"}); return
                     payload=output.getvalue()
                     self.send_response(200)
                     self.send_header("Content-Type",mime)
@@ -15089,11 +15737,13 @@ createEffects();loadHome();
                         if not question or not isinstance(options,list) or len(options)<2 or not isinstance(correct,int) or isinstance(correct,bool) or not 0<=correct<len(options):
                             self._json(400,{"error":"invalid_question_edit","message":"Question, at least two options and one valid answer are required."}); return
                         q.update({"question":question,"options":[str(x).strip() for x in options],"correct":correct,"explanation":str(body.get("explanation","")).strip()[:8000]})
-                    for key in ("source_question_id","book_tag","book_author","book_edition","chapter_tag","source_tag","tag","reference","book_reference","page_reference","source_reference"):
+                    for key in ("source_question_id","book_tag","book_author","book_edition","chapter_tag","source_tag","tag","tag_enabled","admin_tag","reference","book_reference","page_reference","source_reference"):
                         if key in body:
                             value=str(body.get(key) or "").strip()[:300]
                             if value: q[key]=value
                             else: q.pop(key,None)
+                    if "admin_tag_enabled" in body:
+                        q["admin_tag_enabled"] = bool(body.get("admin_tag_enabled")) and bool(str(q.get("admin_tag") or "").strip())
                     q.pop("answer_missing",None)
                     cur=db.execute("UPDATE practice_questions SET question_json=? WHERE question_id=?",(json.dumps(q,ensure_ascii=False),qid))
                     self._json(200,{"updated":cur.rowcount,"question_id":qid,"question_type":saved_type}); return
@@ -15282,23 +15932,44 @@ createEffects();loadHome();
                 now=int(time.time())
                 is_static_icar_pyq = False
                 if row:
-                    if row["status"] not in ("published","active"):
-                        self._json(404,{"error":"test_unavailable"}); return
-                    test=json.loads(row["data"])
+                    if test_id.startswith("basic_horticulture_jitendra_singh_2026_set_"):
+                        try:
+                            test=load_jitendra_series_static_test(test_id)
+                        except Exception:
+                            logger.exception("JITENDRA_STATIC_LOAD_FAILED: %s",test_id)
+                            self._json(500,{"error":"static_question_bank_unavailable"}); return
+                        if not test:
+                            self._json(404,{"error":"test_unavailable"}); return
+                    else:
+                        if row["status"] not in ("published","active"):
+                            self._json(404,{"error":"test_unavailable"}); return
+                        test=json.loads(row["data"])
                 else:
                     try:
-                        test=load_icar_pyq_static_test(test_id)
+                        test=load_icar_pyq_static_test(test_id) or load_jitendra_series_static_test(test_id)
                     except Exception:
-                        logger.exception("ICAR_PYQ_STATIC_LOAD_FAILED: %s",test_id)
-                        self._json(500,{"error":"icar_pyq_unavailable"}); return
+                        logger.exception("STATIC_QUESTION_BANK_LOAD_FAILED: %s",test_id)
+                        self._json(500,{"error":"static_question_bank_unavailable"}); return
                     if not test:
                         self._json(404,{"error":"test_unavailable"}); return
-                    is_static_icar_pyq = True
+                    is_static_icar_pyq = str(test_id).startswith("icar_phd_jrf_srf__")
                     now=int(time.time()); scheduled_at=int(test.get("scheduled_open_at") or 0)
                     if scheduled_at>now:
                         open_date=datetime.datetime.fromtimestamp(scheduled_at,datetime.timezone.utc).strftime("%d %b %Y %H:%M UTC")
                         self._json(403,{"error":"test_not_open","message":"This test opens on "+open_date+"."}); return
                 kind=str(test.get("test_type","full_mock"))
+                if not self._is_admin(user):
+                    if is_static_icar_pyq:
+                        visibility_section="pyq"
+                    elif test_id.startswith("basic_horticulture_jitendra_singh_2026_set_"):
+                        visibility_section="test_series"
+                    elif test.get("source_quiz_id") and test.get("source_section") in ("mini_quiz","pyq","test_series","mock_test"):
+                        visibility_section=str(test.get("source_section"))
+                    else:
+                        visibility_section="test_series" if kind=="test_series" else "mock_test"
+                    subject=admin_question_test_subject(test,test_id)
+                    if admin_question_content_hidden(load_admin_question_layout(),section=visibility_section,kind="test",identifier=test_id,subject=subject):
+                        self._json(404,{"error":"test_unavailable"}); return
                 if kind=="test_series" and not test.get("is_handbook_series") and not test.get("access_tier_admin_set"): tier="premium"
                 else: tier=test.get("access_tier") or ("premium" if kind=="test_series" or (test.get("source_quiz_id") and test.get("prime_only",True)) else "public")
                 if tier=="premium" or (test.get("source_quiz_id") and test.get("prime_only",True)):
@@ -15362,10 +16033,10 @@ createEffects();loadHome();
                     else:
                         qid=str(body.get("question_id","")); answer=body.get("answer")
                         testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-                        if testrow:
+                        if testrow and not str(row["test_id"]).startswith("basic_horticulture_jitendra_singh_2026_set_"):
                             live_questions=json.loads(testrow["data"]).get("questions",[])
                         else:
-                            static_test=load_icar_pyq_static_test(row["test_id"])
+                            static_test=load_icar_pyq_static_test(row["test_id"]) or load_jitendra_series_static_test(row["test_id"])
                             live_questions=(static_test or {}).get("questions",[])
                         selected_ids=set(str(x) for x in settings.get("question_ids",[]))
                         valid_ids={str(q.get("id") or q.get("question_id") or q.get("source_question_id") or i):q for i,q in enumerate(live_questions)}
@@ -15386,10 +16057,10 @@ createEffects();loadHome();
                             response.update({"correct":correct,"is_scored":is_scored,"correct_index":expected if isinstance(expected,int) else None,"correct_answer":answer_label,"explanation":q.get("explanation",""),"book_reference":q.get("book_reference",""),"page_reference":q.get("page_reference",""),"reference_pages":q.get("reference_pages",[]),"source_title":q.get("source_title",""),"source_date":q.get("source_date",""),"source_reference":q.get("source_reference") or q.get("source_url",""),"source_question_id":q.get("source_question_id") or q.get("id",""),"source_answer_note":q.get("source_answer_note",""),"book_title":q.get("book_title") or q.get("book_tag",""),"book_tag":q.get("book_tag") or q.get("book_title",""),"book_author":q.get("book_author",""),"book_edition":q.get("book_edition",""),"chapter_tag":q.get("chapter_tag",""),"format_family":q.get("format_family",""),"sequence_items":q.get("sequence_items",[]),"sequence_direction":q.get("sequence_direction",""),"list1_title":q.get("list1_title","List I"),"list2_title":q.get("list2_title","List II"),"list1":q.get("list1",[]),"list2":q.get("list2",[]),"matching_rows":q.get("matching_rows",[])})
                         self._json(200,response); return
                 testrow=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(row["test_id"],)).fetchone()
-                if testrow:
+                if testrow and not str(row["test_id"]).startswith("basic_horticulture_jitendra_singh_2026_set_"):
                     test=json.loads(testrow["data"])
                 else:
-                    test=load_icar_pyq_static_test(row["test_id"])
+                    test=load_icar_pyq_static_test(row["test_id"]) or load_jitendra_series_static_test(row["test_id"])
                     if not test:
                         self._json(404,{"error":"test_unavailable"}); return
                 all_qs=test.get("questions",[])
@@ -15600,10 +16271,11 @@ def main():
             raise
         logger.info("STARTUP: database loaded; preparing bot")
         try:
-            seed_result = seed_jitendra_series(connect_database)
-            logger.info("JITENDRA_SERIES_SEED: %s", seed_result)
+            jitendra_source = load_jitendra_series_records()
+            logger.info("JITENDRA_SERIES_SOURCE_READY: sets=%s questions=%s storage=repository_only",
+                        len(jitendra_source), sum(len((x.get("data") or {}).get("questions", [])) for x in jitendra_source))
         except Exception:
-            logger.exception("JITENDRA_SERIES_SEED_FAILED: existing bot data was left intact")
+            logger.exception("JITENDRA_SERIES_SOURCE_INVALID: bundled repository data will not be served")
         ai_assistant_settings()
         seed_bundled_branding_assets()
         if needs_save:
