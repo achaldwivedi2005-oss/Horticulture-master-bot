@@ -14372,6 +14372,42 @@ createEffects();loadHome();
                 db.execute("UPDATE gallery_entries SET visibility=?,status=?,updated_at=? WHERE entry_id=?",(visibility,status,time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),eid))
                 db.execute("INSERT INTO gallery_audit(entry_id,actor_uid,action,details,created_at) VALUES(?,?,?,?,?)",(eid,uid,"visibility_change",visibility,time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())))
             self._json(200,{"entry_id":eid,"visibility":visibility,"status":status}); return
+        if path == "/api/admin/question-set/delete":
+            if not self._is_admin(user):
+                self._json(403, {"error":"admin_only"}); return
+            kind = str(body.get("kind") or "").strip().lower()
+            identifier = str(body.get("id") or "").strip()
+            if not identifier or len(identifier) > 180:
+                self._json(400, {"error":"invalid_question_set_id"}); return
+            if kind == "test":
+                with self._db() as db:
+                    row = db.execute("SELECT test_id FROM mock_tests WHERE test_id=?", (identifier,)).fetchone()
+                    if not row:
+                        self._json(404, {"error":"test_set_not_found"}); return
+                    db.execute("DELETE FROM mock_tests WHERE test_id=?", (identifier,))
+                self._json(200, {"deleted":True,"kind":"test","id":identifier}); return
+            if kind == "bank":
+                with self._db() as db:
+                    count_row = db.execute("SELECT COUNT(*) AS total FROM practice_questions WHERE topic=?", (identifier,)).fetchone()
+                    count = int(count_row["total"] if count_row else 0)
+                    if not count:
+                        self._json(404, {"error":"question_bank_set_not_found"}); return
+                    db.execute("DELETE FROM practice_questions WHERE topic=?", (identifier,))
+                self._json(200, {"deleted":True,"kind":"bank","id":identifier,"questions":count}); return
+            if kind == "quiz":
+                quiz = quizzes.get(identifier)
+                if not quiz:
+                    self._json(404, {"error":"quiz_not_found"}); return
+                safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", identifier)
+                mini_prefix = "quizstudio_" + safe_id + "_mini_quiz_"
+                with self._db() as db:
+                    db.execute("DELETE FROM mock_tests WHERE test_id LIKE ?", ("botquiz_" + identifier + "%",))
+                    db.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?", (len(mini_prefix), mini_prefix))
+                    db.execute("DELETE FROM quizzes WHERE quiz_id=?", (identifier,))
+                quizzes.pop(identifier, None)
+                needs_save = True
+                self._json(200, {"deleted":True,"kind":"quiz","id":identifier}); return
+            self._json(400, {"error":"unsupported_question_set_kind"}); return
         if path in ("/api/admin/mock-tests","/api/admin/mock-tests/update"):
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             title=str(body.get("title", "")).strip()[:120]; questions=body.get("questions"); duration=body.get("duration_minutes"); marking=body.get("marking",{}); kind=str(body.get("test_type","full_mock")); category=str(body.get("series_category","")); access_tier=str(body.get("access_tier","public"))
@@ -14438,7 +14474,7 @@ createEffects();loadHome();
                     if not row: self._json(404,{"error":"test_not_found"}); return
                     data=json.loads(row["data"] or "{}"); effective_duration=duration if duration is not None else int(data.get("duration_minutes",120) or 120); data.update({"title":title,"duration_minutes":effective_duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
                     if kind=="test_series": data["access_tier_admin_set"]=True
-                    for meta_key in ("series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
+                    for meta_key in ("series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series","heading","subheading"):
                         if meta_key in body: data[meta_key]=body.get(meta_key)
                     db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),str(int(time.time())),tid))
                 self._json(200,{"test_id":tid,"status":row["status"],"questions":len(data.get("questions",[]))}); return
@@ -14535,7 +14571,7 @@ createEffects();loadHome();
             data.update({"title":title,"questions":questions,"duration_minutes":duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
             if kind=="test_series": data["access_tier_admin_set"]=True
             data["marking"]={"correct":float(marking.get("correct",data.get("marking",{}).get("correct",4))),"incorrect":max(0,float(marking.get("incorrect",data.get("marking",{}).get("incorrect",1))))}
-            for meta_key in ("series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
+            for meta_key in ("series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series","heading","subheading"):
                 if meta_key in body: data[meta_key]=body.get(meta_key)
             data["question_count"]=len(questions)
             with self._db() as db:
