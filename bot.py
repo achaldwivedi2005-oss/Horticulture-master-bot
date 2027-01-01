@@ -14808,8 +14808,15 @@ createEffects();loadHome();
             if test_id:
                 with self._db() as db:
                     row=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
-                if not row: self._json(404,{"error":"test_not_found"}); return
-                data=json.loads(row["data"] or "{}"); title=str(data.get("title") or "Test Series"); questions=data.get("questions",[])
+                if row:
+                    data=json.loads(row["data"] or "{}")
+                else:
+                    try: data=load_icar_pyq_static_test(test_id) or {}
+                    except Exception:
+                        logger.exception("Static ICAR PYQ export failed: %s",test_id)
+                        data={}
+                    if not data: self._json(404,{"error":"test_not_found"}); return
+                title=str(data.get("title") or "Test Series"); questions=data.get("questions",[])
             elif topic:
                 with self._db() as db:
                     rows=db.execute("SELECT question_json FROM practice_questions WHERE topic=? AND question_type='mcq' ORDER BY created_at ASC",(topic,)).fetchall()
