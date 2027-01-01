@@ -15128,8 +15128,11 @@ createEffects();loadHome();
                         options=body.get("options")
                         correct=body.get("correct")
                         if saved_type=="truefalse" and not options: options=["True","False"]
-                        if not question or not isinstance(options,list) or len(options)<2 or not isinstance(correct,int) or isinstance(correct,bool) or not 0<=correct<len(options):
-                            self._json(400,{"error":"invalid_question_edit","message":"Question, at least two options and one valid answer are required."}); return
+                        valid_correct=(isinstance(correct,int) and not isinstance(correct,bool) and isinstance(options,list) and 0<=correct<len(options))
+                        if isinstance(correct,list) and isinstance(options,list) and correct:
+                            valid_correct=all(isinstance(value,int) and not isinstance(value,bool) and 0<=value<len(options) for value in correct) and len(set(correct))==len(correct)
+                        if not question or not isinstance(options,list) or len(options)<2 or not valid_correct:
+                            self._json(400,{"error":"invalid_question_edit","message":"Question, at least two options and one or more valid answer positions are required."}); return
                         q.update({"question":question,"options":[str(x).strip() for x in options],"correct":correct,"explanation":str(body.get("explanation","")).strip()[:8000]})
                     for key in ("source_question_id","book_tag","book_author","book_edition","chapter_tag","source_tag","tag","reference","book_reference","page_reference","source_reference"):
                         if key in body:
