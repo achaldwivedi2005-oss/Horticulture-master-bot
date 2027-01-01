@@ -57,8 +57,8 @@
       box.innerHTML=items.map(function(item){
         var locked=!!item.is_locked&&!isAdmin,year=topicYear(item.topic),shiftNote="";
         if(item.topic.indexOf("2023 · Shift 2")>=0)shiftNote='<div class="pyq-folder-note">Curated as Shift 2 from the second uploaded 2023 PDF. Its cover also prints “Shift FIRST”; this folder label is not independently verified.</div>';
-        var access=item.access_tier==="public"?"PUBLIC ACCESS":"PRIME ACCESS";
-        var action=locked?'<button class="btn secondary" style="width:100%;margin-top:12px" onclick="showPrimePlans()">👑 Unlock with Prime</button>':'<button class="btn" style="width:100%;margin-top:12px" data-topic="'+esc(item.topic)+'" data-count="'+Number(item.count||0)+'" onclick="configurePYQTest(this.dataset.topic,Number(this.dataset.count))">Open folder →</button>';
+        var access=item.access_tier==="public"?"PUBLIC ACCESS":"PREMIUM ACCESS";
+        var action=locked?'<button class="btn secondary" style="width:100%;margin-top:12px" onclick="showPrimePlans()">👑 Unlock Membership</button>':'<button class="btn" style="width:100%;margin-top:12px" data-topic="'+esc(item.topic)+'" data-count="'+Number(item.count||0)+'" onclick="configurePYQTest(this.dataset.topic,Number(this.dataset.count))">Open folder →</button>';
         var adminControls=isAdmin?'<div class="hm-pyq-admin-controls" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">'+
           '<button class="btn secondary" data-topic="'+esc(item.topic)+'" onclick="window.hmContextAdmin.openPracticeImport(this.dataset.topic)">Upload / Manual</button>'+
           '<button class="btn secondary" data-topic="'+esc(item.topic)+'" onclick="window.hmContextAdmin.renamePracticeFolder(this.dataset.topic)">Edit Folder Name</button>'+
