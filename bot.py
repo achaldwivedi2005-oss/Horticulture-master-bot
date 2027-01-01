@@ -15106,6 +15106,42 @@ createEffects();loadHome();
                     else: q.pop("tag",None)
                     cur=db.execute("UPDATE practice_questions SET question_json=? WHERE question_id=?",(json.dumps(q,ensure_ascii=False),qid))
                     self._json(200,{"updated":cur.rowcount,"question_id":qid,"tag":tag}); return
+                if action=="replace":
+                    old_id=str(body.get("question_id","")).strip()[:80]
+                    if not old_id: self._json(400,{"error":"question_id_required"}); return
+                    row=db.execute("SELECT question_json,question_type FROM practice_questions WHERE question_id=?",(old_id,)).fetchone()
+                    if not row: self._json(404,{"error":"question_not_found"}); return
+                    saved_type=str(row["question_type"] or "mcq")
+                    try: q=json.loads(row["question_json"] or "{}")
+                    except Exception: q={}
+                    if saved_type=="flashcard":
+                        front=str(body.get("front",body.get("question",""))).strip()[:5000]
+                        back=str(body.get("back","")).strip()[:8000]
+                        if not front or not back:
+                            self._json(400,{"error":"invalid_flashcard_replace"}); return
+                        q.update({"front":front,"back":back,"question":front,"explanation":str(body.get("explanation","")).strip()[:8000]})
+                    else:
+                        question=str(body.get("question","")).strip()[:5000]
+                        options=body.get("options")
+                        correct=body.get("correct")
+                        valid_correct=(isinstance(correct,int) and not isinstance(correct,bool) and isinstance(options,list) and 0<=correct<len(options))
+                        if isinstance(correct,list) and isinstance(options,list) and correct:
+                            valid_correct=all(isinstance(value,int) and not isinstance(value,bool) and 0<=value<len(options) for value in correct) and len(set(correct))==len(correct)
+                        if not question or not isinstance(options,list) or len(options)<2 or not valid_correct:
+                            self._json(400,{"error":"invalid_question_replace","message":"Question, at least two options and valid answer positions are required."}); return
+                        q.update({"question":question,"options":[str(x).strip() for x in options],"correct":correct,"explanation":str(body.get("explanation","")).strip()[:8000]})
+                    for key in ("source_question_id","book_tag","book_author","book_edition","chapter_tag","source_tag","tag","reference","book_reference","page_reference","source_reference"):
+                        if key in body:
+                            value=str(body.get(key) or "").strip()[:300]
+                            if value: q[key]=value
+                            else: q.pop(key,None)
+                    new_id="HMQ-"+uuid.uuid4().hex[:12].upper()
+                    q["question_id"]=new_id
+                    q["id"]=new_id
+                    cur=db.execute("UPDATE practice_questions SET question_id=?,question_json=? WHERE question_id=?",(new_id,json.dumps(q,ensure_ascii=False),old_id))
+                    if cur.rowcount!=1:
+                        self._json(409,{"error":"question_replace_conflict"}); return
+                    self._json(200,{"replaced":True,"old_question_id":old_id,"question_id":new_id,"question":str(q.get("question") or q.get("front") or "")[:180]}); return
                 if action=="edit":
                     qid=str(body.get("question_id","")).strip()[:80]
                     qtype=str(body.get("question_type","mcq")).strip().lower()
