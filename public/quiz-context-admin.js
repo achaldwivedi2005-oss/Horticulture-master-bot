@@ -26,7 +26,10 @@
     return String(q && (q.question_id || q.id || q.qid || q.source_question_id) || "");
   }
   function topicName() {
-    try { return String(practiceTopic || window.hmPracticeActiveTopic || ""); } catch (_) { return ""; }
+    try {
+      var q = currentPracticeQuestion();
+      return String((q && q.topic) || practiceTopic || window.hmPracticeActiveTopic || "");
+    } catch (_) { return ""; }
   }
   function activeTestId() {
     return String(window.hmActiveTestId || window.hmCurrentTestId || "");
@@ -160,7 +163,11 @@
       '<button class="btn secondary" data-act="remove">Remove</button><button class="btn secondary" data-act="tag">Question Tag</button>' +
       '<button class="btn secondary" data-act="word">Download this Q · Word</button><button class="btn secondary" data-act="pdf">Download this Q · PDF</button>' +
       '<button class="btn secondary" data-act="upload" style="grid-column:1/-1">Upload Word / PDF or Manual Questions</button>' +
-      '<button class="btn secondary" data-act="folderword">Download Folder · Word</button><button class="btn secondary" data-act="folderpdf">Download Folder · PDF</button>';
+      '<button class="btn secondary" data-act="folderword">Folder · Word</button><button class="btn secondary" data-act="folderpdf">Folder · PDF</button>' +
+      '<button class="btn secondary" data-act="paperword">Paper · Word (No Answers)</button><button class="btn secondary" data-act="paperpdf">Paper · PDF (No Answers)</button>' +
+      '<button class="btn secondary" data-act="solutionword">Solutions · Word</button><button class="btn secondary" data-act="solutionpdf">Solutions · PDF</button>' +
+      '<label class="sub" style="grid-column:1/-1;display:flex;align-items:center;gap:8px"><input type="checkbox" id="hmCtxPracticeSelect"> Select current question for download</label>' +
+      '<button class="btn secondary" data-act="selectedword">Selected · Word</button><button class="btn secondary" data-act="selectedpdf">Selected · PDF</button>';
     bar.addEventListener("click", function (ev) {
       var act = ev.target && ev.target.dataset ? ev.target.dataset.act : "";
       if (act === "edit" || act === "replace") editPracticeQuestion(act);
@@ -169,8 +176,21 @@
       else if (act === "upload") openPracticeImport(topicName());
       else if (act === "word" || act === "pdf") downloadFile({topic:topicName()}, act === "word" ? "word" : "pdf", true, [id]).catch(notifyError);
       else if (act === "folderword" || act === "folderpdf") downloadFile({topic:topicName()}, act === "folderword" ? "word" : "pdf", true).catch(notifyError);
+      else if (act === "paperword" || act === "paperpdf") downloadFile({topic:topicName()}, act === "paperword" ? "word" : "pdf", false).catch(notifyError);
+      else if (act === "solutionword" || act === "solutionpdf") downloadFile({topic:topicName()}, act === "solutionword" ? "word" : "pdf", true).catch(notifyError);
+      else if (act === "selectedword" || act === "selectedpdf") {
+        if (!selected.size) { alert("Select one or more questions while moving through the folder."); return; }
+        downloadFile({topic:topicName()}, act === "selectedword" ? "word" : "pdf", true, Array.from(selected)).catch(notifyError);
+      }
+    });
+    bar.addEventListener("change", function (ev) {
+      if (ev.target && ev.target.id === "hmCtxPracticeSelect") {
+        if (ev.target.checked) selected.add(id); else selected.delete(id);
+      }
     });
     anchor.parentNode.insertBefore(bar, anchor);
+    var select = document.getElementById("hmCtxPracticeSelect");
+    if (select) select.checked = selected.has(id);
   }
 
   function tagPracticeQuestion() {
@@ -248,8 +268,8 @@
       });
     }
     var root = document.getElementById("app");
-    if (root && /Previous Year Questions/i.test(root.textContent || "") && !document.getElementById("hmContextPyqFolders")) {
-      var heading = Array.prototype.find.call(root.querySelectorAll("h2"), function (h) { return /Previous Year Questions/i.test(h.textContent); });
+    var heading = root && Array.prototype.find.call(root.querySelectorAll("h2"), function (h) { return /Previous Year Questions/i.test(h.textContent); });
+    if (root && heading && !document.getElementById("hmContextPyqFolders")) {
       if (heading) {
         var panel = document.createElement("div"); panel.id = "hmContextPyqFolders"; panel.className = "panel";
         panel.innerHTML = '<b>PYQ folders · Admin tools</b><p class="muted">Manage each PYQ topic from here. Content remains in the bot question bank.</p><div id="hmContextPyqList">Loading folders…</div>';
@@ -296,7 +316,8 @@
       if (mode === "replace") {
         state.inlineMode = "replace";
         editTestQuestion(ix);
-        ["hmTestEditQuestion","hmTestEditOptions","hmTestEditExplanation","hmTestEditReference"].forEach(function (name) { var el = document.getElementById(name); if (el) el.value = ""; });
+        ["hmTestEditQuestion","hmTestEditOptions","hmTestEditExplanation","hmTestEditReference","hmTestEditTag","hmTestEditBookReference","hmTestEditPageReference","hmTestEditSourceTitle","hmTestEditSourceDate","hmTestEditSourceReference"].forEach(function (name) { var el = document.getElementById(name); if (el) el.value = ""; });
+        var tagOn = document.getElementById("hmTestEditTagOn"); if (tagOn) tagOn.checked = false;
         var ans = document.getElementById("hmTestEditAnswer"); if (ans) ans.value = "A";
         var title = document.querySelector("#hmTestQuestionEditModal h3"); if (title) title.textContent = "Replace Question · Q" + (ix + 1);
         var save = document.querySelector("#hmTestQuestionEditModal button[onclick^='saveTestQuestionEdit']"); if (save) save.textContent = "Replace Question";
@@ -358,7 +379,8 @@
       '<button class="btn" data-a="edit">Edit</button><button class="btn secondary" data-a="replace">Replace</button>' +
       '<button class="btn secondary" data-a="remove">Remove</button><button class="btn secondary" data-a="add">＋ Add Question</button>' +
       '<button class="btn secondary" data-a="word">Full Test · Word</button><button class="btn secondary" data-a="pdf">Full Test · PDF</button>' +
-      '<button class="btn secondary" data-a="paper">Question Paper (No Answers)</button><button class="btn secondary" data-a="solution">Solution Copy</button>' +
+      '<button class="btn secondary" data-a="paperword">Paper · Word (No Answers)</button><button class="btn secondary" data-a="paperpdf">Paper · PDF (No Answers)</button>' +
+      '<button class="btn secondary" data-a="solutionword">Solutions · Word</button><button class="btn secondary" data-a="solutionpdf">Solutions · PDF</button>' +
       '<label class="sub" style="grid-column:1/-1;display:flex;align-items:center;gap:8px"><input type="checkbox" id="hmCtxSelectQuestion"> Select current question for download</label>' +
       '<button class="btn secondary" data-a="selectedword">Download Selected · Word</button><button class="btn secondary" data-a="selectedpdf">Download Selected · PDF</button>' +
       '<button class="btn secondary" data-a="thisword">This Question · Word</button><button class="btn secondary" data-a="thispdf">This Question · PDF</button>' +
@@ -376,8 +398,8 @@
       if (a === "add") addTestQuestionInline();
       if (a === "upload") openTestImport(activeTestId());
       if (a === "word" || a === "pdf") downloadFile({test_id:activeTestId()}, a, true).catch(notifyError);
-      if (a === "paper") downloadFile({test_id:activeTestId()}, "pdf", false).catch(notifyError);
-      if (a === "solution") downloadFile({test_id:activeTestId()}, "pdf", true).catch(notifyError);
+      if (a === "paperword" || a === "paperpdf") downloadFile({test_id:activeTestId()}, a === "paperword" ? "word" : "pdf", false).catch(notifyError);
+      if (a === "solutionword" || a === "solutionpdf") downloadFile({test_id:activeTestId()}, a === "solutionword" ? "word" : "pdf", true).catch(notifyError);
       if (a === "thisword" || a === "thispdf") downloadFile({test_id:activeTestId()}, a === "thisword" ? "word" : "pdf", true, [questionId(q)]).catch(notifyError);
       if (a === "selectedword" || a === "selectedpdf") {
         if (!selected.size) { alert("Select one or more questions while navigating the test."); return; }
@@ -415,8 +437,7 @@
         delete body.preview_only;
         var result = await callApi("/api/admin/mock-tests/update", body);
         box.remove();
-        alert("Added " + result.questions + " question(s). Total questions in this test: " + result.questions + ".");
-        await loadTestEditor("edit");
+        alert("Added " + preview.preview_count + " question(s) to this saved test. The current attempt is unchanged; new attempts will use the updated question set.");
       } catch (e) { status.textContent = "Upload failed: " + e.message; }
     });
   }
@@ -459,7 +480,8 @@
       var controls = '<div class="hm-context-card-tools" data-test-json="' + escText(safe) + '" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">' +
         '<button class="btn secondary" data-a="details">Edit Details</button><button class="btn secondary" data-a="upload">Upload / Manual</button>' +
         '<button class="btn secondary" data-a="word">Download Word</button><button class="btn secondary" data-a="pdf">Download PDF</button>' +
-        '<button class="btn secondary" data-a="paper">Question Paper</button><button class="btn secondary" data-a="solution">Solution Copy</button></div>';
+        '<button class="btn secondary" data-a="paperword">Paper · Word</button><button class="btn secondary" data-a="paperpdf">Paper · PDF</button>' +
+      '<button class="btn secondary" data-a="solutionword">Solutions · Word</button><button class="btn secondary" data-a="solutionpdf">Solutions · PDF</button></div>';
       return html.replace(/<\/div>\s*$/, controls + "</div>");
     };
     wrapped.__hmContextWrapped = true;
@@ -476,8 +498,8 @@
         if (btn.dataset.a === "details") testMetadataEdit(data);
         if (btn.dataset.a === "upload") openTestImport(id).catch(notifyError);
         if (btn.dataset.a === "word" || btn.dataset.a === "pdf") downloadFile({test_id:id,title:data.title}, btn.dataset.a, true).catch(notifyError);
-        if (btn.dataset.a === "paper") downloadFile({test_id:id,title:data.title}, "pdf", false).catch(notifyError);
-        if (btn.dataset.a === "solution") downloadFile({test_id:id,title:data.title}, "pdf", true).catch(notifyError);
+        if (btn.dataset.a === "paperword" || btn.dataset.a === "paperpdf") downloadFile({test_id:id,title:data.title}, btn.dataset.a === "paperword" ? "word" : "pdf", false).catch(notifyError);
+        if (btn.dataset.a === "solutionword" || btn.dataset.a === "solutionpdf") downloadFile({test_id:id,title:data.title}, btn.dataset.a === "solutionword" ? "word" : "pdf", true).catch(notifyError);
       });
     });
   }
