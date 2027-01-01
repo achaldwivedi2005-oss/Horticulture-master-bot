@@ -9985,6 +9985,47 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         if not user:
             self._json(401, {"error": "invalid_or_expired_init_data"}); return
         uid = str(user["id"])
+        if path == "/api/icar-pyq/catalog":
+            # The staging seed contains ICAR JRF topic-wise PYQs, which are
+            # already counted through /api/practice/topics. The separate
+            # Ph.D. JRF/SRF catalogue is not bundled with this staging service.
+            self._json(200, {"tests": [], "catalog_read_only": True, "staging_catalog_available": False})
+            return
+        if path == "/api/admin/question-reports":
+            if not self._is_admin(user):
+                self._json(403, {"error":"admin_only"}); return
+            with self._db() as db:
+                self._ensure_discussion_schema(db)
+                rows = db.execute(
+                    "SELECT r.report_id,r.reason,r.created_at,r.reporter_uid,"
+                    "m.question_id,m.display_name,m.message_text "
+                    "FROM discussion_reports r "
+                    "LEFT JOIN discussion_messages m ON m.message_id=r.message_id "
+                    "WHERE COALESCE(m.question_id,'')<>'' "
+                    "ORDER BY r.created_at DESC LIMIT 100"
+                ).fetchall()
+            reports = []
+            for row in rows:
+                message = str(row["message_text"] or "")
+                question_text = ""
+                for line in message.splitlines():
+                    if line.lower().startswith("question:"):
+                        question_text = line.split(":", 1)[1].strip()
+                        break
+                reports.append({
+                    "report_id":str(row["report_id"]),
+                    "question_id":str(row["question_id"] or ""),
+                    "source_question_id":str(row["question_id"] or ""),
+                    "question_text":question_text,
+                    "reason":str(row["reason"] or ""),
+                    "source":"question",
+                    "topic":"",
+                    "target_id":"",
+                    "reporter_uid":str(row["reporter_uid"]),
+                    "reporter_name":str(row["display_name"] or "Horticulture Learner"),
+                    "created_at":str(row["created_at"] or "")
+                })
+            self._json(200, {"reports":reports}); return
         if path == "/api/admin/ai-settings":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             settings=ai_assistant_settings(); providers=[]
@@ -10655,6 +10696,65 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         uid=str(user["id"]); path=urlparse(self.path).path
         try: body=self._body()
         except Exception: self._json(400,{"error":"invalid_json"}); return
+        if path == "/api/admin/mock-tests/access":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            test_id=str(body.get("test_id") or "").strip()
+            tier=str(body.get("access_tier") or "").strip().lower()
+            requested_status=str(body.get("status") or "published").strip().lower()
+            if not test_id or tier not in ("public","premium") or requested_status not in ("draft","published","upcoming"):
+                self._json(400,{"error":"invalid_test_access_settings"}); return
+            try:
+                scheduled_at=int(body.get("scheduled_open_at") or 0)
+                if scheduled_at<0 or scheduled_at>int(time.time())+10*365*24*60*60: raise ValueError()
+            except (TypeError,ValueError):
+                self._json(400,{"error":"invalid_scheduled_open_at"}); return
+            now=int(time.time())
+            with self._db() as db:
+                row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
+                if not row: self._json(404,{"error":"test_not_found"}); return
+                data=json.loads(row["data"] or "{}")
+                if data.get("test_type")!="test_series":
+                    self._json(400,{"error":"not_a_test_series","message":"Access and schedule controls are for Test Series sets."}); return
+                data["access_tier"]=tier
+                data["access_tier_admin_set"]=True
+                if scheduled_at: data["scheduled_open_at"]=scheduled_at
+                else: data.pop("scheduled_open_at",None)
+                saved_status="published" if scheduled_at>now and requested_status!="draft" else requested_status
+                db.execute("UPDATE mock_tests SET data=?,status=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),saved_status,str(now),test_id))
+            self._json(200,{"test_id":test_id,"access_tier":tier,"scheduled_open_at":scheduled_at,"status":saved_status,"scheduled":bool(scheduled_at>now and saved_status=="published")}); return
+        if path == "/api/admin/question-set/delete":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            kind=str(body.get("kind") or "").strip().lower()
+            identifier=str(body.get("id") or "").strip()
+            if not identifier or len(identifier)>160:
+                self._json(400,{"error":"invalid_question_set_id"}); return
+            if kind=="test":
+                if identifier.startswith(("basic_horticulture_jitendra_singh_2026_set_","icar_phd_jrf_srf__")):
+                    self._json(409,{"error":"static_set_delete_not_supported","message":"This staging service cannot permanently delete repository-backed static sets. The source files were left unchanged."}); return
+                with self._db() as db:
+                    row=db.execute("SELECT test_id FROM mock_tests WHERE test_id=?",(identifier,)).fetchone()
+                    if not row: self._json(404,{"error":"test_set_not_found"}); return
+                    db.execute("DELETE FROM mock_tests WHERE test_id=?",(identifier,))
+                self._json(200,{"deleted":True,"kind":"test","id":identifier}); return
+            if kind=="bank":
+                with self._db() as db:
+                    count=db.execute("SELECT COUNT(*) FROM practice_questions WHERE topic=?",(identifier,)).fetchone()[0]
+                    if not count: self._json(404,{"error":"question_bank_set_not_found"}); return
+                    db.execute("DELETE FROM practice_questions WHERE topic=?",(identifier,))
+                self._json(200,{"deleted":True,"kind":"bank","id":identifier,"questions":int(count)}); return
+            if kind=="quiz":
+                quiz=quizzes.get(identifier)
+                if not quiz: self._json(404,{"error":"quiz_not_found"}); return
+                safe_id=re.sub(r"[^A-Za-z0-9_-]","_",identifier)
+                mini_prefix="quizstudio_"+safe_id+"_mini_quiz_"
+                with self._db() as db:
+                    db.execute("DELETE FROM mock_tests WHERE test_id LIKE ?",("botquiz_"+identifier+"%",))
+                    db.execute("DELETE FROM practice_questions WHERE substr(question_id,1,?)=?",(len(mini_prefix),mini_prefix))
+                    db.execute("DELETE FROM quizzes WHERE quiz_id=?",(identifier,))
+                quizzes.pop(identifier,None)
+                needs_save=True
+                self._json(200,{"deleted":True,"kind":"quiz","id":identifier}); return
+            self._json(400,{"error":"unsupported_question_set_kind"}); return
         if path == "/api/practice/attempt":
             source_kind = str(body.get("source_kind") or "").strip().lower()
             mode = str(body.get("mode") or "practice").strip().lower()
@@ -10925,6 +11025,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(tid,)).fetchone()
                     if not row: self._json(404,{"error":"test_not_found"}); return
                     data=json.loads(row["data"] or "{}"); effective_duration=duration if duration is not None else int(data.get("duration_minutes",120) or 120); data.update({"title":title,"duration_minutes":effective_duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
+                    for meta_key in ("heading","subheading"):
+                        if meta_key in body: data[meta_key]=str(body.get(meta_key) or "").strip()[:160]
                     db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),str(int(time.time())),tid))
                 self._json(200,{"test_id":tid,"status":row["status"],"questions":len(data.get("questions",[]))}); return
             if not isinstance(questions,list) or not 1<=len(questions)<=500: self._json(400,{"error":"invalid_test_questions"}); return
@@ -10957,7 +11059,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             data.update({"title":title,"questions":questions,"duration_minutes":duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
             # Optional Handbook-series metadata is stored with the test so the admin can
             # reorder/edit sets without encoding metadata into learner-facing question text.
-            for meta_key in ("series_name","series_code","series_group","series_order","set_number",
+            for meta_key in ("heading","subheading","series_name","series_code","series_group","series_order","set_number",
                              "difficulty_label","series_badge","brand_tag","source_mode",
                              "source_title","source_date","source_reference","is_handbook_series"):
                 if meta_key in body:
