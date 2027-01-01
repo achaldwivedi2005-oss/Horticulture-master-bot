@@ -277,6 +277,18 @@
     const badge='<div class="hm-series-head"><span class="hm-book-ribbon">✦ '+ribbon+' ✦</span><span class="pill '+(tier==="FREE"?"hm-tier-free":"hm-tier-prime")+'">'+tier+'</span>'+(t.difficulty_label?'<span class="pill">'+safe(t.difficulty_label)+'</span>':"")+'</div>';
     return html.replace('<div class="testrow">',badge+'<div class="testrow">').replace('<div class="panel ','<div class="panel hm-series-card ');
   };
+  document.addEventListener("click",function(event){
+    const button=event.target.closest(".hm-handbook-admin-tools button[data-a]");
+    if(!button||!isAdmin||!window.hmContextAdmin)return;
+    event.preventDefault();event.stopPropagation();
+    const id=button.dataset.id,action=button.dataset.a;
+    if(action==="edit"&&window.hmContextAdmin.editTestDetails){
+      window.hmContextAdmin.editTestDetails((window.hmHandbookTests||{})[id]||{id:id,title:"Test Series",test_type:"test_series",series_category:"General Horticulture"});
+    }else if(action==="upload")window.hmContextAdmin.openTestImport(id).catch(e=>alert(e.message||e));
+    else if(action==="word"||action==="pdf")window.hmContextAdmin.download({test_id:id},action,true).catch(e=>alert(e.message||e));
+    else if(action==="paper")window.hmContextAdmin.download({test_id:id},"pdf",false).catch(e=>alert(e.message||e));
+    else if(action==="solutions")window.hmContextAdmin.download({test_id:id},"pdf",true).catch(e=>alert(e.message||e));
+  },true);
   const oldShowTests=window.showTests;
   function renderJitendraFolder(rows){
     const ordered=rows.slice().sort((a,b)=>Number(a.set_number||999)-Number(b.set_number||999));
@@ -290,7 +302,11 @@
         '<small>'+safe(printedCoverage)+' · '+Number(t.questions_count||75)+' questions · Timer OFF by default · Custom timer available</small>'+
         '<small>'+safe(t.difficulty_label||"CUET / ICAR JRF / SRF / NET")+'</small>'+
         (coverage?'<small>'+safe(coverage)+'</small>':"")+
-        '<button class="btn" style="width:100%;margin-top:4px" onclick="configureHandbookTest(this.dataset.id)" data-id="'+safe(id)+'">Open Set '+String(t.set_number).padStart(2,"0")+' →</button></div>';
+        '<button class="btn" style="width:100%;margin-top:4px" onclick="configureHandbookTest(this.dataset.id)" data-id="'+safe(id)+'">Open Set '+String(t.set_number).padStart(2,"0")+' →</button>'+
+        (isAdmin?'<div class="hm-handbook-admin-tools" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">'+
+          '<button class="btn secondary" data-id="'+safe(id)+'" data-a="edit">Edit Details</button><button class="btn secondary" data-id="'+safe(id)+'" data-a="upload">Upload / Manual</button>'+
+          '<button class="btn secondary" data-id="'+safe(id)+'" data-a="word">Word</button><button class="btn secondary" data-id="'+safe(id)+'" data-a="pdf">PDF</button>'+
+          '<button class="btn secondary" data-id="'+safe(id)+'" data-a="paper">Question Paper</button><button class="btn secondary" data-id="'+safe(id)+'" data-a="solutions">Solutions</button></div>':'')+'</div>';
     }).join("");
     return '<div class="hm-folder-divider"></div><section class="panel bhjs-folder hm-top-level-folder"><div class="bhjs-ribbon">🍃 BASIC HORTICULTURE BY JITENDRA SINGH</div>'+
       '<div class="bhjs-folder-meta"><span class="bhjs-draft-chip">PREMIUM · TEST SERIES</span><span class="pill">8 SETS · 600 QUESTIONS</span><span class="pill">75 QUESTIONS / SET</span></div>'+
@@ -310,7 +326,11 @@
         '<small>'+Number(t.questions_count||t.question_count||75)+' questions · Timer OFF by default · Custom timer available</small>'+
         '<small>'+safe(t.difficulty_label||"ICAR JRF / SRF / CSIR-UGC NET")+' · '+safe(t.exam_level||"CUET / ICAR JRF / SRF / NET")+'</small>'+
         (t.coverage?'<small>'+safe(t.coverage)+'</small>':"")+
-        '<button class="btn" style="width:100%;margin-top:4px" data-id="'+safe(id)+'" onclick="configureHandbookTest(this.dataset.id)">Open Set '+String(t.set_number).padStart(2,"0")+' →</button></div>';
+        '<button class="btn" style="width:100%;margin-top:4px" data-id="'+safe(id)+'" onclick="configureHandbookTest(this.dataset.id)">Open Set '+String(t.set_number).padStart(2,"0")+' →</button>'+
+        (isAdmin?'<div class="hm-handbook-admin-tools" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">'+
+          '<button class="btn secondary" data-id="'+safe(id)+'" data-a="edit">Edit Details</button><button class="btn secondary" data-id="'+safe(id)+'" data-a="upload">Upload / Manual</button>'+
+          '<button class="btn secondary" data-id="'+safe(id)+'" data-a="word">Word</button><button class="btn secondary" data-id="'+safe(id)+'" data-a="pdf">PDF</button>'+
+          '<button class="btn secondary" data-id="'+safe(id)+'" data-a="paper">Question Paper</button><button class="btn secondary" data-id="'+safe(id)+'" data-a="solutions">Solutions</button></div>':'')+'</div>';
     }).join("");
     return '<div class="hm-folder-divider"></div><section class="panel bhjs-folder hm-top-level-folder hm-master-test-folder">'+
       '<div class="bhjs-ribbon">🍃 MASTER TEST SERIES</div>'+
