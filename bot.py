@@ -14783,7 +14783,7 @@ createEffects();loadHome();
         if path == "/api/admin/question-export":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             fmt=str(body.get("format","pdf")).lower(); target=str(body.get("target","private")); targets=body.get("targets"); topic=str(body.get("topic","")).strip()[:80]; test_id=str(body.get("test_id","")).strip(); quiz_id=str(body.get("quiz_id","")).strip()
-            if fmt not in ("pdf","word") or not BOT_TOKEN: self._json(400,{"error":"export_unavailable"}); return
+            if fmt not in ("pdf","word") or (not body.get("download_only") and not BOT_TOKEN): self._json(400,{"error":"export_unavailable"}); return
             title="Question Bank"; questions=[]; data={}
             if test_id:
                 with self._db() as db:
@@ -14962,8 +14962,6 @@ createEffects();loadHome();
                         story.append(KeepTogether(block))
                     SimpleDocTemplate(output,pagesize=A4,title=title).build(story); filename=safe_title+"_Question_Bank.pdf"; mime="application/pdf"
                 if body.get("download_only"):
-                    if fmt != "word":
-                        self._json(400,{"error":"docx_download_only"}); return
                     payload=output.getvalue()
                     self.send_response(200)
                     self.send_header("Content-Type",mime)
