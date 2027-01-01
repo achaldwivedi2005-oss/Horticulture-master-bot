@@ -463,7 +463,7 @@
       if (!title || !Number.isInteger(duration) || duration < 1 || duration > 600) { status.textContent = "Enter a valid title and duration."; return; }
       status.textContent = "Saving…";
       try {
-        await callApi("/api/admin/mock-tests/update", {
+        await callApi("/api/admin/mock-tests/details", {
           test_id:test.id || test.test_id,title:title,heading:box.querySelector("#hmCtxMetaHeading").value.trim(),
           subheading:box.querySelector("#hmCtxMetaSubheading").value.trim(),
           section_layout:box.querySelector("#hmCtxMetaSections").value.trim(),duration_minutes:duration,
