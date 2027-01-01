@@ -14259,7 +14259,7 @@ createEffects();loadHome();
                         internal_id="HMQ-"+uuid.uuid4().hex[:12].upper()
                         question_item["question_id"]=internal_id
                         ids_changed=True
-                    question_index.append({"id":internal_id,"question":str(question_item.get("question") or question_item.get("text") or question_item.get("front") or "")[:500],"options":[str(option)[:250] for option in question_item.get("options",[])[:8]] if isinstance(question_item.get("options"),list) else [],"source_question_id":str(question_item.get("source_question_id") or "")[:100]})
+                    question_index.append({"id":internal_id,"question":str(question_item.get("question") or question_item.get("text") or question_item.get("front") or "")[:500],"options":[str(option)[:250] for option in question_item.get("options",[])[:8]] if isinstance(question_item.get("options"),list) else [],"correct":question_item.get("correct",question_item.get("answer",question_item.get("answer_key"))),"explanation":str(question_item.get("explanation") or question_item.get("explanation_text") or question_item.get("back") or "")[:3000],"reference":str(question_item.get("reference") or question_item.get("book_reference") or question_item.get("page_reference") or "")[:600],"source_question_id":str(question_item.get("source_question_id") or "")[:100],"admin_tag":str(question_item.get("admin_tag") or "")[:80],"admin_tag_enabled":bool(question_item.get("admin_tag_enabled")),"tag":str(question_item.get("tag") or "")[:100]})
                 if ids_changed:
                     with self._db() as db:
                         db.execute("UPDATE quizzes SET data=? WHERE quiz_id=?",(json.dumps(q,ensure_ascii=False),str(qid)))
@@ -15146,6 +15146,54 @@ createEffects();loadHome();
             quiz=quizzes.get(qid)
             if not quiz or (str(quiz.get("owner"))!=uid and not self._is_admin(user)):
                 self._json(404,{"error":"quiz_not_found"}); return
+            if action in ("add_question","edit_question","delete_question"):
+                questions=quiz.get("questions",[])
+                if not isinstance(questions,list):
+                    self._json(400,{"error":"quiz_questions_invalid"}); return
+                try: index=int(body.get("index",-1))
+                except (ValueError,TypeError): index=-1
+                if action=="delete_question":
+                    if not 0<=index<len(questions): self._json(400,{"error":"invalid_question_index"}); return
+                    removed=questions.pop(index)
+                    stable_id=str((removed or {}).get("question_id") or (removed or {}).get("id") or "") if isinstance(removed,dict) else ""
+                else:
+                    candidate=body.get("question")
+                    if not isinstance(candidate,dict):
+                        self._json(400,{"error":"question_object_required"}); return
+                    if action=="edit_question" and not 0<=index<len(questions):
+                        self._json(400,{"error":"invalid_question_index"}); return
+                    original=questions[index] if action=="edit_question" and isinstance(questions[index],dict) else {}
+                    updated=copy.deepcopy(original)
+                    allowed=("question","text","front","options","correct","answer","answer_key","explanation","explanation_text","back","reference","book_reference","page_reference","source_question_id","admin_tag","admin_tag_enabled","tag","tag_enabled")
+                    for field in allowed:
+                        if field in candidate: updated[field]=candidate[field]
+                    question_text=str(updated.get("question") or updated.get("text") or updated.get("front") or "").strip()[:5000]
+                    options=updated.get("options") if isinstance(updated.get("options"),list) else []
+                    options=[str(option).strip()[:500] for option in options if str(option).strip()][:8]
+                    correct=updated.get("correct",updated.get("answer",updated.get("answer_key",0)))
+                    if isinstance(correct,str) and correct.strip().upper() in "ABCDEFGH":
+                        correct=ord(correct.strip().upper())-65
+                    if not question_text or len(options)<2:
+                        self._json(400,{"error":"invalid_question","message":"Enter the question and at least two options."}); return
+                    valid_values=correct if isinstance(correct,list) else [correct]
+                    if not valid_values or any(not isinstance(value,int) or value<0 or value>=len(options) for value in valid_values):
+                        self._json(400,{"error":"invalid_answer","message":"Choose a valid answer option."}); return
+                    updated["question"]=question_text
+                    updated["options"]=options
+                    updated["correct"]=correct
+                    updated["explanation"]=str(updated.get("explanation") or updated.get("explanation_text") or updated.get("back") or "")[:5000]
+                    stable_id=str(original.get("question_id") or original.get("id") or "").strip()
+                    if action=="add_question" or not stable_id:
+                        stable_id="HMQ-"+uuid.uuid4().hex[:12].upper()
+                    updated["id"]=stable_id
+                    updated["question_id"]=stable_id
+                    if action=="add_question": questions.append(updated); index=len(questions)-1
+                    else: questions[index]=updated
+                quiz["questions"]=questions
+                with self._db() as db:
+                    db.execute("UPDATE quizzes SET data=? WHERE quiz_id=?",(json.dumps(quiz,ensure_ascii=False),qid))
+                needs_save=True
+                self._json(200,{"saved":True,"action":action,"index":index,"question_id":stable_id if action!="delete_question" else stable_id,"questions":len(questions)}); return
             if action=="update_settings":
                 try:
                     timer=max(5,min(3600,int(body.get("timer",quiz.get("timer",40)))))
