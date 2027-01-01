@@ -60,7 +60,7 @@
       include_explanations: includeAnswers !== false
     });
     if (Array.isArray(ids) && ids.length) body.question_ids = ids;
-    var response = await fetch("/api/admin/question-export", {
+    var response = await fetch((typeof API_BASE !== "undefined" ? API_BASE : "") + "/api/admin/question-export", {
       method: "POST", cache: "no-store", headers: tgHeaders(), body: JSON.stringify(body)
     });
     if (!response.ok) {
