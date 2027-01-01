@@ -99,7 +99,7 @@
     var options = Array.isArray(q.options) ? q.options : [];
     var correct = Array.isArray(q.correct) ? q.correct.map(function (x) { return Number.isInteger(x) ? String.fromCharCode(65 + x) : String(x); }).join(",") : (Number.isInteger(q.correct) ? String.fromCharCode(65 + q.correct) : "A");
     var isReplace = mode === "replace";
-    var html = '<p class="muted">Question ID: ' + escText(id) + ' · This ID remains unchanged after saving.</p>' +
+    var html = '<p class="muted">Question ID: ' + escText(id) + ' · Edit preserves this Question ID. Replace assigns a new Question ID.</p>' +
       '<label class="sub">Question</label><textarea id="hmCtxQText" class="field" rows="5">' + escText(isReplace ? "" : (q.question || q.text || "")) + '</textarea>' +
       '<label class="sub">Options · one per line</label><textarea id="hmCtxQOptions" class="field" rows="5">' + escText(isReplace ? "" : options.join("\n")) + '</textarea>' +
       '<label class="sub">Correct answer · A or A,C for multiple correct</label><input id="hmCtxQCorrect" class="field" value="' + escText(isReplace ? "A" : correct) + '">' +
