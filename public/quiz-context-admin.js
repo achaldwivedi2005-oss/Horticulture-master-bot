@@ -554,7 +554,8 @@
     openPracticeImport: openPracticeImport,
     openTestImport: openTestImport,
     download: downloadFile,
-    renamePracticeFolder: renamePracticeFolder
+    renamePracticeFolder: renamePracticeFolder,
+    editTestDetails: testMetadataEdit
   };
   var hmAdminBootAttempts = 0;
   function bootWhenAdminReady() {
