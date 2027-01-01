@@ -357,20 +357,13 @@
     try {
       var payload = Object.assign({}, state.test, {test_id:state.id, questions:state.questions});
       await callApi("/api/admin/mock-tests/update", payload);
-      var mode = state.inlineMode || "edit", activeId = state.activeQuestionId;
-      if (mode === "edit" || mode === "replace") {
-        var updated = state.questions.find(function (x) { return questionId(x) === String(activeId); });
-        var local = (questions || []).findIndex(function (x) { return questionId(x) === String(activeId); });
-        if (updated && local >= 0) questions[local] = JSON.parse(JSON.stringify(updated));
-      } else if (mode === "remove" && activeId) {
-        var localRemove = (questions || []).findIndex(function (x) { return questionId(x) === String(activeId); });
-        if (localRemove >= 0) { questions.splice(localRemove, 1); current = Math.min(current, Math.max(0, questions.length - 1)); }
-      }
+      var mode = state.inlineMode || "edit";
       window.hmEditingTest = null;
       var modalEl = document.getElementById("hmTestQuestionEditModal"); if (modalEl) modalEl.remove();
-      if (questions && questions.length) renderQuestion();
-      else if (typeof showTests === "function") showTests();
-      alert(mode === "add" ? "Question added to the saved test." : mode === "remove" ? "Question removed from the saved test." : "Question saved.");
+      var message = mode === "add" ? "Question added to the saved test." :
+        mode === "remove" ? "Question removed from the saved test." :
+        mode === "replace" ? "Question replaced with a new Question ID." : "Question correction saved.";
+      alert(message + " Changes apply to new attempts; the current attempt remains unchanged.");
     } catch (e) { notifyError(e); }
   }
   function addTestToolbar() {
