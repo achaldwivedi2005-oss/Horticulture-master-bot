@@ -452,6 +452,7 @@
     var content = '<label class="sub">Quiz / Test name</label><input id="hmCtxMetaTitle" class="field" value="' + escText(test.title || "") + '">' +
       '<label class="sub">Heading</label><input id="hmCtxMetaHeading" class="field" value="' + escText(test.heading || "") + '">' +
       '<label class="sub">Subheading / Instructions</label><textarea id="hmCtxMetaSubheading" class="field" rows="3">' + escText(test.subheading || "") + '</textarea>' +
+      '<label class="sub">Sections / Question Ranges</label><textarea id="hmCtxMetaSections" class="field" rows="4" placeholder="Section A: Q1–20&#10;Section B: Q21–40">' + escText(test.section_layout || "") + '</textarea>' +
       '<label class="sub">Duration (minutes)</label><input id="hmCtxMetaDuration" class="field" type="number" min="1" max="600" value="' + escText(test.duration_minutes || 120) + '">' +
       '<button id="hmCtxMetaSave" class="btn" style="width:100%;margin-top:12px">Save quiz details</button><div id="hmCtxMetaStatus" class="hm-inline-status"></div>';
     var box = modal("Edit Quiz Details", content);
@@ -464,7 +465,8 @@
       try {
         await callApi("/api/admin/mock-tests/update", {
           test_id:test.id || test.test_id,title:title,heading:box.querySelector("#hmCtxMetaHeading").value.trim(),
-          subheading:box.querySelector("#hmCtxMetaSubheading").value.trim(),duration_minutes:duration,
+          subheading:box.querySelector("#hmCtxMetaSubheading").value.trim(),
+          section_layout:box.querySelector("#hmCtxMetaSections").value.trim(),duration_minutes:duration,
           test_type:test.test_type || "full_mock",series_category:test.series_category || "",
           access_tier:test.access_tier || "public"
         });
