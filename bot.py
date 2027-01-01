@@ -14413,6 +14413,12 @@ createEffects();loadHome();
                 self._json(400,{"error":"invalid_test_type_or_category"}); return
             if not title or (duration is not None and (not isinstance(duration,int) or not 1<=duration<=600)): self._json(400,{"error":"invalid_test"}); return
             source_text=""
+            if body.get("manual_text") and questions is None:
+                try:
+                    source_text=str(body.get("manual_text") or "")[:200000]
+                    questions=parse_question_text(source_text, deduplicate=False).get("questions",[])
+                except Exception as exc:
+                    self._json(400,{"error":"manual_question_parse_failed","message":str(exc)[:180]}); return
             if body.get("file_base64"):
                 try:
                     raw=base64.b64decode(body["file_base64"],validate=True); name=str(body.get("file_name","upload.txt")).lower()
@@ -14557,6 +14563,8 @@ createEffects();loadHome();
                 q["id"]=internal_id
                 q["question_id"]=internal_id
                 used_question_ids.add(internal_id)
+            if body.get("preview_only"):
+                self._json(200,{"preview":True,"test_id":str(body.get("test_id") or ""),"preview_count":len(questions),"questions":questions,"valid_count":len(questions),"missing_answers":0}); return
             now=str(int(time.time())); tid=str(body.get("test_id") or ""); existing_data={}
             if path.endswith("/update"):
                 with self._db() as db:
@@ -14564,12 +14572,24 @@ createEffects();loadHome();
                 if not existing_row: self._json(404,{"error":"test_not_found"}); return
                 existing_data=json.loads(existing_row["data"] or "{}")
                 if duration is None: duration=int(existing_data.get("duration_minutes",120) or 120)
+                if body.get("append_questions"):
+                    existing_questions=existing_data.get("questions",[]) if isinstance(existing_data.get("questions"),list) else []
+                    existing_ids={str(q.get("question_id") or q.get("id") or q.get("source_question_id") or "") for q in existing_questions if isinstance(q,dict)}
+                    for imported in questions:
+                        imported_id=str(imported.get("question_id") or imported.get("id") or imported.get("source_question_id") or "")
+                        if imported_id and imported_id in existing_ids:
+                            imported_id="HMQ-"+uuid.uuid4().hex[:12].upper()
+                            imported["id"]=imported_id; imported["question_id"]=imported_id
+                        if imported_id: existing_ids.add(imported_id)
+                    questions=existing_questions+questions
+                    if not 1<=len(questions)<=500:
+                        self._json(400,{"error":"invalid_test_questions","message":"A test may contain between 1 and 500 questions after adding the upload."}); return
             if duration is None: duration=120
             data=existing_data
             data.update({"title":title,"questions":questions,"duration_minutes":duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
             if kind=="test_series": data["access_tier_admin_set"]=True
             data["marking"]={"correct":float(marking.get("correct",data.get("marking",{}).get("correct",4))),"incorrect":max(0,float(marking.get("incorrect",data.get("marking",{}).get("incorrect",1))))}
-            for meta_key in ("series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
+            for meta_key in ("heading","subheading","series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
                 if meta_key in body: data[meta_key]=body.get(meta_key)
             data["question_count"]=len(questions)
             with self._db() as db:
@@ -14783,7 +14803,7 @@ createEffects();loadHome();
         if path == "/api/admin/question-export":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             fmt=str(body.get("format","pdf")).lower(); target=str(body.get("target","private")); targets=body.get("targets"); topic=str(body.get("topic","")).strip()[:80]; test_id=str(body.get("test_id","")).strip(); quiz_id=str(body.get("quiz_id","")).strip()
-            if fmt not in ("pdf","word") or not BOT_TOKEN: self._json(400,{"error":"export_unavailable"}); return
+            if fmt not in ("pdf","word") or (not body.get("download_only") and not BOT_TOKEN): self._json(400,{"error":"export_unavailable"}); return
             title="Question Bank"; questions=[]; data={}
             if test_id:
                 with self._db() as db:
@@ -14804,6 +14824,17 @@ createEffects();loadHome();
             else:
                 self._json(400,{"error":"select_question_set"}); return
             if not questions: self._json(400,{"error":"no_questions"}); return
+            selected_ids=body.get("question_ids")
+            if selected_ids is not None:
+                if not isinstance(selected_ids,list) or not selected_ids or any(not isinstance(x,str) or not x.strip() for x in selected_ids):
+                    self._json(400,{"error":"invalid_question_selection"}); return
+                selected_ids=list(dict.fromkeys(x.strip() for x in selected_ids))
+                by_id={str(q.get("question_id") or q.get("id") or q.get("source_question_id") or ""):q for q in questions if isinstance(q,dict)}
+                missing=[qid for qid in selected_ids if qid not in by_id]
+                if missing: self._json(404,{"error":"selected_questions_not_found","question_ids":missing[:20]}); return
+                questions=[by_id[qid] for qid in selected_ids]
+            include_answers=bool(body.get("include_answers",True))
+            include_explanations=bool(body.get("include_explanations",include_answers))
             questions.sort(key=lambda q:q.get("order_index",1000000000))
             requested_targets=targets if isinstance(targets,list) and targets else [target]
             destinations=[]
@@ -14867,8 +14898,9 @@ createEffects();loadHome();
                         if isinstance(correct,int): answer=chr(65+correct) if 0<=correct<len(q.get("options",[])) else "Not set"
                         elif isinstance(correct,list): answer=", ".join(chr(65+x) for x in correct if isinstance(x,int) and 0<=x<len(q.get("options",[]))) or "Not set"
                         else: answer=str(correct or "Not set")
-                        p=document.add_paragraph(); p.add_run("Correct Answer: ").bold=True; p.add_run(answer)
-                        if q.get("explanation"):
+                        if include_answers:
+                            p=document.add_paragraph(); p.add_run("Correct Answer: ").bold=True; p.add_run(answer)
+                        if include_explanations and q.get("explanation"):
                             p=document.add_paragraph(); p.add_run("Explanation: ").bold=True; p.add_run(str(q["explanation"]))
                         reference_text=str(q.get("reference") or q.get("book_reference") or "").strip()
                         if reference_text: document.add_paragraph("Reference: "+reference_text)
@@ -14953,8 +14985,9 @@ createEffects();loadHome();
                         if isinstance(correct,int): answer=chr(65+correct) if 0<=correct<len(q.get("options",[])) else "Not set"
                         elif isinstance(correct,list): answer=", ".join(chr(65+x) for x in correct if isinstance(x,int) and 0<=x<len(q.get("options",[]))) or "Not set"
                         else: answer=str(correct or "Not set")
-                        block.append(Paragraph("<b>Correct Answer:</b> "+escape(answer),styles["HMAnswer"]))
-                        if q.get("explanation"): block.append(Paragraph("<b>Explanation:</b> "+escape(str(q["explanation"])),styles["BodyText"]))
+                        if include_answers:
+                            block.append(Paragraph("<b>Correct Answer:</b> "+escape(answer),styles["HMAnswer"]))
+                        if include_explanations and q.get("explanation"): block.append(Paragraph("<b>Explanation:</b> "+escape(str(q["explanation"])),styles["BodyText"]))
                         reference_text=str(q.get("reference") or q.get("book_reference") or q.get("page_reference") or "").strip()
                         if reference_text: block.append(Paragraph("<b>Reference:</b> "+escape(reference_text),styles["Italic"]))
                         for meta_key,meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
@@ -14962,8 +14995,6 @@ createEffects();loadHome();
                         story.append(KeepTogether(block))
                     SimpleDocTemplate(output,pagesize=A4,title=title).build(story); filename=safe_title+"_Question_Bank.pdf"; mime="application/pdf"
                 if body.get("download_only"):
-                    if fmt != "word":
-                        self._json(400,{"error":"docx_download_only"}); return
                     payload=output.getvalue()
                     self.send_response(200)
                     self.send_header("Content-Type",mime)
@@ -14999,6 +15030,17 @@ createEffects();loadHome();
             tier=str(body.get("access_tier","premium")).lower()
             if tier not in ("public","premium"): self._json(400,{"error":"invalid_access_tier"}); return
             with self._db() as db:
+                if action=="rename_topic":
+                    old_topic=str(body.get("topic","")).strip()[:80]
+                    new_topic=str(body.get("new_topic","")).strip()[:80]
+                    if not old_topic or not new_topic or old_topic==new_topic:
+                        self._json(400,{"error":"invalid_topic_name"}); return
+                    if db.execute("SELECT 1 FROM practice_questions WHERE topic=? LIMIT 1",(new_topic,)).fetchone():
+                        self._json(409,{"error":"topic_name_exists","message":"A question folder with this name already exists."}); return
+                    cur=db.execute("UPDATE practice_questions SET topic=? WHERE topic=?",(new_topic,old_topic))
+                    if not cur.rowcount:
+                        self._json(404,{"error":"question_set_not_found"}); return
+                    self._json(200,{"renamed":True,"old_topic":old_topic,"topic":new_topic,"questions":cur.rowcount}); return
                 if action=="bulk_edit":
                     topic=str(body.get("topic","")).strip()[:80]
                     question_ids=body.get("question_ids")
