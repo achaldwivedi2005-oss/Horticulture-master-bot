@@ -59,7 +59,14 @@
         if(item.topic.indexOf("2023 · Shift 2")>=0)shiftNote='<div class="pyq-folder-note">Curated as Shift 2 from the second uploaded 2023 PDF. Its cover also prints “Shift FIRST”; this folder label is not independently verified.</div>';
         var access=item.access_tier==="public"?"PUBLIC ACCESS":"PRIME ACCESS";
         var action=locked?'<button class="btn secondary" style="width:100%;margin-top:12px" onclick="showPrimePlans()">👑 Unlock with Prime</button>':'<button class="btn" style="width:100%;margin-top:12px" data-topic="'+esc(item.topic)+'" data-count="'+Number(item.count||0)+'" onclick="configurePYQTest(this.dataset.topic,Number(this.dataset.count))">Open folder →</button>';
-        return '<article class="panel pyq-folder prime-row"><div class="pyq-meta"><span class="pyq-folder-kicker">ICAR PG · '+year+'</span><span class="pill">'+access+'</span></div><div class="pyq-folder-title" style="margin-top:9px;font-size:16px">'+esc(item.topic.replace("ICAR JRF PYQ · ",""))+'</div><p class="muted" style="margin:6px 0 0">'+Number(item.count||0)+' Questions · Answer key linked</p>'+shiftNote+action+'</article>';
+        var adminControls=isAdmin?'<div class="hm-pyq-admin-controls" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">'+
+          '<button class="btn secondary" data-topic="'+esc(item.topic)+'" onclick="window.hmContextAdmin.openPracticeImport(this.dataset.topic)">Upload / Manual</button>'+
+          '<button class="btn secondary" data-topic="'+esc(item.topic)+'" onclick="window.hmContextAdmin.renamePracticeFolder(this.dataset.topic)">Edit Folder Name</button>'+
+          '<button class="btn secondary" data-topic="'+esc(item.topic)+'" onclick="window.hmContextAdmin.download({topic:this.dataset.topic},\'word\',true)">Word</button>'+
+          '<button class="btn secondary" data-topic="'+esc(item.topic)+'" onclick="window.hmContextAdmin.download({topic:this.dataset.topic},\'pdf\',true)">PDF</button>'+
+          '<button class="btn secondary" data-topic="'+esc(item.topic)+'" onclick="window.hmContextAdmin.download({topic:this.dataset.topic},\'word\',false)">Question Paper</button>'+
+          '<button class="btn secondary" data-topic="'+esc(item.topic)+'" onclick="window.hmContextAdmin.download({topic:this.dataset.topic},\'pdf\',true)">Solution PDF</button></div>':"";
+        return '<article class="panel pyq-folder prime-row"><div class="pyq-meta"><span class="pyq-folder-kicker">ICAR PG · '+year+'</span><span class="pill">'+access+'</span></div><div class="pyq-folder-title" style="margin-top:9px;font-size:16px">'+esc(item.topic.replace("ICAR JRF PYQ · ",""))+'</div><p class="muted" style="margin:6px 0 0">'+Number(item.count||0)+' Questions · Answer key linked</p>'+shiftNote+action+adminControls+'</article>';
       }).join("");
     }).catch(function(error){var box=document.getElementById("pyqFolders");if(box)box.innerHTML='<div class="panel">'+esc(error.message||"Unable to load PYQ folders.")+'</div>';});
   };
@@ -159,6 +166,75 @@
     if(!session||session.submitted||index<0||index>=session.questions.length)return;
     session.index=index;renderQuestion();
   };
+  var hmPyqSelectedIds = new Set();
+  function activePYQQuestion(){return session&&session.questions&&session.questions[session.index]?session.questions[session.index]:null;}
+  function pyqQuestionId(q){return String(q&&(q.question_id||q.id||q.source_question_id)||"");}
+  function pyqAdminTools(q){
+    if(!isAdmin||!q||!pyqQuestionId(q))return "";
+    var id=pyqQuestionId(q),topic=session.topic;
+    return '<div class="panel hm-pyq-inline-admin" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:10px 0;padding:10px">'+
+      '<div style="grid-column:1/-1;font-size:11px;font-weight:800">ADMIN · QUESTION ID: '+esc(id)+'</div>'+
+      '<button class="btn" onclick="window.hmPyqAdminEdit(\'edit\')">Edit</button><button class="btn secondary" onclick="window.hmPyqAdminEdit(\'replace\')">Replace</button>'+
+      '<button class="btn secondary" onclick="window.hmPyqAdminRemove()">Remove</button><button class="btn secondary" onclick="window.hmPyqAdminTag()">Question Tag</button>'+
+      '<button class="btn secondary" onclick="window.hmPyqAdminDownload(\'word\',true)">This Q · Word</button><button class="btn secondary" onclick="window.hmPyqAdminDownload(\'pdf\',true)">This Q · PDF</button>'+
+      '<button class="btn secondary" style="grid-column:1/-1" onclick="window.hmContextAdmin.openPracticeImport(\''+esc(topic)+'\')">Upload Word / PDF or Manual Questions</button>'+
+      '<button class="btn secondary" onclick="window.hmPyqAdminDownload(\'word\',true)">Folder · Word</button><button class="btn secondary" onclick="window.hmPyqAdminDownload(\'pdf\',true)">Folder · PDF</button>'+
+      '<button class="btn secondary" onclick="window.hmPyqAdminDownload(\'word\',false)">Paper · Word (No Answers)</button><button class="btn secondary" onclick="window.hmPyqAdminDownload(\'pdf\',false)">Paper · PDF (No Answers)</button>'+
+      '<button class="btn secondary" onclick="window.hmPyqAdminDownload(\'word\',true)">Solutions · Word</button><button class="btn secondary" onclick="window.hmPyqAdminDownload(\'pdf\',true)">Solutions · PDF</button>'+
+      '<label class="sub" style="grid-column:1/-1;display:flex;align-items:center;gap:8px"><input type="checkbox" id="hmPyqSelectQuestion"> Select current question</label>'+
+      '<button class="btn secondary" onclick="window.hmPyqAdminSelected(\'word\')">Selected · Word</button><button class="btn secondary" onclick="window.hmPyqAdminSelected(\'pdf\')">Selected · PDF</button></div>';
+  }
+  window.hmPyqAdminEdit=function(mode){
+    if(!isAdmin)return;
+    var q=activePYQQuestion();if(!q)return;
+    var id=pyqQuestionId(q);if(!id){alert("Question ID is not available.");return;}
+    var replacing=mode==="replace",opts=q.options||[],correct=Array.isArray(q.correct)?q.correct.map(function(v){return String.fromCharCode(65+Number(v));}).join(","):String.fromCharCode(65+Number(q.correct||0));
+    var html='<div id="hmPyqEditModal" class="hm-edit-overlay"><div class="hm-edit-modal"><div class="testrow"><h3>'+(replacing?'Replace Question':'Edit Question')+'</h3><button class="btn secondary" onclick="document.getElementById(\'hmPyqEditModal\').remove()">Close</button></div>'+
+      '<p class="muted">Question ID: '+esc(id)+' · ID will be preserved.</p><label class="sub">Question</label><textarea id="hmPyqEditQuestion" class="field" rows="5">'+esc(replacing?'':(q.question||q.text||''))+'</textarea>'+
+      '<label class="sub">Options · one per line</label><textarea id="hmPyqEditOptions" class="field" rows="5">'+esc(replacing?'':opts.join("\n"))+'</textarea>'+
+      '<label class="sub">Correct answer · A or A,C for multiple correct</label><input id="hmPyqEditCorrect" class="field" value="'+esc(replacing?'A':correct)+'">'+
+      '<label class="sub">Explanation</label><textarea id="hmPyqEditExplanation" class="field" rows="4">'+esc(replacing?'':(q.explanation||''))+'</textarea>'+
+      '<label class="sub">Reference</label><textarea id="hmPyqEditReference" class="field" rows="2">'+esc(replacing?'':(q.reference||q.book_reference||q.page_reference||''))+'</textarea>'+
+      '<label class="sub">Question tag</label><input id="hmPyqEditTag" class="field" value="'+esc(replacing?'':(q.tag||''))+'">'+
+      '<button class="btn" style="width:100%;margin-top:12px" onclick="window.hmPyqAdminSave()">Save Question</button><div id="hmPyqEditStatus" class="hm-inline-status"></div></div></div>';
+    var old=document.getElementById("hmPyqEditModal");if(old)old.remove();document.getElementById("app").insertAdjacentHTML("beforeend",html);
+  };
+  window.hmPyqAdminSave=async function(){
+    if(!isAdmin)return;
+    var q=activePYQQuestion();if(!q)return;var id=pyqQuestionId(q),status=document.getElementById("hmPyqEditStatus");
+    var question=document.getElementById("hmPyqEditQuestion").value.trim(),options=document.getElementById("hmPyqEditOptions").value.split(/\r?\n/).map(function(v){return v.trim();}).filter(Boolean);
+    var labels=document.getElementById("hmPyqEditCorrect").value.toUpperCase().split(/[\s,;/]+/).filter(Boolean);
+    var correct=labels.map(function(v){return /^[A-Z]$/.test(v)?v.charCodeAt(0)-65:/^\d+$/.test(v)?Number(v)-1:-1;});
+    if(!question||options.length<2||!correct.length||correct.some(function(v){return v<0||v>=options.length;})||new Set(correct).size!==correct.length){status.textContent="Enter a question, at least two options and valid answer letters.";return;}
+    status.textContent="Saving…";
+    try{
+      await api("/api/admin/practice-questions/manage",{action:"edit",question_id:id,question:question,options:options,correct:correct.length===1?correct[0]:correct,explanation:document.getElementById("hmPyqEditExplanation").value.trim(),reference:document.getElementById("hmPyqEditReference").value.trim(),tag:document.getElementById("hmPyqEditTag").value.trim()});
+      q.question=question;q.options=options;q.correct=correct.length===1?correct[0]:correct;q.explanation=document.getElementById("hmPyqEditExplanation").value.trim();q.reference=document.getElementById("hmPyqEditReference").value.trim();q.tag=document.getElementById("hmPyqEditTag").value.trim();
+      document.getElementById("hmPyqEditModal")?.remove();renderQuestion();
+    }catch(e){status.textContent="Save failed: "+(e.message||e);}
+  };
+  window.hmPyqAdminTag=async function(){
+    if(!isAdmin)return;var q=activePYQQuestion();if(!q)return;var id=pyqQuestionId(q),value=prompt("Question tag",q.tag||"");if(value===null)return;
+    try{await api("/api/admin/practice-questions/manage",{action:"tag",question_id:id,tag:value.trim()});q.tag=value.trim();renderQuestion();}catch(e){alert(e.message||e);}
+  };
+  window.hmPyqAdminRemove=async function(){
+    if(!isAdmin)return;var q=activePYQQuestion();if(!q)return;var id=pyqQuestionId(q);if(!confirm("Remove this question from its saved Mini Quiz / PYQ folder?"))return;
+    try{await api("/api/admin/practice-questions/manage",{action:"delete",question_id:id});session.questions.splice(session.index,1);session.index=Math.min(session.index,Math.max(0,session.questions.length-1));if(session.questions.length)renderQuestion();else{stopClock();if(session.sourceKind==="mini")showPractice();else showPYQ();}}catch(e){alert(e.message||e);}
+  };
+  window.hmPyqAdminDownload=function(format,includeAnswers){
+    if(!isAdmin)return;var q=activePYQQuestion();if(!q||!window.hmContextAdmin)return;
+    var id=pyqQuestionId(q),topic=session.topic;
+    window.hmContextAdmin.download({topic:topic},format,includeAnswers,id?[id]:undefined).catch(function(e){alert(e.message||e);});
+  };
+  window.hmPyqAdminSelected=function(format){
+    if(!isAdmin||!window.hmContextAdmin)return;if(!hmPyqSelectedIds.size){alert("Select one or more questions while moving through this folder.");return;}
+    window.hmContextAdmin.download({topic:session.topic},format,true,Array.from(hmPyqSelectedIds)).catch(function(e){alert(e.message||e);});
+  };
+  document.addEventListener("change",function(event){
+    if(!event.target||event.target.id!=="hmPyqSelectQuestion")return;
+    var q=activePYQQuestion(),id=pyqQuestionId(q);if(!id)return;
+    if(event.target.checked)hmPyqSelectedIds.add(id);else hmPyqSelectedIds.delete(id);
+  });
   function renderQuestion(){
     if(!session)return;
     var index=session.index,q=session.questions[index],mode=session.settings.mode,exam=mode==="exam",key=String(index),answer=session.answers[key],graded=!!session.graded[key],isMulti=multi(q);
@@ -180,7 +256,8 @@
       '<div class="testrow" style="margin-top:14px"><button class="btn secondary" onclick="movePYQQuestion(-1)" '+(index===0?'disabled':"")+' >← Previous</button><button class="btn" onclick="movePYQQuestion(1)">'+(index===session.questions.length-1?'Last question':'Next →')+'</button></div><div class="section"><div class="sectionhead"><h2>Question palette</h2><span class="sub">'+Object.keys(session.answers).length+' answered</span></div><div class="palette">'+session.questions.map(function(_,position){return '<button class="pal '+(session.answers[String(position)]!==undefined?'done ':"")+(position===index?'current':"")+'" onclick="goPYQQuestion('+position+')">'+(position+1)+'</button>';}).join("")+'</div></div><button class="btn" style="width:100%" onclick="finishPYQSession(true,false)">Submit Exam</button>'
       :'<div class="testrow" style="margin-top:14px"><button class="btn secondary" onclick="movePYQQuestion(-1)" '+(index===0?'disabled':"")+' >← Previous</button><button class="btn" onclick="movePYQQuestion(1)">'+(index===session.questions.length-1?'Finish Practice':'Next →')+'</button></div>';
     if(!exam&&isMulti&&!graded)navigation='<button class="btn" style="width:100%;margin-top:14px" onclick="gradePYQPractice()" '+(selectedIndexes(answer).length?'':"disabled")+' >Check selected answers</button>'+navigation;
-    setPage('<div class="hm-test-toolbar"><div class="hm-test-identity"><span class="hm-test-eyebrow">'+(exam?'EXAM MODE':'PRACTICE MODE')+' · '+kind+'</span><strong title="'+esc(title)+'">'+esc(title)+'</strong><small>QUESTION '+(index+1)+' OF '+session.questions.length+'</small></div><div class="hm-test-clock-card" id="pyqTimerCard"><div class="hm-timer-ring" id="pyqTimerRing"></div><div class="hm-test-clock-copy"><span>TIME LEFT</span><b id="pyqClock">'+clock+'</b></div></div></div><div class="bar"><i style="width:'+((index+1)/session.questions.length*100)+'%"></i></div><div class="panel"><div class="pyq-meta"><span class="sub">QUESTION '+(index+1)+' OF '+session.questions.length+'</span><span class="sub">'+(q.is_golden?'✨ GOLDEN QUESTION':(isMulti?'MULTI-CORRECT':'SINGLE CORRECT'))+'</span></div>'+questionContentMarkup(q)+options+feedback+navigation+'</div>');
+    setPage('<div class="hm-test-toolbar"><div class="hm-test-identity"><span class="hm-test-eyebrow">'+(exam?'EXAM MODE':'PRACTICE MODE')+' · '+kind+'</span><strong title="'+esc(title)+'">'+esc(title)+'</strong><small>QUESTION '+(index+1)+' OF '+session.questions.length+'</small></div><div class="hm-test-clock-card" id="pyqTimerCard"><div class="hm-timer-ring" id="pyqTimerRing"></div><div class="hm-test-clock-copy"><span>TIME LEFT</span><b id="pyqClock">'+clock+'</b></div></div></div><div class="bar"><i style="width:'+((index+1)/session.questions.length*100)+'%"></i></div><div class="panel"><div class="pyq-meta"><span class="sub">QUESTION '+(index+1)+' OF '+session.questions.length+'</span><span class="sub">'+(q.is_golden?'✨ GOLDEN QUESTION':(isMulti?'MULTI-CORRECT':'SINGLE CORRECT'))+'</span></div>'+pyqAdminTools(q)+questionContentMarkup(q)+options+feedback+navigation+'</div>');
+    if(isAdmin){var select=document.getElementById("hmPyqSelectQuestion");if(select)select.checked=hmPyqSelectedIds.has(pyqQuestionId(q));}
     updatePYQClock();
   }
 
