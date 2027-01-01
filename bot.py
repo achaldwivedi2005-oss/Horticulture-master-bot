@@ -9923,8 +9923,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             in ("1", "true", "yes")
         )
         if path == "/api/test-series" and staging_catalog_enabled:
-            if not (self._is_admin(user) or self._discussion_prime(uid)):
-                self._json(403, {"error":"prime_required","message":"Prime membership required."}); return
+            # This response contains only whitelisted catalogue metadata; no questions,
+            # attempts or answer keys. It is deliberately readable without Telegram initData.
             with self._db() as db:
                 rows = db.execute(
                     "SELECT test_id,status,data FROM mock_tests "
