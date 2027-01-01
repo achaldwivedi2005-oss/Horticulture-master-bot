@@ -259,7 +259,7 @@ window.showIcarPyqFolder=async function(){
    const year=String(t.year||"Year not listed").trim();
    const title='ICAR Ph.D. SRF · '+subject+' · '+year;
    const adminDownloads=isAdmin?'<div class="hm-icar-admin-downloads" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:9px">'+
-    '<button type="button" class="btn secondary" onclick="event.stopPropagation();editTest(this.closest(\'[data-id]\').dataset.id)">Edit Details</button><button type="button" class="btn secondary" onclick="event.stopPropagation();editTestQuestions(this.closest(\'[data-id]\').dataset.id)">Edit Questions</button>'+
+    '<button type="button" class="btn secondary" onclick="event.stopPropagation();editTest(this.closest(\'[data-id]\').dataset.id)">Edit Details</button><button type="button" class="btn secondary" onclick="event.stopPropagation();editTestQuestions(this.closest(\'[data-id]\').dataset.id)">Edit Questions</button><button type="button" class="btn secondary" onclick="event.stopPropagation();hmDeleteIcarPyqPaper(this.parentElement.parentElement.dataset.id)">Delete Paper</button>'+
     '<button type="button" class="btn secondary" data-a="word">Word</button><button type="button" class="btn secondary" data-a="pdf">PDF</button>'+
     '<button type="button" class="btn secondary" data-a="paperword">Question Paper</button><button type="button" class="btn secondary" data-a="paperpdf">Paper PDF</button>'+
     '<button type="button" class="btn secondary" data-a="solutionword">Solutions Word</button><button type="button" class="btn secondary" data-a="solutionpdf">Solutions PDF</button></div>':'';
@@ -387,7 +387,7 @@ window.renderQuestion=function(){
  const qid=String(q.question_id||q.id||q.source_question_id||"");
  const adminTools=isAdmin?'<div class="panel hm-icar-inline-admin" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:10px 0;padding:10px">'+
   '<div style="grid-column:1/-1;font-size:11px;font-weight:850">ADMIN · SUPABASE ICAR PAPER</div>'+
-  '<button class="btn secondary" onclick="editTestQuestions(window.hmCurrentTestId)">Edit Paper Questions</button><button class="btn secondary" onclick="editTest(window.hmCurrentTestId)">Edit Paper Details</button>'+
+  '<button class="btn secondary" onclick="editTestQuestions(window.hmCurrentTestId)">Edit Paper Questions</button><button class="btn secondary" onclick="editTest(window.hmCurrentTestId)">Edit Paper Details</button><button class="btn secondary" onclick="hmDeleteIcarPyqPaper(window.hmCurrentTestId)">Delete Paper</button>'+
   '<button class="btn secondary" onclick="hmIcarAdminDownload(\'word\',true,true)">This Q · Word</button><button class="btn secondary" onclick="hmIcarAdminDownload(\'pdf\',true,true)">This Q · PDF</button>'+
   '<button class="btn secondary" onclick="hmIcarAdminDownload(\'word\',true,false)">Full Paper · Word</button><button class="btn secondary" onclick="hmIcarAdminDownload(\'pdf\',true,false)">Full Paper · PDF</button>'+
   '<button class="btn secondary" onclick="hmIcarAdminDownload(\'word\',false,false)">Question Paper</button><button class="btn secondary" onclick="hmIcarAdminDownload(\'pdf\',false,false)">Paper PDF</button>'+
@@ -408,6 +408,17 @@ window.renderQuestion=function(){
   '<button class="btn" style="width:100%" onclick="submitTest(true)">Submit Test</button>');
  if(isAdmin){const select=document.getElementById("hmIcarSelectQuestion");if(select)select.checked=window.hmIcarSelectedQuestionIds.has(qid);}
  updateTimer();
+};
+window.hmDeleteIcarPyqPaper=async function(testId){
+ if(!isAdmin)return;
+ if(!await hmConfirmDelete("ICAR Ph.D. question paper"))return;
+ try{
+  await api("/api/admin/question-set/delete",{kind:"test",id:String(testId||"")});
+  alert("ICAR Ph.D. paper deleted from Supabase.");
+  window.hmIcarPyqTests=window.hmIcarPyqTests||{};
+  delete window.hmIcarPyqTests[String(testId||"")];
+  showIcarPyqFolder();
+ }catch(error){alert(error.message||"Could not delete the ICAR Ph.D. paper.");}
 };
 const priorChoose=window.chooseAnswer;
 window.chooseAnswer=async function(i,a){
