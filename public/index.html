@@ -1411,7 +1411,9 @@ function saveTestQuestionEdit(index){
  q.question=question;q.options=options;q.correct=correct.length===1?correct[0]:correct;q.explanation=explanation;
  if(reference){q.reference=reference;q.book_reference=reference}else{delete q.reference;delete q.book_reference}
  if(!q.question_id){q.question_id="HMQ-"+Math.random().toString(36).slice(2,14).toUpperCase();q.id=q.question_id}
- document.getElementById("hmTestQuestionEditModal")?.remove();renderTestQuestionCards();
+ document.getElementById("hmTestQuestionEditModal")?.remove();
+ if(s.inline){saveTestQuestionChanges();return;}
+ renderTestQuestionCards();
 }
 
 function hmUpdateManualQuestionFields(){
