@@ -14178,8 +14178,11 @@ createEffects();loadHome();
                 # Replace legacy non-Handbook Basic Horticulture sets with the
                 # repository-backed Jitendra Singh 8-set/600-question series.
                 # Keep the separate Handbook of Horticulture collection intact.
-                if (str(item.get("series_group") or "").strip().lower()=="basic horticulture"
-                    and not item.get("is_handbook_series")
+                legacy_basic = any(
+                    "basic horticulture" in str(item.get(field) or "").strip().lower()
+                    for field in ("series_group", "series_name", "book_title", "title")
+                )
+                if (legacy_basic and not item.get("is_handbook_series")
                     and str(item.get("series_code") or "")!="BASIC_HORTICULTURE_JITENDRA_SINGH_2026"):
                     continue
                 if not admin_path and (kind!=wanted or (kind=="test_series" and locks.get(category,False))): continue
@@ -14240,8 +14243,11 @@ createEffects();loadHome();
                 item=json.loads(row["data"])
                 # Do not show the previous database-backed Basic Horticulture
                 # sets alongside the replacement GitHub bundle.
-                if (str(item.get("series_group") or "").strip().lower()=="basic horticulture"
-                    and not item.get("is_handbook_series")
+                legacy_basic = any(
+                    "basic horticulture" in str(item.get(field) or "").strip().lower()
+                    for field in ("series_group", "series_name", "book_title", "title")
+                )
+                if (legacy_basic and not item.get("is_handbook_series")
                     and str(item.get("series_code") or "")!="BASIC_HORTICULTURE_JITENDRA_SINGH_2026"):
                     continue
                 if item.get("test_type")!="test_series" or locks.get(item.get("series_category",""),False): continue
