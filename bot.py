@@ -14417,6 +14417,40 @@ createEffects();loadHome();
                 db.execute("UPDATE gallery_entries SET visibility=?,status=?,updated_at=? WHERE entry_id=?",(visibility,status,time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),eid))
                 db.execute("INSERT INTO gallery_audit(entry_id,actor_uid,action,details,created_at) VALUES(?,?,?,?,?)",(eid,uid,"visibility_change",visibility,time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())))
             self._json(200,{"entry_id":eid,"visibility":visibility,"status":status}); return
+        if path == "/api/admin/mock-tests/details":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            test_id=str(body.get("test_id","")).strip()[:80]
+            title=str(body.get("title","")).strip()[:120]
+            if not test_id or not title:
+                self._json(400,{"error":"invalid_test_details","message":"Test ID and title are required."}); return
+            try:
+                duration=int(body.get("duration_minutes",120))
+            except (TypeError,ValueError):
+                self._json(400,{"error":"invalid_duration","message":"Duration must be between 1 and 600 minutes."}); return
+            if isinstance(body.get("duration_minutes"),bool) or not 1<=duration<=600:
+                self._json(400,{"error":"invalid_duration","message":"Duration must be between 1 and 600 minutes."}); return
+            with self._db() as db:
+                row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
+                if not row:
+                    self._json(404,{"error":"test_not_found"}); return
+                try:
+                    data=json.loads(row["data"] or "{}")
+                except (TypeError,ValueError,json.JSONDecodeError):
+                    self._json(409,{"error":"invalid_test_data","message":"Saved test data could not be read safely."}); return
+                if not isinstance(data,dict):
+                    self._json(409,{"error":"invalid_test_data","message":"Saved test data is not an object."}); return
+                data["title"]=title
+                data["duration_minutes"]=duration
+                for key,limit in (("heading",180),("subheading",2000),("section_layout",4000)):
+                    if key in body:
+                        data[key]=str(body.get(key) or "").strip()[:limit]
+                questions=data.get("questions",[])
+                data["question_count"]=len(questions) if isinstance(questions,list) else 0
+                db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",
+                           (json.dumps(data,ensure_ascii=False),str(int(time.time())),test_id))
+            self._json(200,{"updated":True,"test_id":test_id,"title":title,
+                            "duration_minutes":duration,"question_count":data["question_count"],
+                            "status":str(row["status"] or "")}); return
         if path in ("/api/admin/mock-tests","/api/admin/mock-tests/update"):
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             title=str(body.get("title", "")).strip()[:120]; questions=body.get("questions"); duration=body.get("duration_minutes"); marking=body.get("marking",{}); kind=str(body.get("test_type","full_mock")); category=str(body.get("series_category","")); access_tier=str(body.get("access_tier","public"))
