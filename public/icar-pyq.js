@@ -386,12 +386,12 @@ window.renderQuestion=function(){
  const qid=String(q.question_id||q.id||q.source_question_id||"");
  const adminTools=isAdmin?'<div class="panel hm-icar-inline-admin" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:10px 0;padding:10px">'+
   '<div style="grid-column:1/-1;font-size:11px;font-weight:850">ADMIN · STATIC ICAR PAPER</div>'+
-  '<button class="btn secondary" onclick="hmIcarAdminDownload(\\'word\\',true,true)">This Q · Word</button><button class="btn secondary" onclick="hmIcarAdminDownload(\\'pdf\\',true,true)">This Q · PDF</button>'+
-  '<button class="btn secondary" onclick="hmIcarAdminDownload(\\'word\\',true,false)">Full Paper · Word</button><button class="btn secondary" onclick="hmIcarAdminDownload(\\'pdf\\',true,false)">Full Paper · PDF</button>'+
-  '<button class="btn secondary" onclick="hmIcarAdminDownload(\\'word\\',false,false)">Question Paper</button><button class="btn secondary" onclick="hmIcarAdminDownload(\\'pdf\\',false,false)">Paper PDF</button>'+
-  '<button class="btn secondary" onclick="hmIcarAdminDownload(\\'word\\',true,false)">Solutions Word</button><button class="btn secondary" onclick="hmIcarAdminDownload(\\'pdf\\',true,false)">Solutions PDF</button>'+
+  '<button class="btn secondary" onclick="hmIcarAdminDownload(\'word\',true,true)">This Q · Word</button><button class="btn secondary" onclick="hmIcarAdminDownload(\'pdf\',true,true)">This Q · PDF</button>'+
+  '<button class="btn secondary" onclick="hmIcarAdminDownload(\'word\',true,false)">Full Paper · Word</button><button class="btn secondary" onclick="hmIcarAdminDownload(\'pdf\',true,false)">Full Paper · PDF</button>'+
+  '<button class="btn secondary" onclick="hmIcarAdminDownload(\'word\',false,false)">Question Paper</button><button class="btn secondary" onclick="hmIcarAdminDownload(\'pdf\',false,false)">Paper PDF</button>'+
+  '<button class="btn secondary" onclick="hmIcarAdminDownload(\'word\',true,false)">Solutions Word</button><button class="btn secondary" onclick="hmIcarAdminDownload(\'pdf\',true,false)">Solutions PDF</button>'+
   '<label class="sub" style="grid-column:1/-1;display:flex;gap:8px;align-items:center"><input id="hmIcarSelectQuestion" type="checkbox"> Select current question for download</label>'+
-  '<button class="btn secondary" onclick="hmIcarAdminSelectedDownload(\\'word\\')">Selected · Word</button><button class="btn secondary" onclick="hmIcarAdminSelectedDownload(\\'pdf\\')">Selected · PDF</button>'+
+  '<button class="btn secondary" onclick="hmIcarAdminSelectedDownload(\'word\')">Selected · Word</button><button class="btn secondary" onclick="hmIcarAdminSelectedDownload(\'pdf\')">Selected · PDF</button>'+
   '<div class="muted" style="grid-column:1/-1">This original ICAR paper is repository-backed and read-only in this workflow; edits to its source file are not enabled here.</div></div>':'';
  const secondsLeft=deadline>0?Math.max(0,Number(deadline)-Math.floor(Date.now()/1000)):0;
  const clockText=deadline>0?formatHMClock(secondsLeft):"Timer OFF";
