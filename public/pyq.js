@@ -189,6 +189,7 @@
     var q=activePYQQuestion();if(!q)return;
     var id=pyqQuestionId(q);if(!id){alert("Question ID is not available.");return;}
     var replacing=mode==="replace",opts=q.options||[],correct=Array.isArray(q.correct)?q.correct.map(function(v){return String.fromCharCode(65+Number(v));}).join(","):String.fromCharCode(65+Number(q.correct||0));
+    window.hmPyqEditMode=replacing?"replace":"edit";
     var html='<div id="hmPyqEditModal" class="hm-edit-overlay"><div class="hm-edit-modal"><div class="testrow"><h3>'+(replacing?'Replace Question':'Edit Question')+'</h3><button class="btn secondary" onclick="document.getElementById(\'hmPyqEditModal\').remove()">Close</button></div>'+
       '<p class="muted">Question ID: '+esc(id)+' · ID will be preserved.</p><label class="sub">Question</label><textarea id="hmPyqEditQuestion" class="field" rows="5">'+esc(replacing?'':(q.question||q.text||''))+'</textarea>'+
       '<label class="sub">Options · one per line</label><textarea id="hmPyqEditOptions" class="field" rows="5">'+esc(replacing?'':opts.join("\n"))+'</textarea>'+
@@ -208,7 +209,9 @@
     if(!question||options.length<2||!correct.length||correct.some(function(v){return v<0||v>=options.length;})||new Set(correct).size!==correct.length){status.textContent="Enter a question, at least two options and valid answer letters.";return;}
     status.textContent="Saving…";
     try{
-      await api("/api/admin/practice-questions/manage",{action:"edit",question_id:id,question:question,options:options,correct:correct.length===1?correct[0]:correct,explanation:document.getElementById("hmPyqEditExplanation").value.trim(),reference:document.getElementById("hmPyqEditReference").value.trim(),tag:document.getElementById("hmPyqEditTag").value.trim()});
+      var saved=await api("/api/admin/practice-questions/manage",{action:window.hmPyqEditMode==="replace"?"replace":"edit",question_id:id,question:question,options:options,correct:correct.length===1?correct[0]:correct,explanation:document.getElementById("hmPyqEditExplanation").value.trim(),reference:document.getElementById("hmPyqEditReference").value.trim(),tag:document.getElementById("hmPyqEditTag").value.trim()});
+      if(window.hmPyqEditMode==="replace"&&saved.question_id){q.id=saved.question_id;q.question_id=saved.question_id;}
+      window.hmPyqEditMode=null;
       q.question=question;q.options=options;q.correct=correct.length===1?correct[0]:correct;q.explanation=document.getElementById("hmPyqEditExplanation").value.trim();q.reference=document.getElementById("hmPyqEditReference").value.trim();q.tag=document.getElementById("hmPyqEditTag").value.trim();
       document.getElementById("hmPyqEditModal")?.remove();renderQuestion();
     }catch(e){status.textContent="Save failed: "+(e.message||e);}
