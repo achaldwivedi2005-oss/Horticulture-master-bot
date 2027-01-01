@@ -337,6 +337,25 @@ window.startIcarPyqTest=async function(){
   renderQuestion();clearInterval(timer);if(deadline>0){timer=setInterval(updateTimer,1000);}updateTimer();
  }catch(e){if(e.message==="prime_membership_required"||e.message==="premium_required")showPrimePlans();else alert(e.message||"Could not start this ICAR paper.");}
 };
+window.hmIcarSelectedQuestionIds=window.hmIcarSelectedQuestionIds||new Set();
+window.hmIcarAdminDownload=function(format,includeAnswers,one){
+ if(!isAdmin||!window.hmContextAdmin)return;
+ const id=String(window.hmCurrentTestId||""),q=questions[current]||{};
+ const qid=String(q.question_id||q.id||q.source_question_id||"");
+ const ids=one&&qid?[qid]:undefined;
+ window.hmContextAdmin.download({test_id:id,title:window.hmCurrentTestTitle||"ICAR Ph.D. PYQ"},format,includeAnswers,ids).catch(function(error){alert(error.message||error);});
+};
+window.hmIcarAdminSelectedDownload=function(format){
+ if(!isAdmin||!window.hmContextAdmin)return;
+ if(!window.hmIcarSelectedQuestionIds.size){alert("Select questions while navigating the paper.");return;}
+ window.hmContextAdmin.download({test_id:String(window.hmCurrentTestId||""),title:window.hmCurrentTestTitle||"ICAR Ph.D. PYQ"},format,true,Array.from(window.hmIcarSelectedQuestionIds)).catch(function(error){alert(error.message||error);});
+};
+document.addEventListener("change",function(event){
+ if(!event.target||event.target.id!=="hmIcarSelectQuestion")return;
+ const q=questions[current]||{},qid=String(q.question_id||q.id||q.source_question_id||"");
+ if(!qid)return;
+ if(event.target.checked)window.hmIcarSelectedQuestionIds.add(qid);else window.hmIcarSelectedQuestionIds.delete(qid);
+});
 const priorRender=window.renderQuestion;
 window.renderQuestion=function(){
  if(!String(window.hmCurrentTestId||"").startsWith("icar_phd_jrf_srf__"))return priorRender();
@@ -364,6 +383,16 @@ window.renderQuestion=function(){
    '<p class="sub"><b>Source:</b> '+E(fb.source_reference||source)+'</p></div>';
  }
  const stem=icarQuestionMarkup(q);
+ const qid=String(q.question_id||q.id||q.source_question_id||"");
+ const adminTools=isAdmin?'<div class="panel hm-icar-inline-admin" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:10px 0;padding:10px">'+
+  '<div style="grid-column:1/-1;font-size:11px;font-weight:850">ADMIN · STATIC ICAR PAPER</div>'+
+  '<button class="btn secondary" onclick="hmIcarAdminDownload(\\'word\\',true,true)">This Q · Word</button><button class="btn secondary" onclick="hmIcarAdminDownload(\\'pdf\\',true,true)">This Q · PDF</button>'+
+  '<button class="btn secondary" onclick="hmIcarAdminDownload(\\'word\\',true,false)">Full Paper · Word</button><button class="btn secondary" onclick="hmIcarAdminDownload(\\'pdf\\',true,false)">Full Paper · PDF</button>'+
+  '<button class="btn secondary" onclick="hmIcarAdminDownload(\\'word\\',false,false)">Question Paper</button><button class="btn secondary" onclick="hmIcarAdminDownload(\\'pdf\\',false,false)">Paper PDF</button>'+
+  '<button class="btn secondary" onclick="hmIcarAdminDownload(\\'word\\',true,false)">Solutions Word</button><button class="btn secondary" onclick="hmIcarAdminDownload(\\'pdf\\',true,false)">Solutions PDF</button>'+
+  '<label class="sub" style="grid-column:1/-1;display:flex;gap:8px;align-items:center"><input id="hmIcarSelectQuestion" type="checkbox"> Select current question for download</label>'+
+  '<button class="btn secondary" onclick="hmIcarAdminSelectedDownload(\\'word\\')">Selected · Word</button><button class="btn secondary" onclick="hmIcarAdminSelectedDownload(\\'pdf\\')">Selected · PDF</button>'+
+  '<div class="muted" style="grid-column:1/-1">This original ICAR paper is repository-backed and read-only in this workflow; edits to its source file are not enabled here.</div></div>':'';
  const secondsLeft=deadline>0?Math.max(0,Number(deadline)-Math.floor(Date.now()/1000)):0;
  const clockText=deadline>0?formatHMClock(secondsLeft):"Timer OFF";
  const paperTitle=window.hmCurrentTestTitle||"ICAR Ph.D. SRF";
@@ -371,10 +400,11 @@ window.renderQuestion=function(){
   '<div class="hm-test-toolbar" id="hmTestToolbar"><div class="hm-test-identity"><span class="hm-test-eyebrow">'+(practice?'PRACTICE MODE':'EXAM MODE')+'</span><strong>'+E(paperTitle)+'</strong><small>QUESTION '+(current+1)+' OF '+questions.length+'</small></div><div class="hm-test-clock-card" id="hmTimerCard"><div class="hm-timer-ring" id="hmTimerRing"></div><div class="hm-test-clock-copy"><span>TIME LEFT</span><b id="clock">'+E(clockText)+'</b></div></div></div>'+
   '<div class="hm-series-head"><span class="hm-book-ribbon">✦ '+E(paperTitle)+' ✦</span><span class="prime-tag">♛ PRIME</span></div>'+
   '<div class="bar"><i style="width:'+((current+1)/questions.length*100)+'%"></i></div>'+
-  '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+' · QUESTION ID '+E(sourceId)+'</div>'+stem+opts+feedback+
+  '<div class="sub">QUESTION '+(current+1)+' OF '+questions.length+' · QUESTION ID '+E(sourceId)+'</div>'+adminTools+stem+opts+feedback+
   '<div class="testrow" style="margin-top:18px"><button class="btn secondary" onclick="moveQuestion(-1)" '+(current===0?'disabled':'')+'>← Previous</button><button class="btn" onclick="moveQuestion(1)">'+(current===questions.length-1?'Review':'Next →')+'</button></div>'+
   '<div class="section"><div class="sectionhead"><h2>Question Palette</h2><span class="sub">'+Object.keys(answers).length+' answered</span></div><div class="palette">'+questions.map((x,i)=>'<button class="pal '+(answers[String(x.id??i)]!==undefined?'done ':'')+(i===current?'current':'')+'" onclick="current='+i+';renderQuestion()">'+(i+1)+'</button>').join("")+'</div></div>'+
   '<button class="btn" style="width:100%" onclick="submitTest(true)">Submit Test</button>');
+ if(isAdmin){const select=document.getElementById("hmIcarSelectQuestion");if(select)select.checked=window.hmIcarSelectedQuestionIds.has(qid);}
  updateTimer();
 };
 const priorChoose=window.chooseAnswer;
