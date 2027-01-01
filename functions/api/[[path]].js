@@ -1,7 +1,7 @@
 // Production Cloudflare Pages proxy. The staging project keeps its own staging API origin.
 const API_ORIGIN = "https://horticulture-master-bot-7.onrender.com";
 
-export async function onRequest({ request }) {
+export async function onRequest({ request, env }) {
   const incoming = new URL(request.url);
   if (!incoming.pathname.startsWith("/api/")) {
     return new Response("Not found", { status: 404 });
@@ -19,7 +19,8 @@ export async function onRequest({ request }) {
     });
   }
 
-  const upstreamUrl = new URL(incoming.pathname + incoming.search, API_ORIGIN);
+  const apiOrigin = String(env?.MINIAPP_API_ORIGIN || API_ORIGIN).trim().replace(/\\/+$/, "");
+  const upstreamUrl = new URL(incoming.pathname + incoming.search, apiOrigin);
   const headers = new Headers(request.headers);
   headers.delete("host");
   headers.delete("content-length");
