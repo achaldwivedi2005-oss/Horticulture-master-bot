@@ -13867,6 +13867,10 @@ createEffects();loadHome();
         if path == "/api/icar-pyq/catalog":
             try:
                 catalog = load_icar_pyq_catalog()
+                if not self._is_admin(user):
+                    layout=load_admin_question_layout()
+                    catalog=copy.deepcopy(catalog)
+                    catalog["tests"]=[entry for entry in catalog.get("tests",[]) if not admin_question_content_hidden(layout,section="pyq",kind="test",identifier=entry.get("test_id"))]
                 self._json(200, catalog)
             except Exception:
                 logger.exception("ICAR_PYQ_CATALOG_READ_FAILED")
@@ -13875,6 +13879,8 @@ createEffects();loadHome();
         if path == "/api/icar-pyq/questions":
             params=urllib.parse.parse_qs(urlparse(self.path).query)
             test_id=str((params.get("test_id") or [""])[0]).strip()
+            if not self._is_admin(user) and admin_question_content_hidden(load_admin_question_layout(),section="pyq",kind="test",identifier=test_id):
+                self._json(404,{"error":"icar_pyq_paper_not_found"}); return
             try:
                 test=load_icar_pyq_static_test(test_id)
                 if not test:
@@ -14146,7 +14152,12 @@ createEffects();loadHome();
                 item["count"]+=int(x["total"])
                 if x["access_tier"]=="premium": item["access_tier"]="premium"
             topics=[]
+            layout=load_admin_question_layout()
             for item in grouped.values():
+                parts=re.split(r"\s*[·|/]\s*",str(item.get("topic") or ""))
+                subject=parts[0].strip() if len(parts)>1 else "General / Other"
+                if not self._is_admin(user) and admin_question_content_hidden(layout,section="mini_quiz",kind="bank",identifier=item.get("topic"),subject=subject):
+                    continue
                 item["is_locked"]=item["access_tier"]=="premium" and not (is_prime or self._is_admin(user))
                 topics.append(item)
             existing={x["topic"] for x in topics}
@@ -14162,6 +14173,12 @@ createEffects();loadHome();
             try: limit=max(1,min(500,int((params.get("limit") or ["500"])[0])))
             except Exception: limit=500
             shuffle_questions = str((params.get("shuffle") or ["1"])[0]).strip().lower() not in ("0", "false", "off", "no")
+            if topic and not self._is_admin(user):
+                layout=load_admin_question_layout()
+                parts=re.split(r"\s*[·|/]\s*",topic)
+                subject=parts[0].strip() if len(parts)>1 else "General / Other"
+                if admin_question_content_hidden(layout,section="mini_quiz",kind="bank",identifier=topic,subject=subject):
+                    self._json(404,{"error":"question_set_not_available","message":"This question set is not available right now."}); return
             with self._db() as db:
                 prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
                 is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
@@ -14259,9 +14276,15 @@ createEffects();loadHome();
                 prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
             locks={str(x["category"]):bool(x["locked"]) for x in lock_rows}; items=[]
             is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
+            layout=load_admin_question_layout() if not admin_path else {}
             for row in rows:
                 if str(row["test_id"]).startswith("basic_horticulture_jitendra_singh_2026_set_"): continue
                 item=json.loads(row["data"]); kind=item.get("test_type","full_mock"); category=item.get("series_category","")
+                if not admin_path:
+                    section="mini_quiz" if item.get("source_quiz_id") or kind in ("mini_quiz","practice_quiz","topic_quiz") else ("test_series" if kind=="test_series" else "mock_test")
+                    subject=str(item.get("series_group") or item.get("series_category") or "General Horticulture")
+                    if admin_question_content_hidden(layout,section=section,kind="test",identifier=row["test_id"],subject=subject):
+                        continue
                 # Replace legacy non-Handbook Basic Horticulture sets with the
                 # repository-backed Jitendra Singh 8-set/600-question series.
                 # Keep the separate Handbook of Horticulture collection intact.
@@ -14307,6 +14330,8 @@ createEffects();loadHome();
                 for static_id, static_test in load_jitendra_series_static_records().items():
                     if static_id in existing_ids:
                         continue
+                    if not admin_path and admin_question_content_hidden(layout,section="test_series",kind="test",identifier=static_id,subject="Basic Horticulture"):
+                        continue
                     item=copy.deepcopy(static_test)
                     item["id"]=static_id; item["status"]="published"
                     item["questions_count"]=len(item.get("questions",[]))
@@ -14325,9 +14350,13 @@ createEffects();loadHome();
                 prime_row=db.execute("SELECT expires_at FROM miniapp_prime_members WHERE uid=? AND status='active'",(uid,)).fetchone()
             locks={str(x["category"]):bool(x["locked"]) for x in lock_rows}; items=[]
             is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
+            layout=load_admin_question_layout()
             for row in rows:
                 if str(row["test_id"]).startswith("basic_horticulture_jitendra_singh_2026_set_"): continue
                 item=json.loads(row["data"])
+                subject=str(item.get("series_group") or item.get("series_category") or "General Horticulture")
+                if admin_question_content_hidden(layout,section="test_series",kind="test",identifier=row["test_id"],subject=subject):
+                    continue
                 # Do not show the previous database-backed Basic Horticulture
                 # sets alongside the replacement GitHub bundle.
                 legacy_basic = any(
@@ -14350,6 +14379,8 @@ createEffects();loadHome();
             existing_ids={str(item.get("id")) for item in items}
             for static_id, static_test in load_jitendra_series_static_records().items():
                 if static_id in existing_ids or locks.get("General Horticulture",False):
+                    continue
+                if admin_question_content_hidden(layout,section="test_series",kind="test",identifier=static_id,subject="Basic Horticulture"):
                     continue
                 item=copy.deepcopy(static_test)
                 item["id"]=static_id; item["status"]="published"
