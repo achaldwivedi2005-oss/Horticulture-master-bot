@@ -111,8 +111,8 @@
     box.querySelector("#hmCtxQSave").addEventListener("click", async function () {
       var question = box.querySelector("#hmCtxQText").value.trim();
       var opts = box.querySelector("#hmCtxQOptions").value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
-      var labels = box.querySelector("#hmCtxQCorrect").value.toUpperCase().split(/[\\s,;/]+/).filter(Boolean);
-      var answers = labels.map(function (x) { return /^[A-Z]$/.test(x) ? x.charCodeAt(0) - 65 : (/^\\d+$/.test(x) ? Number(x) - 1 : -1); });
+      var labels = box.querySelector("#hmCtxQCorrect").value.toUpperCase().split(/[\s,;/]+/).filter(Boolean);
+      var answers = labels.map(function (x) { return /^[A-Z]$/.test(x) ? x.charCodeAt(0) - 65 : (/^\d+$/.test(x) ? Number(x) - 1 : -1); });
       var answer = answers.length === 1 ? answers[0] : answers;
       var status = box.querySelector("#hmCtxQStatus");
       if (!question || opts.length < 2 || !answers.length || answers.some(function (x) { return x < 0 || x >= opts.length; }) || new Set(answers).size !== answers.length) {
