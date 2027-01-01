@@ -1410,6 +1410,7 @@ function saveTestQuestionEdit(index){
  if(!question||options.length<2||!labels.length||correct.some(x=>x<0||x>=options.length)){alert("Question, at least two options and a valid answer are required.");return}
  q.question=question;q.options=options;q.correct=correct.length===1?correct[0]:correct;q.explanation=explanation;q.tag=tag;
  if(reference){q.reference=reference;q.book_reference=reference}else{delete q.reference;delete q.book_reference}
+ if(s.inline&&s.inlineMode==="replace"){q.question_id="HMQ-"+Math.random().toString(36).slice(2,14).toUpperCase();q.id=q.question_id;delete q.source_question_id;}
  if(!q.question_id){q.question_id="HMQ-"+Math.random().toString(36).slice(2,14).toUpperCase();q.id=q.question_id}
  document.getElementById("hmTestQuestionEditModal")?.remove();
  if(s.inline){saveTestQuestionChanges();return;}
