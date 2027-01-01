@@ -8,6 +8,17 @@ from pathlib import Path
 BOT_SOURCE = Path(__file__).resolve().parents[1] / "bot.py"
 
 
+class FakeResult:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchall(self):
+        return self.rows
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+
 class FakeDatabase:
     def __init__(self, rows):
         self.rows = rows
@@ -22,10 +33,10 @@ class FakeDatabase:
     def execute(self, sql, params=()):
         self.queries.append((sql, params))
         if "WHERE test_id LIKE ?" in sql:
-            return self.rows
+            return FakeResult(self.rows)
         if "WHERE test_id=?" in sql:
             match = next((row for row in self.rows if row["test_id"] == params[0]), None)
-            return match
+            return FakeResult([match] if match else [])
         raise AssertionError("Unexpected SQL: " + sql)
 
 
