@@ -301,6 +301,9 @@
       return '<div class="bhjs-set-row"><b><span class="hm-list-number">'+serialLabel+'</span>'+safe(t.title||("Set "+String(t.set_number).padStart(2,"0")) )+'</b>'+
         '<small>'+safe(printedCoverage)+' · '+Number(t.questions_count||75)+' questions · Timer OFF by default · Custom timer available</small>'+
         '<small>'+safe(t.difficulty_label||"CUET / ICAR JRF / SRF / NET")+'</small>'+
+        (t.heading?'<small>'+safe(t.heading)+'</small>':"")+
+        (t.subheading?'<small>'+safe(t.subheading)+'</small>':"")+
+        (t.section_layout?'<small>'+safe(t.section_layout).replace(/\\r?\\n/g," · ")+'</small>':"")+
         (coverage?'<small>'+safe(coverage)+'</small>':"")+
         '<button class="btn" style="width:100%;margin-top:4px" onclick="configureHandbookTest(this.dataset.id)" data-id="'+safe(id)+'">Open Set '+String(t.set_number).padStart(2,"0")+' →</button>'+
         (isAdmin?'<div class="hm-handbook-admin-tools" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">'+
@@ -325,6 +328,9 @@
         '<b><span class="hm-list-number">'+serialLabel+'</span>'+safe(t.title||("Olericulture · Set "+String(t.set_number).padStart(2,"0")))+'</b>'+
         '<small>'+Number(t.questions_count||t.question_count||75)+' questions · Timer OFF by default · Custom timer available</small>'+
         '<small>'+safe(t.difficulty_label||"ICAR JRF / SRF / CSIR-UGC NET")+' · '+safe(t.exam_level||"CUET / ICAR JRF / SRF / NET")+'</small>'+
+        (t.heading?'<small>'+safe(t.heading)+'</small>':"")+
+        (t.subheading?'<small>'+safe(t.subheading)+'</small>':"")+
+        (t.section_layout?'<small>'+safe(t.section_layout).replace(/\\r?\\n/g," · ")+'</small>':"")+
         (t.coverage?'<small>'+safe(t.coverage)+'</small>':"")+
         '<button class="btn" style="width:100%;margin-top:4px" data-id="'+safe(id)+'" onclick="configureHandbookTest(this.dataset.id)">Open Set '+String(t.set_number).padStart(2,"0")+' →</button>'+
         (isAdmin?'<div class="hm-handbook-admin-tools" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">'+
