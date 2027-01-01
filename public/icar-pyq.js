@@ -205,12 +205,25 @@ window.showIcarPgPYQ=async function(){
    const title='ICAR PG · '+year+(shift?' · '+shift:'');
    const locked=!!item.is_locked&&!isAdmin;
    const action=locked?'showPrimePlans()':'configurePYQTest(this.dataset.topic,Number(this.dataset.count))';
-   return '<button class="panel hm-icar-gold-card" style="'+cardStyle+'" data-topic="'+E(topic)+'" data-count="'+Number(item.count||0)+'" onclick="'+action+'">'+
+   const adminDownloads=isAdmin?'<div class="hm-icar-jrf-admin-downloads" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:9px">'+
+    '<button type="button" class="btn secondary" data-a="word">Word</button><button type="button" class="btn secondary" data-a="pdf">PDF</button>'+
+    '<button type="button" class="btn secondary" data-a="paperword">Question Paper</button><button type="button" class="btn secondary" data-a="paperpdf">Paper PDF</button>'+
+    '<button type="button" class="btn secondary" data-a="solutionword">Solutions Word</button><button type="button" class="btn secondary" data-a="solutionpdf">Solutions PDF</button></div>':'';
+   return '<article role="button" tabindex="0" class="panel hm-icar-gold-card" style="'+cardStyle+'" data-topic="'+E(topic)+'" data-count="'+Number(item.count||0)+'" onclick="if(!event.target.closest(\\'.hm-icar-jrf-admin-downloads\\')){'+action+'}" onkeydown="if(event.key===\\'Enter\\'){'+action+'}">'+
     '<div class="testrow"><b style="color:#ffe49a;font-size:16px">'+E(title)+'</b><span style="color:#ffe49a">♛</span></div>'+
     '<div class="sub" style="margin-top:9px;color:#e6d6ad;font-weight:850">'+(shift?E(shift):'FULL YEAR PAPER')+'</div>'+
     '<div class="sub" style="color:#d6c9a8">'+Number(item.count||0)+' Questions · Answer key linked</div>'+
-    '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #d6ad4855;color:#ffe49a;font-weight:900">'+(locked?'Unlock with Prime →':'Open Paper →')+'</div></button>';
+    '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #d6ad4855;color:#ffe49a;font-weight:900">'+(locked?'Unlock with Prime →':'Open Paper →')+'</div>'+adminDownloads+'</article>';
   }).join("")+'</div>';
+  if(isAdmin){
+   const root=box.querySelector(".grid");
+   if(root)root.addEventListener("click",function(ev){
+    const button=ev.target.closest(".hm-icar-jrf-admin-downloads button[data-a]");if(!button)return;
+    ev.stopPropagation();const card=button.closest(".hm-icar-gold-card"),topic=card&&card.dataset.topic;if(!topic||!window.hmContextAdmin)return;
+    const action=button.dataset.a,fmt=action.endsWith("word")||action==="word"?"word":"pdf",includeAnswers=!(action==="paperword"||action==="paperpdf");
+    window.hmContextAdmin.download({topic:topic,title:card.querySelector("b")?.textContent||"ICAR PG PYQ"},fmt,includeAnswers).catch(function(error){alert(error.message||error);});
+   });
+  }
  }catch(e){
   const box=document.getElementById("icarPgJrfFolders");
   if(box)box.innerHTML='<div class="panel">Unable to load ICAR PG papers: '+E(e.message)+'</div>';
