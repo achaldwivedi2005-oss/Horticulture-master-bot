@@ -267,31 +267,35 @@
         row.appendChild(tools);
       });
     }
-    var root = document.getElementById("app");
-    var heading = root && Array.prototype.find.call(root.querySelectorAll("h2"), function (h) { return /Previous Year Questions/i.test(h.textContent); });
-    if (root && heading && !document.getElementById("hmContextPyqFolders")) {
-      if (heading) {
-        var panel = document.createElement("div"); panel.id = "hmContextPyqFolders"; panel.className = "panel";
-        panel.innerHTML = '<b>PYQ folders · Admin tools</b><p class="muted">Manage each PYQ topic from here. Content remains in the bot question bank.</p><div id="hmContextPyqList">Loading folders…</div>';
-        heading.parentNode.insertBefore(panel, heading.nextSibling);
-        callApi("/api/practice/topics").then(function (data) {
-          var rows = (data.topics || []).filter(function (x) { return /PYQ|JRF|SRF|ICAR/i.test(String(x.topic || "")); });
-          var target = document.getElementById("hmContextPyqList"); if (!target) return;
-          target.innerHTML = rows.map(function (x, i) {
-            return '<div class="testrow" style="margin:8px 0"><b>' + escText(x.topic) + ' · ' + (x.count || 0) + ' Q</b><div class="hero-actions" style="margin:6px 0">' +
-              '<button class="btn secondary" data-i="' + i + '" data-a="upload">Upload / Manual</button><button class="btn secondary" data-i="' + i + '" data-a="rename">Rename</button>' +
-              '<button class="btn secondary" data-i="' + i + '" data-a="word">Word</button><button class="btn secondary" data-i="' + i + '" data-a="pdf">PDF</button></div></div>';
-          }).join("") || '<p class="muted">No editable PYQ topic folders found in the bot question bank.</p>';
-          target.addEventListener("click", function (ev) {
-            var btn = ev.target.closest("button[data-i]"); if (!btn) return;
-            var row = rows[Number(btn.dataset.i)]; if (!row) return;
-            if (btn.dataset.a === "upload") openPracticeImport(row.topic);
-            if (btn.dataset.a === "rename") renamePracticeFolder(row.topic);
-            if (btn.dataset.a === "word" || btn.dataset.a === "pdf") downloadFile({topic:row.topic}, btn.dataset.a, true).catch(notifyError);
-          });
-        }).catch(function (e) { var target = document.getElementById("hmContextPyqList"); if (target) target.textContent = e.message; });
-      }
-    }
+    // PYQ folder controls are injected into each existing card below, beside the student Open folder action.
+    addPyqCardControls();
+  }
+
+  function addPyqCardControls() {
+    if (!isAdminUser()) return;
+    document.querySelectorAll("#pyqFolders .pyq-folder").forEach(function (card) {
+      if (card.querySelector(".hm-context-pyq-tools")) return;
+      var open = card.querySelector("button[data-topic]");
+      if (!open) return;
+      var topic = open.dataset.topic;
+      var tools = document.createElement("div");
+      tools.className = "hm-context-pyq-tools";
+      tools.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;margin-top:10px";
+      tools.innerHTML = '<button class="btn secondary" data-a="upload">Upload / Manual</button><button class="btn secondary" data-a="rename">Edit Folder Name</button>' +
+        '<button class="btn secondary" data-a="word">Word</button><button class="btn secondary" data-a="pdf">PDF</button>' +
+        '<button class="btn secondary" data-a="paperword">Paper · Word</button><button class="btn secondary" data-a="paperpdf">Paper · PDF</button>' +
+        '<button class="btn secondary" data-a="solutionword">Solutions · Word</button><button class="btn secondary" data-a="solutionpdf">Solutions · PDF</button>';
+      tools.addEventListener("click", function (ev) {
+        var button = ev.target.closest("button[data-a]"); if (!button) return;
+        var a = button.dataset.a;
+        if (a === "upload") openPracticeImport(topic);
+        else if (a === "rename") renamePracticeFolder(topic);
+        else if (a === "word" || a === "pdf") downloadFile({topic:topic}, a, true).catch(notifyError);
+        else if (a === "paperword" || a === "paperpdf") downloadFile({topic:topic}, a === "paperword" ? "word" : "pdf", false).catch(notifyError);
+        else if (a === "solutionword" || a === "solutionpdf") downloadFile({topic:topic}, a === "solutionword" ? "word" : "pdf", true).catch(notifyError);
+      });
+      card.appendChild(tools);
+    });
   }
 
   async function loadTestEditor(mode) {
@@ -507,6 +511,7 @@
   function decorate() {
     if (!isAdminUser()) return;
     addTopicControls();
+    addPyqCardControls();
     addPracticeToolbar();
     addTestToolbar();
     bindTestCardTools();
@@ -549,6 +554,14 @@
     download: downloadFile,
     renamePracticeFolder: renamePracticeFolder
   };
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, {once:true});
-  else init();
+  var hmAdminBootAttempts = 0;
+  function bootWhenAdminReady() {
+    if (!isAdminUser()) {
+      if (hmAdminBootAttempts++ < 60) window.setTimeout(bootWhenAdminReady, 500);
+      return;
+    }
+    init();
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootWhenAdminReady, {once:true});
+  else bootWhenAdminReady();
 })();
