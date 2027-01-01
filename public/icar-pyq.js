@@ -1,4 +1,4 @@
-/* ICAR Ph.D. SRF Previous Year Question Papers — GitHub static bank */
+/* ICAR Ph.D. SRF Previous Year Question Papers — Supabase-backed bank */
 (function(){
 "use strict";
 const E=function(v){return typeof esc==="function"?esc(String(v==null?"":v)):String(v==null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));};
@@ -259,6 +259,7 @@ window.showIcarPyqFolder=async function(){
    const year=String(t.year||"Year not listed").trim();
    const title='ICAR Ph.D. SRF · '+subject+' · '+year;
    const adminDownloads=isAdmin?'<div class="hm-icar-admin-downloads" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:9px">'+
+    '<button type="button" class="btn secondary" onclick="event.stopPropagation();editTest(this.closest(\'[data-id]\').dataset.id)">Edit Details</button><button type="button" class="btn secondary" onclick="event.stopPropagation();editTestQuestions(this.closest(\'[data-id]\').dataset.id)">Edit Questions</button>'+
     '<button type="button" class="btn secondary" data-a="word">Word</button><button type="button" class="btn secondary" data-a="pdf">PDF</button>'+
     '<button type="button" class="btn secondary" data-a="paperword">Question Paper</button><button type="button" class="btn secondary" data-a="paperpdf">Paper PDF</button>'+
     '<button type="button" class="btn secondary" data-a="solutionword">Solutions Word</button><button type="button" class="btn secondary" data-a="solutionpdf">Solutions PDF</button></div>':'';
@@ -385,14 +386,15 @@ window.renderQuestion=function(){
  const stem=icarQuestionMarkup(q);
  const qid=String(q.question_id||q.id||q.source_question_id||"");
  const adminTools=isAdmin?'<div class="panel hm-icar-inline-admin" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:10px 0;padding:10px">'+
-  '<div style="grid-column:1/-1;font-size:11px;font-weight:850">ADMIN · STATIC ICAR PAPER</div>'+
+  '<div style="grid-column:1/-1;font-size:11px;font-weight:850">ADMIN · SUPABASE ICAR PAPER</div>'+
+  '<button class="btn secondary" onclick="editTestQuestions(window.hmCurrentTestId)">Edit Paper Questions</button><button class="btn secondary" onclick="editTest(window.hmCurrentTestId)">Edit Paper Details</button>'+
   '<button class="btn secondary" onclick="hmIcarAdminDownload(\'word\',true,true)">This Q · Word</button><button class="btn secondary" onclick="hmIcarAdminDownload(\'pdf\',true,true)">This Q · PDF</button>'+
   '<button class="btn secondary" onclick="hmIcarAdminDownload(\'word\',true,false)">Full Paper · Word</button><button class="btn secondary" onclick="hmIcarAdminDownload(\'pdf\',true,false)">Full Paper · PDF</button>'+
   '<button class="btn secondary" onclick="hmIcarAdminDownload(\'word\',false,false)">Question Paper</button><button class="btn secondary" onclick="hmIcarAdminDownload(\'pdf\',false,false)">Paper PDF</button>'+
   '<button class="btn secondary" onclick="hmIcarAdminDownload(\'word\',true,false)">Solutions Word</button><button class="btn secondary" onclick="hmIcarAdminDownload(\'pdf\',true,false)">Solutions PDF</button>'+
   '<label class="sub" style="grid-column:1/-1;display:flex;gap:8px;align-items:center"><input id="hmIcarSelectQuestion" type="checkbox"> Select current question for download</label>'+
   '<button class="btn secondary" onclick="hmIcarAdminSelectedDownload(\'word\')">Selected · Word</button><button class="btn secondary" onclick="hmIcarAdminSelectedDownload(\'pdf\')">Selected · PDF</button>'+
-  '<div class="muted" style="grid-column:1/-1">This original ICAR paper is repository-backed and read-only in this workflow; edits to its source file are not enabled here.</div></div>':'';
+  '<div class="muted" style="grid-column:1/-1">Edits are saved in Supabase and apply to future attempts. Running attempts keep their original question snapshot.</div></div>':'';
  const secondsLeft=deadline>0?Math.max(0,Number(deadline)-Math.floor(Date.now()/1000)):0;
  const clockText=deadline>0?formatHMClock(secondsLeft):"Timer OFF";
  const paperTitle=window.hmCurrentTestTitle||"ICAR Ph.D. SRF";
