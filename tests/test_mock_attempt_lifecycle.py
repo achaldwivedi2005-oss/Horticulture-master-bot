@@ -50,6 +50,8 @@ def extract_do_post():
         "json": json,
         "logger": NullLogger(),
         "load_icar_pyq_static_test": lambda test_id: None,
+        "load_admin_question_layout": lambda: {},
+        "admin_question_content_hidden": lambda *args, **kwargs: False,
         "needs_save": False,
         "random": random,
         "time": time,
