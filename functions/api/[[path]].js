@@ -19,7 +19,7 @@ export async function onRequest({ request, env }) {
     });
   }
 
-  const apiOrigin = String(env?.MINIAPP_API_ORIGIN || API_ORIGIN).trim().replace(/\\/+$/, "");
+  const apiOrigin = String(env?.MINIAPP_API_ORIGIN || API_ORIGIN).trim().replace(/\/+$/, "");
   const upstreamUrl = new URL(incoming.pathname + incoming.search, apiOrigin);
   const headers = new Headers(request.headers);
   headers.delete("host");
