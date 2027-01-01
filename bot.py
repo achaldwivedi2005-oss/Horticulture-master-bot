@@ -12620,69 +12620,80 @@ def load_icar_pyq_matching_overrides():
 
 
 def load_icar_pyq_catalog():
-    global _ICAR_PYQ_CATALOG_CACHE
-    if _ICAR_PYQ_CATALOG_CACHE is None:
-        catalog_path = os.path.join(ICAR_PYQ_DATA_DIR, "catalog.json")
-        with open(catalog_path, "r", encoding="utf-8") as source_file:
-            catalog = json.load(source_file)
-        if not isinstance(catalog, dict) or not isinstance(catalog.get("tests"), list):
-            raise ValueError("Invalid ICAR Ph.D. JRF/SRF catalog")
-        _ICAR_PYQ_CATALOG_CACHE = catalog
-    return _ICAR_PYQ_CATALOG_CACHE
+    """Return the ICAR Ph.D. PYQ catalog from Supabase-backed mock_tests."""
+    tests = []
+    total_questions = 0
+    with connect_database() as db:
+        rows = db.execute(
+            "SELECT test_id, status, data FROM mock_tests "
+            "WHERE test_id LIKE ? AND status IN ('published','active','upcoming') "
+            "ORDER BY test_id",
+            ("icar_phd_jrf_srf__%",),
+        ).fetchall()
+    for row in rows:
+        try:
+            test = json.loads(row["data"] or "{}")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            logger.warning("Skipping invalid Supabase ICAR PYQ row: %s", row["test_id"])
+            continue
+        questions = test.get("questions") if isinstance(test, dict) else None
+        if not isinstance(questions, list):
+            logger.warning("Skipping ICAR PYQ row without question list: %s", row["test_id"])
+            continue
+        question_count = len(questions)
+        total_questions += question_count
+        tests.append({
+            "test_id": str(row["test_id"]),
+            "title": str(test.get("title") or ""),
+            "subject": str(test.get("subject") or test.get("series_category") or "Horticulture"),
+            "year": int(test.get("year") or 0),
+            "exam": str(test.get("exam") or "ICAR Ph.D. JRF/SRF"),
+            "question_count": question_count,
+            "duration_minutes": int(test.get("duration_minutes") or 120),
+            "marking": test.get("marking") if isinstance(test.get("marking"), dict) else {"correct": 4, "incorrect": 1},
+            "access_tier": str(test.get("access_tier") or "premium"),
+            "prime_only": bool(test.get("prime_only", True)),
+            "question_formats": test.get("question_formats") if isinstance(test.get("question_formats"), dict) else {},
+            "unscored_questions": test.get("unscored_questions") if isinstance(test.get("unscored_questions"), list) else [],
+            "status": str(row["status"] or "published"),
+        })
+    subjects = sorted({item["subject"] for item in tests if item.get("subject")})
+    return {
+        "series_name": "ICAR Ph.D. JRF/SRF Previous Year Questions",
+        "source_brand": "Horticulture Master",
+        "access_tier": "premium",
+        "prime_only": True,
+        "total_papers": len(tests),
+        "total_questions": total_questions,
+        "subjects": subjects,
+        "tests": tests,
+    }
 
 
 def load_icar_pyq_static_test(test_id):
+    """Read an ICAR Ph.D. paper from Supabase; no repository-file fallback."""
     test_id = str(test_id or "").strip()
     if not test_id.startswith("icar_phd_jrf_srf__"):
         return None
-    if test_id in _ICAR_PYQ_TEST_CACHE:
-        return _ICAR_PYQ_TEST_CACHE[test_id]
-    catalog = load_icar_pyq_catalog()
-    entry = next((item for item in catalog["tests"] if str(item.get("test_id")) == test_id), None)
-    if not entry:
+    with connect_database() as db:
+        row = db.execute(
+            "SELECT status, data FROM mock_tests WHERE test_id=? "
+            "AND status IN ('published','active','upcoming')",
+            (test_id,),
+        ).fetchone()
+    if not row:
         return None
-    filename = os.path.basename(str(entry.get("file") or ""))
-    if not filename.endswith(".json") or filename != entry.get("file"):
-        raise ValueError("Invalid ICAR PYQ catalog filename")
-    path = os.path.join(ICAR_PYQ_DATA_DIR, filename)
-    with open(path, "r", encoding="utf-8") as source_file:
-        test = json.load(source_file)
-    if not isinstance(test, dict) or str(test.get("test_id")) != test_id:
-        raise ValueError("ICAR PYQ static paper identity mismatch")
+    try:
+        test = json.loads(row["data"] or "{}")
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError("The Supabase ICAR PYQ paper contains invalid JSON.") from exc
+    if not isinstance(test, dict) or str(test.get("test_id") or test_id) != test_id:
+        raise ValueError("Supabase ICAR PYQ paper identity mismatch.")
     questions = test.get("questions")
-    if not isinstance(questions, list) or len(questions) != int(entry.get("question_count") or 120):
-        raise ValueError("ICAR PYQ static paper question count mismatch")
-
-    # Restore authoritative two-column matching lists extracted from the original
-    # uploaded PDFs/DOCX files. Question IDs and answer keys remain unchanged.
-    paper_key = test_id.replace("icar_phd_jrf_srf__", "", 1)
-    paper_overrides = load_icar_pyq_matching_overrides().get(paper_key, {})
-    if paper_overrides:
-        for question in questions:
-            if not isinstance(question, dict):
-                continue
-            source_id = str(question.get("source_question_id") or question.get("id") or "")
-            corrected = paper_overrides.get(source_id)
-            if not isinstance(corrected, list) or len(corrected) != 2:
-                continue
-            list1_values, list2_values = corrected
-            if not isinstance(list1_values, list) or len(list1_values) != 4:
-                continue
-            if not isinstance(list2_values, list) or len(list2_values) not in (4, 5):
-                continue
-            question["list1"] = [
-                {"label": label, "text": str(value)}
-                for label, value in zip(("A", "B", "C", "D"), list1_values)
-            ]
-            question["list2"] = [
-                {"label": label, "text": str(value)}
-                for label, value in zip(("I", "II", "III", "IV", "V"), list2_values)
-            ]
-            question["list1_title"] = "List I"
-            question["list2_title"] = "List II"
-            question["matching_rows"] = []
-
-    _ICAR_PYQ_TEST_CACHE[test_id] = test
+    if not isinstance(questions, list) or not questions:
+        raise ValueError("Supabase ICAR PYQ paper has no valid question list.")
+    test["question_count"] = len(questions)
+    test["status"] = str(row["status"] or "published")
     return test
 
 
