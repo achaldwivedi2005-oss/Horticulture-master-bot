@@ -97,12 +97,12 @@
     var id = questionId(q);
     if (!id) { alert("Question ID not available. Refresh this quiz first."); return; }
     var options = Array.isArray(q.options) ? q.options : [];
-    var correct = Number.isInteger(q.correct) ? q.correct : 0;
+    var correct = Array.isArray(q.correct) ? q.correct.map(function (x) { return Number.isInteger(x) ? String.fromCharCode(65 + x) : String(x); }).join(",") : (Number.isInteger(q.correct) ? String.fromCharCode(65 + q.correct) : "A");
     var isReplace = mode === "replace";
     var html = '<p class="muted">Question ID: ' + escText(id) + ' · This ID remains unchanged after saving.</p>' +
       '<label class="sub">Question</label><textarea id="hmCtxQText" class="field" rows="5">' + escText(isReplace ? "" : (q.question || q.text || "")) + '</textarea>' +
       '<label class="sub">Options · one per line</label><textarea id="hmCtxQOptions" class="field" rows="5">' + escText(isReplace ? "" : options.join("\n")) + '</textarea>' +
-      '<label class="sub">Correct answer</label><select id="hmCtxQCorrect" class="field">' + (options.length ? options : ["Option A","Option B","Option C","Option D"]).map(function (o, i) { return '<option value="' + i + '"' + (!isReplace && correct === i ? " selected" : "") + '>Option ' + String.fromCharCode(65 + i) + '</option>'; }).join("") + '</select>' +
+      '<label class="sub">Correct answer · A or A,C for multiple correct</label><input id="hmCtxQCorrect" class="field" value="' + escText(isReplace ? "A" : correct) + '">' +
       '<label class="sub">Explanation</label><textarea id="hmCtxQExplanation" class="field" rows="4">' + escText(isReplace ? "" : (q.explanation || "")) + '</textarea>' +
       '<label class="sub">Reference</label><textarea id="hmCtxQReference" class="field" rows="2">' + escText(isReplace ? "" : (q.reference || q.book_reference || q.page_reference || "")) + '</textarea>' +
       '<label class="sub">Question tag</label><input id="hmCtxQTag" class="field" maxlength="100" value="' + escText(isReplace ? "" : (q.tag || q.admin_tag || "")) + '" placeholder="Important / Conceptual / Numerical / PYQ">' +
@@ -111,10 +111,12 @@
     box.querySelector("#hmCtxQSave").addEventListener("click", async function () {
       var question = box.querySelector("#hmCtxQText").value.trim();
       var opts = box.querySelector("#hmCtxQOptions").value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
-      var answer = Number(box.querySelector("#hmCtxQCorrect").value);
+      var labels = box.querySelector("#hmCtxQCorrect").value.toUpperCase().split(/[\\s,;/]+/).filter(Boolean);
+      var answers = labels.map(function (x) { return /^[A-Z]$/.test(x) ? x.charCodeAt(0) - 65 : (/^\\d+$/.test(x) ? Number(x) - 1 : -1); });
+      var answer = answers.length === 1 ? answers[0] : answers;
       var status = box.querySelector("#hmCtxQStatus");
-      if (!question || opts.length < 2 || !Number.isInteger(answer) || answer < 0 || answer >= opts.length) {
-        status.textContent = "Enter the question, at least two options and a valid correct answer."; return;
+      if (!question || opts.length < 2 || !answers.length || answers.some(function (x) { return x < 0 || x >= opts.length; }) || new Set(answers).size !== answers.length) {
+        status.textContent = "Enter the question, at least two options and valid answer letters (A or A,C)."; return;
       }
       status.textContent = "Saving…";
       try {
