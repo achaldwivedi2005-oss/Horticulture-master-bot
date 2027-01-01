@@ -12778,6 +12778,86 @@ def save_static_question_set_deletion(test_id):
     return True
 
 
+ADMIN_QUESTION_LAYOUT_KEY = "__admin_layout__"
+ADMIN_QUESTION_LAYOUT_SECTIONS = ("mini_quiz", "mock_test", "test_series", "pyq")
+
+def normalize_admin_question_layout(value):
+    value = value if isinstance(value, dict) else {}
+    base = list(ADMIN_QUESTION_LAYOUT_SECTIONS)
+    order = [str(x) for x in value.get("categoryOrder", []) if str(x) in base] if isinstance(value.get("categoryOrder"), list) else []
+    order = order + [x for x in base if x not in order]
+    def clean_keys(items, limit=2000):
+        if not isinstance(items, list):
+            return []
+        return list(dict.fromkeys(str(x).strip()[:240] for x in items if str(x).strip()))[:limit]
+    def clean_order_map(mapping):
+        if not isinstance(mapping, dict):
+            return {}
+        cleaned = {}
+        for key, items in list(mapping.items())[:120]:
+            if isinstance(items, list):
+                cleaned[str(key)[:180]] = clean_keys(items, 300)
+        return cleaned
+    return {
+        "categoryOrder": order,
+        "hidden": clean_keys(value.get("hidden")),
+        "showHidden": bool(value.get("showHidden", False)),
+        "folderOrder": clean_order_map(value.get("folderOrder")),
+        "itemOrder": clean_order_map(value.get("itemOrder")),
+    }
+
+def load_admin_question_layout():
+    document = load_static_question_overrides()
+    return normalize_admin_question_layout(document.get(ADMIN_QUESTION_LAYOUT_KEY, {}))
+
+def save_admin_question_layout(value):
+    """Persist admin section/folder/set layout preferences in the Bot repo data branch."""
+    if not (os.getenv("HM_GITHUB_TOKEN") or "").strip():
+        raise RuntimeError("GitHub backup is not configured. Add HM_GITHUB_TOKEN to Render before saving admin layout changes.")
+    existing = load_static_question_overrides()
+    existing[ADMIN_QUESTION_LAYOUT_KEY] = normalize_admin_question_layout(value)
+    serialized = json.dumps(existing, ensure_ascii=False, separators=(",", ":"))
+    with STATIC_QUESTION_OVERRIDES_LOCK:
+        sha = str(_STATIC_QUESTION_GITHUB_CACHE.get("sha") or "")
+        if not sha:
+            remote = _github_question_data_request("GET")
+            sha = str(remote.get("sha") or "")
+        payload = {
+            "message": "Update Horticulture Master question bank layout",
+            "content": base64.b64encode(serialized.encode("utf-8")).decode("ascii"),
+            "branch": STATIC_QUESTION_GITHUB_BRANCH,
+            "sha": sha,
+        }
+        updated = _github_question_data_request("PUT", payload)
+        _STATIC_QUESTION_GITHUB_CACHE.update({
+            "data": existing,
+            "sha": str((updated.get("content") or {}).get("sha") or sha),
+            "loaded_at": time.monotonic(),
+        })
+        try:
+            os.makedirs(os.path.dirname(STATIC_QUESTION_OVERRIDES_PATH), exist_ok=True)
+            temp_path = STATIC_QUESTION_OVERRIDES_PATH + ".tmp"
+            with open(temp_path, "w", encoding="utf-8") as output_file:
+                output_file.write(serialized)
+                output_file.flush()
+                os.fsync(output_file.fileno())
+            os.replace(temp_path, STATIC_QUESTION_OVERRIDES_PATH)
+        except Exception:
+            logger.warning("ADMIN_QUESTION_LAYOUT_LOCAL_MIRROR_FAILED", exc_info=True)
+    return existing[ADMIN_QUESTION_LAYOUT_KEY]
+
+def admin_question_content_hidden(layout, section=None, kind=None, identifier=None, subject=None):
+    settings = normalize_admin_question_layout(layout)
+    hidden = set(settings.get("hidden", []))
+    if section and "category:" + str(section) in hidden:
+        return True
+    if section and subject and "folder:" + str(section) + ":" + str(subject) in hidden:
+        return True
+    if kind and identifier and "item:" + str(kind) + ":" + str(identifier) in hidden:
+        return True
+    return False
+
+
 def load_jitendra_series_static_records():
     """Read Basic Horticulture questions from this repository bundle; never seed the database."""
     global _JITENDRA_SERIES_STATIC_CACHE
@@ -13777,6 +13857,13 @@ createEffects();loadHome();
         if not user:
             self._json(401, {"error": "invalid_or_expired_init_data"}); return
         uid = str(user["id"])
+        if path == "/api/admin/question-bank-layout":
+            if not self._is_admin(user): self._json(403, {"error":"admin_only"}); return
+            try:
+                self._json(200, {"layout":load_admin_question_layout(), "storage":"github_question_data_branch"})
+            except Exception as exc:
+                self._json(200, {"layout":normalize_admin_question_layout({}), "storage":"github_question_data_branch", "warning":str(exc)[:160]})
+            return
         if path == "/api/icar-pyq/catalog":
             try:
                 catalog = load_icar_pyq_catalog()
@@ -14509,6 +14596,15 @@ createEffects();loadHome();
         uid=str(user["id"]); path=urlparse(self.path).path
         try: body=self._body()
         except Exception: self._json(400,{"error":"invalid_json"}); return
+        if path == "/api/admin/question-bank-layout":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            try:
+                layout = save_admin_question_layout(body.get("layout"))
+                self._json(200, {"layout":layout, "storage":"github_question_data_branch"})
+            except Exception as exc:
+                logger.exception("ADMIN_QUESTION_LAYOUT_SAVE_FAILED")
+                self._json(400, {"error":"admin_layout_save_failed", "message":str(exc)[:180]})
+            return
         if path == "/api/question/report":
             question_id = str(body.get("question_id") or "").strip()[:180]
             if not question_id:
