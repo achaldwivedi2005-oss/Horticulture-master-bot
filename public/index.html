@@ -325,10 +325,11 @@ function adminPanel(){
 async function loadTestAdminFolders(){
  let el=document.getElementById("testadminlist");if(!el)return;
  try{
-  const [testData,bankData,quizData]=await Promise.all([api("/api/admin/mock-tests"),api("/api/admin/practice-sets"),api("/api/admin/my-quizzes")]);
+  const [testData,bankData,quizData,layoutData]=await Promise.all([api("/api/admin/mock-tests"),api("/api/admin/practice-sets"),api("/api/admin/my-quizzes"),api("/api/admin/question-bank-layout")]);
   window.hmAdminTests=testData.tests||[];
   window.hmAdminBankSets=bankData.sets||[];
   window.hmAdminQuizzes=quizData.quizzes||[];
+  window.hmAdminLayoutState=layoutData.layout||hmAdminUiState();
   renderTestAdminFolders();
  }catch(e){if(el)el.innerHTML='<div class="hm-test-admin-empty">Unable to load folders: '+esc(e.message)+'</div>'}
 }
@@ -369,18 +370,44 @@ function hmAdminBankCategories(set){
  return found;
 }
 
-function hmAdminUiState(){try{return JSON.parse(localStorage.getItem("hm_admin_folder_ui")||"{}")}catch(e){return {}}}
-function hmAdminSaveUiState(s){localStorage.setItem("hm_admin_folder_ui",JSON.stringify(s))}
+function hmAdminUiState(){if(window.hmAdminLayoutState&&typeof window.hmAdminLayoutState==="object")return window.hmAdminLayoutState;try{return JSON.parse(localStorage.getItem("hm_admin_folder_ui")||"{}")}catch(e){return {}}}
+function hmAdminSaveUiState(s){
+ window.hmAdminLayoutState=s;try{localStorage.setItem("hm_admin_folder_ui",JSON.stringify(s))}catch(e){}
+ if(!isAdmin)return;
+ window.hmAdminLayoutSaveQueue=(window.hmAdminLayoutSaveQueue||Promise.resolve()).catch(()=>{}).then(()=>api("/api/admin/question-bank-layout",{layout:s})).then(d=>{window.hmAdminLayoutState=d.layout||s;const el=document.getElementById("hmTestAdminSummary");if(el){el.dataset.backup="GitHub";el.title="Admin layout saved to the Horticulture Master GitHub question-bank branch."}}).catch(e=>{const el=document.getElementById("hmTestAdminSummary");if(el){el.dataset.backup="unavailable";el.title="GitHub backup unavailable: "+e.message}});
+}
 function hmAdminToggleHidden(key){const s=hmAdminUiState();s.hidden=Array.isArray(s.hidden)?s.hidden:[];s.hidden=s.hidden.includes(key)?s.hidden.filter(x=>x!==key):s.hidden.concat(key);hmAdminSaveUiState(s);renderTestAdminFolders()}
 function hmAdminMoveCategory(key,delta){const s=hmAdminUiState(),base=["mini_quiz","mock_test","test_series","pyq"],order=Array.isArray(s.categoryOrder)?s.categoryOrder.filter(x=>base.includes(x)):base.slice();base.forEach(x=>{if(!order.includes(x))order.push(x)});const i=order.indexOf(key),j=i+delta;if(j<0||j>=order.length)return;[order[i],order[j]]=[order[j],order[i]];s.categoryOrder=order;hmAdminSaveUiState(s);renderTestAdminFolders()}
+function hmAdminMoveFolder(key,delta){const s=hmAdminUiState(),node=Array.from(document.querySelectorAll(".hm-test-admin-subfolder")).find(x=>x.dataset.hmFolder===key),section=node?.closest(".hm-test-admin-category")?.dataset.hmCategory;if(!node||!section)return;const root=node.parentElement,base=Array.from(root.querySelectorAll(":scope > .hm-test-admin-subfolder")).map(x=>x.dataset.hmFolder),order=Array.isArray(s.folderOrder?.[section])?s.folderOrder[section].filter(x=>base.includes(x)):base.slice();base.forEach(x=>{if(!order.includes(x))order.push(x)});const i=order.indexOf(key),j=i+delta;if(j<0||j>=order.length)return;[order[i],order[j]]=[order[j],order[i]];s.folderOrder=s.folderOrder||{};s.folderOrder[section]=order;hmAdminSaveUiState(s);renderTestAdminFolders()}
+function hmAdminMoveItem(itemKey,folderKey,delta){const s=hmAdminUiState(),folder=Array.from(document.querySelectorAll(".hm-test-admin-subfolder")).find(x=>x.dataset.hmFolder===folderKey),node=Array.from(folder?.querySelectorAll(".hm-test-admin-card")||[]).find(x=>x.dataset.hmItem===itemKey);if(!folder||!node)return;const base=Array.from(folder.querySelectorAll(".hm-test-admin-card")).map(x=>x.dataset.hmItem),order=Array.isArray(s.itemOrder?.[folderKey])?s.itemOrder[folderKey].filter(x=>base.includes(x)):base.slice();base.forEach(x=>{if(!order.includes(x))order.push(x)});const i=order.indexOf(itemKey),j=i+delta;if(j<0||j>=order.length)return;[order[i],order[j]]=[order[j],order[i]];s.itemOrder=s.itemOrder||{};s.itemOrder[folderKey]=order;hmAdminSaveUiState(s);renderTestAdminFolders()}
 function hmAdminShowHidden(){const s=hmAdminUiState();s.showHidden=!s.showHidden;hmAdminSaveUiState(s);renderTestAdminFolders()}
 function hmAdminApplyFolderControls(){
  const root=document.getElementById("testadminlist");if(!root)return;const s=hmAdminUiState(),hidden=Array.isArray(s.hidden)?s.hidden:[];
  const toolbar=document.createElement("div");toolbar.className="hm-test-admin-actions";const show=document.createElement("button");show.className="btn secondary";show.textContent=s.showHidden?"Hide hidden items":"Show hidden items";show.onclick=hmAdminShowHidden;toolbar.appendChild(show);root.prepend(toolbar);
- root.querySelectorAll(".hm-test-admin-category").forEach(node=>{const key=node.dataset.hmCategory;if(!key)return;if(hidden.includes("category:"+key)&&!s.showHidden)node.hidden=true;const actions=document.createElement("div");actions.className="hm-test-admin-actions";actions.style.margin="8px";[["↑ Move",-1],["↓ Move",1],["Hide / Show",0]].forEach(([label,delta])=>{const b=document.createElement("button");b.className="btn secondary";b.textContent=label;b.onclick=()=>delta?hmAdminMoveCategory(key,delta):hmAdminToggleHidden("category:"+key);actions.appendChild(b)});node.insertBefore(actions,node.children[1]||null)});
- root.querySelectorAll(".hm-test-admin-subfolder").forEach(node=>{const key=node.dataset.hmFolder;if(!key)return;if(hidden.includes("folder:"+key)&&!s.showHidden)node.hidden=true;const b=document.createElement("button");b.className="btn secondary";b.style.width="100%";b.textContent="Hide / Show Folder";b.onclick=()=>hmAdminToggleHidden("folder:"+key);const del=document.createElement("button");del.className="btn secondary";del.style.width="100%";del.style.marginTop="6px";del.textContent="Delete Folder";del.onclick=()=>hmDeleteFolder(del);node.querySelector(".hm-test-admin-subfolder-body")?.prepend(del);node.querySelector(".hm-test-admin-subfolder-body")?.prepend(b)});
- root.querySelectorAll(".hm-test-admin-card").forEach(node=>{const key=node.dataset.hmItem;if(!key)return;const isHidden=hidden.includes("item:"+key);if(isHidden&&!s.showHidden)node.hidden=true;const b=document.createElement("button");b.className="btn secondary";b.textContent=isHidden?"Show Set":"Hide Set";b.onclick=()=>hmAdminToggleHidden("item:"+key);node.querySelector(".hm-test-admin-actions")?.appendChild(b)});
- const order=Array.isArray(s.categoryOrder)?s.categoryOrder:[];if(order.length){const nodes=Array.from(root.querySelectorAll(".hm-test-admin-category"));nodes.sort((a,b)=>order.indexOf(a.dataset.hmCategory)-order.indexOf(b.dataset.hmCategory));nodes.forEach(n=>root.appendChild(n))}
+ root.querySelectorAll(".hm-test-admin-category").forEach(node=>{
+  const key=node.dataset.hmCategory;if(!key)return;const isHidden=hidden.includes("category:"+key);if(isHidden&&!s.showHidden)node.hidden=true;
+  const actions=document.createElement("div");actions.className="hm-test-admin-actions";actions.style.margin="8px";
+  [["↑ Section",-1],["↓ Section",1],[isHidden?"Show Section":"Hide Section",0]].forEach(([label,delta])=>{const b=document.createElement("button");b.className="btn secondary";b.textContent=label;b.onclick=()=>delta?hmAdminMoveCategory(key,delta):hmAdminToggleHidden("category:"+key);actions.appendChild(b)});
+  node.insertBefore(actions,node.children[1]||null);
+  const body=node.querySelector(".hm-test-admin-folder-body"),folderOrder=Array.isArray(s.folderOrder?.[key])?s.folderOrder[key]:[];
+  if(body){const folders=Array.from(body.querySelectorAll(":scope > .hm-test-admin-subfolder"));folders.sort((a,b)=>{const ai=folderOrder.indexOf(a.dataset.hmFolder),bi=folderOrder.indexOf(b.dataset.hmFolder);return ai<0?(bi<0?a.dataset.hmFolder.localeCompare(b.dataset.hmFolder):1):bi<0?-1:ai-bi});folders.forEach(f=>body.appendChild(f))}
+ });
+ root.querySelectorAll(".hm-test-admin-subfolder").forEach(node=>{
+  const key=node.dataset.hmFolder;if(!key)return;const isHidden=hidden.includes("folder:"+key);if(isHidden&&!s.showHidden)node.hidden=true;
+  const actions=document.createElement("div");actions.className="hm-test-admin-actions";actions.style.margin="7px 0";
+  [["↑ Folder",-1],["↓ Folder",1],[isHidden?"Show Folder":"Hide Folder",0]].forEach(([label,delta])=>{const b=document.createElement("button");b.className="btn secondary";b.textContent=label;b.onclick=()=>delta?hmAdminMoveFolder(key,delta):hmAdminToggleHidden("folder:"+key);actions.appendChild(b)});
+  const del=document.createElement("button");del.className="btn secondary";del.textContent="Delete Folder";del.onclick=()=>hmDeleteFolder(del);actions.appendChild(del);node.insertBefore(actions,node.children[1]||null);
+  const body=node.querySelector(".hm-test-admin-subfolder-body"),itemOrder=Array.isArray(s.itemOrder?.[key])?s.itemOrder[key]:[];
+  if(body){const cards=Array.from(body.querySelectorAll(":scope > .hm-test-admin-card"));cards.sort((a,b)=>{const ai=itemOrder.indexOf(a.dataset.hmItem),bi=itemOrder.indexOf(b.dataset.hmItem);return ai<0?(bi<0?0:1):bi<0?-1:ai-bi});cards.forEach(c=>body.appendChild(c))}
+ });
+ root.querySelectorAll(".hm-test-admin-card").forEach(node=>{
+  const key=node.dataset.hmItem;if(!key)return;const isHidden=hidden.includes("item:"+key);if(isHidden&&!s.showHidden)node.hidden=true;
+  const actions=node.querySelector(".hm-test-admin-actions"),folderKey=node.closest(".hm-test-admin-subfolder")?.dataset.hmFolder;
+  if(actions&&folderKey){[["↑ Set",-1],["↓ Set",1]].forEach(([label,delta])=>{const b=document.createElement("button");b.className="btn secondary";b.textContent=label;b.onclick=()=>hmAdminMoveItem(key,folderKey,delta);actions.appendChild(b)})}
+  const b=document.createElement("button");b.className="btn secondary";b.textContent=isHidden?"Show Set":"Hide Set";b.onclick=()=>hmAdminToggleHidden("item:"+key);actions?.appendChild(b);
+ });
+ const base=["mini_quiz","mock_test","test_series","pyq"],order=Array.isArray(s.categoryOrder)?s.categoryOrder:base,nodes=Array.from(root.querySelectorAll(".hm-test-admin-category"));
+ nodes.sort((a,b)=>{const ai=order.indexOf(a.dataset.hmCategory),bi=order.indexOf(b.dataset.hmCategory);return (ai<0?99:ai)-(bi<0?99:bi)});nodes.forEach(n=>root.appendChild(n));
 }
 function hmAdminRenderItem(item,query){
  let hits=hmAdminQuestionHits(item,query),matched=hits.length;
