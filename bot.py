@@ -14478,7 +14478,7 @@ createEffects();loadHome();
                     if not row: self._json(404,{"error":"test_not_found"}); return
                     data=json.loads(row["data"] or "{}"); effective_duration=duration if duration is not None else int(data.get("duration_minutes",120) or 120); data.update({"title":title,"duration_minutes":effective_duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
                     if kind=="test_series": data["access_tier_admin_set"]=True
-                    for meta_key in ("heading","subheading","series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
+                    for meta_key in ("heading","subheading","section_layout","series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
                         if meta_key in body: data[meta_key]=body.get(meta_key)
                     db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),str(int(time.time())),tid))
                 self._json(200,{"test_id":tid,"status":row["status"],"questions":len(data.get("questions",[]))}); return
@@ -14589,7 +14589,7 @@ createEffects();loadHome();
             data.update({"title":title,"questions":questions,"duration_minutes":duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
             if kind=="test_series": data["access_tier_admin_set"]=True
             data["marking"]={"correct":float(marking.get("correct",data.get("marking",{}).get("correct",4))),"incorrect":max(0,float(marking.get("incorrect",data.get("marking",{}).get("incorrect",1))))}
-            for meta_key in ("heading","subheading","series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
+            for meta_key in ("heading","subheading","section_layout","series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
                 if meta_key in body: data[meta_key]=body.get(meta_key)
             data["question_count"]=len(questions)
             with self._db() as db:
