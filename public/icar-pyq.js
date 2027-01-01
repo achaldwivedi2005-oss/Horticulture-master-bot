@@ -209,7 +209,7 @@ window.showIcarPgPYQ=async function(){
     '<button type="button" class="btn secondary" data-a="word">Word</button><button type="button" class="btn secondary" data-a="pdf">PDF</button>'+
     '<button type="button" class="btn secondary" data-a="paperword">Question Paper</button><button type="button" class="btn secondary" data-a="paperpdf">Paper PDF</button>'+
     '<button type="button" class="btn secondary" data-a="solutionword">Solutions Word</button><button type="button" class="btn secondary" data-a="solutionpdf">Solutions PDF</button></div>':'';
-   return '<article role="button" tabindex="0" class="panel hm-icar-gold-card" style="'+cardStyle+'" data-topic="'+E(topic)+'" data-count="'+Number(item.count||0)+'" onclick="if(!event.target.closest(\\'.hm-icar-jrf-admin-downloads\\')){'+action+'}" onkeydown="if(event.key===\\'Enter\\'){'+action+'}">'+
+   return '<article role="button" tabindex="0" class="panel hm-icar-gold-card" style="'+cardStyle+'" data-topic="'+E(topic)+'" data-count="'+Number(item.count||0)+'" onclick="if(!event.target.closest(\'.hm-icar-jrf-admin-downloads\')){'+action+'}" onkeydown="if(event.key===\'Enter\'){'+action+'}">'+
     '<div class="testrow"><b style="color:#ffe49a;font-size:16px">'+E(title)+'</b><span style="color:#ffe49a">♛</span></div>'+
     '<div class="sub" style="margin-top:9px;color:#e6d6ad;font-weight:850">'+(shift?E(shift):'FULL YEAR PAPER')+'</div>'+
     '<div class="sub" style="color:#d6c9a8">'+Number(item.count||0)+' Questions · Answer key linked</div>'+
