@@ -249,7 +249,7 @@ window.showIcarPyqFolder=async function(){
     '<button type="button" class="btn secondary" data-a="word">Word</button><button type="button" class="btn secondary" data-a="pdf">PDF</button>'+
     '<button type="button" class="btn secondary" data-a="paperword">Question Paper</button><button type="button" class="btn secondary" data-a="paperpdf">Paper PDF</button>'+
     '<button type="button" class="btn secondary" data-a="solutionword">Solutions Word</button><button type="button" class="btn secondary" data-a="solutionpdf">Solutions PDF</button></div>':'';
-   return '<article role="button" tabindex="0" class="panel hm-icar-gold-card" style="'+cardStyle+'" data-id="'+E(t.test_id)+'" onclick="if(!event.target.closest(\\'.hm-icar-admin-downloads\\'))configureIcarPyqTest(this.dataset.id)" onkeydown="if(event.key===\\'Enter\\')configureIcarPyqTest(this.dataset.id)">'+
+   return '<article role="button" tabindex="0" class="panel hm-icar-gold-card" style="'+cardStyle+'" data-id="'+E(t.test_id)+'" onclick="if(!event.target.closest(\'.hm-icar-admin-downloads\'))configureIcarPyqTest(this.dataset.id)" onkeydown="if(event.key===\'Enter\')configureIcarPyqTest(this.dataset.id)">'+
     '<div class="testrow"><b style="color:#ffe49a;font-size:14px;line-height:1.35">'+E(title)+'</b><span style="color:#ffe49a">♛</span></div>'+
     '<div class="sub" style="margin-top:9px;color:#e6d6ad;font-weight:850">'+E(subject)+' · '+E(year)+'</div>'+
     '<div class="sub" style="color:#d6c9a8">'+E(t.question_count||120)+' Questions · Timer OFF by default</div>'+
