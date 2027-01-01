@@ -13853,7 +13853,7 @@ createEffects();loadHome();
             is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
             for row in rows:
                 item=json.loads(row["data"]); kind=item.get("test_type","full_mock"); category=item.get("series_category","")
-                if not admin_path and (kind!=wanted or (kind=="test_series" and locks.get(category,False))): continue
+                if not admin_path and (item.get("is_icar_pyq") or kind!=wanted or (kind=="test_series" and locks.get(category,False))): continue
                 if not admin_path and item.get("source_quiz_id") and item.get("is_locked",False): continue
                 item["id"]=row["test_id"]; item["status"]=row["status"]; item["test_type"]=kind
                 if admin_path:
@@ -13895,7 +13895,7 @@ createEffects();loadHome();
             is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
             for row in rows:
                 item=json.loads(row["data"])
-                if item.get("test_type")!="test_series" or locks.get(item.get("series_category",""),False): continue
+                if item.get("is_icar_pyq") or item.get("test_type")!="test_series" or locks.get(item.get("series_category",""),False): continue
                 if item.get("source_quiz_id") and item.get("is_locked",False): continue
                 item["id"]=row["test_id"]; item["status"]=row["status"]
                 if not item.get("is_handbook_series") and not item.get("access_tier_admin_set"): tier="premium"
@@ -14193,7 +14193,7 @@ createEffects();loadHome();
             if not identifier or len(identifier)>160:
                 self._json(400,{"error":"invalid_question_set_id"}); return
             if kind=="test":
-                if identifier.startswith(("basic_horticulture_jitendra_singh_2026_set_","icar_phd_jrf_srf__")):
+                if identifier.startswith("basic_horticulture_jitendra_singh_2026_set_"):
                     self._json(409,{"error":"static_set_delete_not_supported","message":"Repository-backed static question sets are protected from deletion."}); return
                 with self._db() as db:
                     row=db.execute("SELECT test_id FROM mock_tests WHERE test_id=?",(identifier,)).fetchone()
