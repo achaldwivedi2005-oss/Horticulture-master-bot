@@ -239,10 +239,15 @@
   }
 
   async function renamePracticeFolder(topic) {
-    var next = prompt("New folder name", topic);
-    if (next === null || !next.trim() || next.trim() === topic) return;
+    var prefix = String(topic).startsWith("ICAR JRF PYQ · ") ? "ICAR JRF PYQ · " :
+      (String(topic).startsWith("PYQ · ") ? "PYQ · " : "");
+    var currentName = prefix ? String(topic).slice(prefix.length) : String(topic);
+    var next = prompt("New folder name", currentName);
+    if (next === null || !next.trim()) return;
+    var nextName = prefix ? prefix + next.trim() : next.trim();
+    if (nextName === topic) return;
     try {
-      var result = await callApi("/api/admin/practice-questions/manage", {action:"rename_topic", topic:topic, new_topic:next.trim()});
+      var result = await callApi("/api/admin/practice-questions/manage", {action:"rename_topic", topic:topic, new_topic:nextName});
       alert("Folder renamed. " + result.questions + " question(s) updated.");
       if (typeof showPractice === "function") showPractice();
     } catch (e) { notifyError(e); }
