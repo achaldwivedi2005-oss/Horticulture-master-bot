@@ -120,13 +120,14 @@
       }
       status.textContent = "Saving…";
       try {
-        await callApi("/api/admin/practice-questions/manage", {
-          action: "edit", question_id: id, question_type: q.question_type || "mcq",
+        var saved = await callApi("/api/admin/practice-questions/manage", {
+          action: isReplace ? "replace" : "edit", question_id: id, question_type: q.question_type || "mcq",
           question: question, options: opts, correct: answer,
           explanation: box.querySelector("#hmCtxQExplanation").value.trim(),
           reference: box.querySelector("#hmCtxQReference").value.trim(),
           tag: box.querySelector("#hmCtxQTag").value.trim()
         });
+        if (isReplace && saved.question_id) { q.id = saved.question_id; q.question_id = saved.question_id; }
         q.question = question; q.text = question; q.options = opts; q.correct = answer;
         q.explanation = box.querySelector("#hmCtxQExplanation").value.trim();
         q.reference = box.querySelector("#hmCtxQReference").value.trim();
