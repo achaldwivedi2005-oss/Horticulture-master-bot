@@ -82,7 +82,7 @@
       if(Object.keys(fam).some(f=>!(f in FAMILY_COUNTS)))errors.push(g+" set "+n+": unsupported format_family found.");
       const shouldFree=(g==="Basic Horticulture"&&n===1)||(g==="Pomology"&&n===1),declared=s.access_tier||s.tier||(s.is_free?"public":"premium");
       if(shouldFree&&declared!=="public"&&declared!=="free")errors.push(g+" Set "+n+" must be Public/Free.");
-      if(!shouldFree&&declared!=="premium"&&declared!=="prime")errors.push(g+" Set "+n+" must be Premium/Prime.");
+      if(!shouldFree&&declared!=="premium"&&declared!=="prime")errors.push(g+" Set "+n+" must be Premium.");
       if(shouldFree)freeCount++;total+=60;
     }
     for(const x of EXPECTED)if(counts[x.group]!==x.count)errors.push(x.group+": expected "+x.count+" sets, found "+counts[x.group]+".");
@@ -207,7 +207,7 @@
   };
   window.hmImportHandbookSeries=async function(){
     if(!validated){alert("Validate the JSON before importing.");return;}if(!isAdmin){alert("Admin access required.");return;}
-    if(!confirm("Create/update all 23 sets and publish them? General Horticulture Set 1 and Pomology Set 1 will be Free; the other 21 sets will be Prime-only."))return;
+    if(!confirm("Create/update all 23 sets and publish them? General Horticulture Set 1 and Pomology Set 1 will be Free; the other 21 sets will be Premium-only."))return;
     const btn=document.getElementById("hmImportButton"),status=document.getElementById("hmSeriesStatus"),bar=document.getElementById("hmImportProgress");
     btn.disabled=true;const all=validated.sets,created=[],failures=[];
     for(let i=0;i<all.length;i++){
@@ -237,7 +237,7 @@
       }
     }
     if(failures.length){status.innerHTML="<b style='color:#ffb6a9'>Import stopped:</b><br>"+failures.map(safe).join("<br>")+"<br>Saved sets may remain in Draft/previous status. Fix the JSON and retry.";btn.disabled=false;}
-    else{status.innerHTML="<b style='color:#9bea9a'>Published successfully.</b><br>23 sets · 1,380 questions · General Horticulture Set 1 + Pomology Set 1 Free · 21 Prime sets.";alert("Handbook of Horticulture: 23-set series published.");window.showTests("test_series");}
+    else{status.innerHTML="<b style='color:#9bea9a'>Published successfully.</b><br>23 sets · 1,380 questions · General Horticulture Set 1 + Pomology Set 1 Free · 21 Premium sets.";alert("Handbook of Horticulture: 23-set series published.");window.showTests("test_series");}
   };
   function addMetadataButtons(){
     const root=document.getElementById("testadminlist");if(!root)return;
@@ -272,11 +272,23 @@
     let html=oldCard(t,serialNumber),book=!!t.is_handbook_series||String(t.series_badge||"").toUpperCase().includes("HANDBOOK")||String(t.title||"").toUpperCase().includes("HANDBOOK OF HORTICULTURE")||jitendra;
     if(!book)return html;
     window.hmHandbookTests=window.hmHandbookTests||{};window.hmHandbookTests[t.id]=t;
-    const tier=t.access_tier==="premium"?"PRIME":"FREE";
+    const tier=t.access_tier==="premium"?"PREMIUM":"FREE";
     const ribbon=jitendra?"BASIC HORTICULTURE BY JITENDRA SINGH":BRAND;
     const badge='<div class="hm-series-head"><span class="hm-book-ribbon">✦ '+ribbon+' ✦</span><span class="pill '+(tier==="FREE"?"hm-tier-free":"hm-tier-prime")+'">'+tier+'</span>'+(t.difficulty_label?'<span class="pill">'+safe(t.difficulty_label)+'</span>':"")+'</div>';
     return html.replace('<div class="testrow">',badge+'<div class="testrow">').replace('<div class="panel ','<div class="panel hm-series-card ');
   };
+  document.addEventListener("click",function(event){
+    const button=event.target.closest(".hm-handbook-admin-tools button[data-a]");
+    if(!button||!isAdmin||!window.hmContextAdmin)return;
+    event.preventDefault();event.stopPropagation();
+    const id=button.dataset.id,action=button.dataset.a;
+    if(action==="edit"&&window.hmContextAdmin.editTestDetails){
+      window.hmContextAdmin.editTestDetails((window.hmHandbookTests||{})[id]||{id:id,title:"Test Series",test_type:"test_series",series_category:"General Horticulture"});
+    }else if(action==="upload")window.hmContextAdmin.openTestImport(id).catch(e=>alert(e.message||e));
+    else if(action==="word"||action==="pdf")window.hmContextAdmin.download({test_id:id},action,true).catch(e=>alert(e.message||e));
+    else if(action==="paper")window.hmContextAdmin.download({test_id:id},"pdf",false).catch(e=>alert(e.message||e));
+    else if(action==="solutions")window.hmContextAdmin.download({test_id:id},"pdf",true).catch(e=>alert(e.message||e));
+  },true);
   const oldShowTests=window.showTests;
   function renderJitendraFolder(rows){
     const ordered=rows.slice().sort((a,b)=>Number(a.set_number||999)-Number(b.set_number||999));
@@ -289,8 +301,15 @@
       return '<div class="bhjs-set-row"><b><span class="hm-list-number">'+serialLabel+'</span>'+safe(t.title||("Set "+String(t.set_number).padStart(2,"0")) )+'</b>'+
         '<small>'+safe(printedCoverage)+' · '+Number(t.questions_count||75)+' questions · Timer OFF by default · Custom timer available</small>'+
         '<small>'+safe(t.difficulty_label||"CUET / ICAR JRF / SRF / NET")+'</small>'+
+        (t.heading?'<small>'+safe(t.heading)+'</small>':"")+
+        (t.subheading?'<small>'+safe(t.subheading)+'</small>':"")+
+        (t.section_layout?'<small>'+safe(t.section_layout).replace(/\\r?\\n/g," · ")+'</small>':"")+
         (coverage?'<small>'+safe(coverage)+'</small>':"")+
-        '<button class="btn" style="width:100%;margin-top:4px" onclick="configureHandbookTest(this.dataset.id)" data-id="'+safe(id)+'">Open Set '+String(t.set_number).padStart(2,"0")+' →</button></div>';
+        '<button class="btn" style="width:100%;margin-top:4px" onclick="configureHandbookTest(this.dataset.id)" data-id="'+safe(id)+'">Open Set '+String(t.set_number).padStart(2,"0")+' →</button>'+
+        (isAdmin?'<div class="hm-handbook-admin-tools" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">'+
+          '<button class="btn secondary" data-id="'+safe(id)+'" data-a="edit">Edit Details</button><button class="btn secondary" data-id="'+safe(id)+'" data-a="upload">Upload / Manual</button>'+
+          '<button class="btn secondary" data-id="'+safe(id)+'" data-a="word">Word</button><button class="btn secondary" data-id="'+safe(id)+'" data-a="pdf">PDF</button>'+
+          '<button class="btn secondary" data-id="'+safe(id)+'" data-a="paper">Question Paper</button><button class="btn secondary" data-id="'+safe(id)+'" data-a="solutions">Solutions</button></div>':'')+'</div>';
     }).join("");
     return '<div class="hm-folder-divider"></div><section class="panel bhjs-folder hm-top-level-folder"><div class="bhjs-ribbon">🍃 BASIC HORTICULTURE BY JITENDRA SINGH</div>'+
       '<div class="bhjs-folder-meta"><span class="bhjs-draft-chip">PREMIUM · TEST SERIES</span><span class="pill">8 SETS · 600 QUESTIONS</span><span class="pill">75 QUESTIONS / SET</span></div>'+
@@ -309,8 +328,15 @@
         '<b><span class="hm-list-number">'+serialLabel+'</span>'+safe(t.title||("Olericulture · Set "+String(t.set_number).padStart(2,"0")))+'</b>'+
         '<small>'+Number(t.questions_count||t.question_count||75)+' questions · Timer OFF by default · Custom timer available</small>'+
         '<small>'+safe(t.difficulty_label||"ICAR JRF / SRF / CSIR-UGC NET")+' · '+safe(t.exam_level||"CUET / ICAR JRF / SRF / NET")+'</small>'+
+        (t.heading?'<small>'+safe(t.heading)+'</small>':"")+
+        (t.subheading?'<small>'+safe(t.subheading)+'</small>':"")+
+        (t.section_layout?'<small>'+safe(t.section_layout).replace(/\\r?\\n/g," · ")+'</small>':"")+
         (t.coverage?'<small>'+safe(t.coverage)+'</small>':"")+
-        '<button class="btn" style="width:100%;margin-top:4px" data-id="'+safe(id)+'" onclick="configureHandbookTest(this.dataset.id)">Open Set '+String(t.set_number).padStart(2,"0")+' →</button></div>';
+        '<button class="btn" style="width:100%;margin-top:4px" data-id="'+safe(id)+'" onclick="configureHandbookTest(this.dataset.id)">Open Set '+String(t.set_number).padStart(2,"0")+' →</button>'+
+        (isAdmin?'<div class="hm-handbook-admin-tools" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">'+
+          '<button class="btn secondary" data-id="'+safe(id)+'" data-a="edit">Edit Details</button><button class="btn secondary" data-id="'+safe(id)+'" data-a="upload">Upload / Manual</button>'+
+          '<button class="btn secondary" data-id="'+safe(id)+'" data-a="word">Word</button><button class="btn secondary" data-id="'+safe(id)+'" data-a="pdf">PDF</button>'+
+          '<button class="btn secondary" data-id="'+safe(id)+'" data-a="paper">Question Paper</button><button class="btn secondary" data-id="'+safe(id)+'" data-a="solutions">Solutions</button></div>':'')+'</div>';
     }).join("");
     return '<div class="hm-folder-divider"></div><section class="panel bhjs-folder hm-top-level-folder hm-master-test-folder">'+
       '<div class="bhjs-ribbon">🍃 MASTER TEST SERIES</div>'+
@@ -442,9 +468,9 @@ const priorCard=window.renderTestCard;
 if(typeof priorCard==="function")window.renderTestCard=function(t){
  let h=priorCard(t);if(!isBook(t))return h;
  window.hmHandbookTests=window.hmHandbookTests||{};window.hmHandbookTests[t.id]=t;
- // Admins may preview Prime sets without being granted Prime membership.
+ // Admins may preview Premium sets without being granted Prime membership.
  if(isAdmin&&t.access_tier==="premium"&&t.status!=="upcoming"){
-  const locked='<button class="btn secondary" style="width:100%;margin-top:14px" onclick="primeInterest()">👑 Unlock with Prime</button>';
+  const locked='<button class="btn secondary" style="width:100%;margin-top:14px" onclick="primeInterest()">👑 Unlock Membership</button>';
   const preview='<button class="btn" style="width:100%;margin-top:14px" onclick="configureHandbookTest(this.dataset.id)" data-id="'+E(t.id)+'">Preview as Admin →</button>';
   h=h.replace(locked,preview);
  }
