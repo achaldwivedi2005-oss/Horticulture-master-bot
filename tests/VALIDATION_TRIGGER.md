@@ -1,0 +1,1 @@
+Temporary validation branch marker. The actual Python validation runs the repository test suite against the ICAR matching-override hotfix commit. Do not merge this marker into a deployed branch.
