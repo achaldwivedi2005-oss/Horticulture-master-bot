@@ -12692,6 +12692,36 @@ def load_icar_pyq_static_test(test_id):
     questions = test.get("questions")
     if not isinstance(questions, list) or not questions:
         raise ValueError("Supabase ICAR PYQ paper has no valid question list.")
+    # Keep the version-controlled matching-question corrections that were
+    # previously applied to repository-backed papers. The Supabase rows remain
+    # untouched; corrections are applied only to the response copy.
+    paper_key = test_id.replace("icar_phd_jrf_srf__", "", 1)
+    paper_overrides = load_icar_pyq_matching_overrides().get(paper_key, {})
+    if isinstance(paper_overrides, dict):
+        for question in questions:
+            if not isinstance(question, dict):
+                continue
+            source_id = str(question.get("source_question_id") or question.get("id") or "")
+            corrected = paper_overrides.get(source_id)
+            if not isinstance(corrected, list) or len(corrected) != 2:
+                continue
+            list1_values, list2_values = corrected
+            if not isinstance(list1_values, list) or len(list1_values) != 4:
+                continue
+            if not isinstance(list2_values, list) or len(list2_values) not in (4, 5):
+                continue
+            question["list1"] = [
+                {"label": label, "text": str(value)}
+                for label, value in zip(("A", "B", "C", "D"), list1_values)
+            ]
+            question["list2"] = [
+                {"label": label, "text": str(value)}
+                for label, value in zip(("I", "II", "III", "IV", "V"), list2_values)
+            ]
+            question["list1_title"] = "List I"
+            question["list2_title"] = "List II"
+            question["matching_rows"] = []
+
     test["question_count"] = len(questions)
     test["status"] = str(row["status"] or "published")
     return test
