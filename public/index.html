@@ -499,7 +499,7 @@ async function hmPreviewDrafts(){
  let body=hmPracticeUploadBody();if(window.hmDraftType&&body.question_type!==window.hmDraftType){alert("Select the same question type as the current Draft Queue.");return}if(!body.topic){alert("Enter a Topic / Set name.");return}
  body.preview_only=true;body.questions=drafts;
  let status=document.getElementById("hmDraftStatus");if(status)status.textContent="Validating draft…";
- try{let d=await api("/api/admin/practice-questions",body),rejected=d.rejected||[],valid=!rejected.length&&Number(d.valid_count)===drafts.length;if(valid){window.hmQuestionDrafts=d.questions||[];window.hmDraftValidated=true}else window.hmDraftValidated=false;hmRenderDraftQueue();hmShowDraftRejected(rejected);if(status)status.textContent="Validation: "+d.valid_count+" valid · "+d.duplicate_skipped+" duplicates · "+rejected.length+" rejected. "+(valid?"Draft validated. Publish is now enabled.":"Review rejected items and validate again.")}
+ try{let d=await api("/api/admin/practice-questions",body),rejected=d.rejected||[],blocking=rejected.filter(x=>x.reason!=="Duplicate question/card."),duplicates=Number(d.duplicate_skipped||0),valid=!blocking.length&&Number(d.valid_count)+duplicates===drafts.length;if(valid){window.hmQuestionDrafts=d.questions||[];window.hmDraftValidated=true}else window.hmDraftValidated=false;hmRenderDraftQueue();hmShowDraftRejected(blocking);if(status)status.textContent="Validation: "+d.valid_count+" valid · "+duplicates+" duplicates skipped · "+blocking.length+" blocking issues. "+(valid?"Draft validated. Duplicate entries were removed; publish is now enabled.":"Review rejected items and validate again.")}
  catch(e){if(status)status.textContent="Validation failed: "+e.message}
 }
 async function hmPublishDraft(){
