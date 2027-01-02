@@ -241,6 +241,19 @@ class _PostgresCursor:
         self._cursor.execute(sql, params or ())
         return self
 
+    def executemany(self, statement, seq_of_params):
+        """Batch parameterized writes while preserving the SQLite SQL adapter."""
+        sql = str(statement).strip()
+        sql = re.sub(r"\\bINTEGER\\s+PRIMARY\\s+KEY\\s+AUTOINCREMENT\\b", "BIGSERIAL PRIMARY KEY", sql, flags=re.I)
+        if re.match(r"\\s*INSERT\\s+OR\\s+IGNORE\\s+INTO\\b", sql, flags=re.I):
+            sql = re.sub(r"\\bINSERT\\s+OR\\s+IGNORE\\s+INTO\\b", "INSERT INTO", sql, count=1, flags=re.I)
+            sql = sql.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+        sql = re.sub(r"\\b(FROM|INTO|UPDATE|JOIN|TABLE IF NOT EXISTS)\\s+groups\\b", r'\\1 "groups"', sql, flags=re.I)
+        sql = sql.replace("?", "%s")
+        from psycopg2.extras import execute_batch
+        execute_batch(self._cursor, sql, seq_of_params, page_size=100)
+        return self
+
     def __getattr__(self, name):
         return getattr(self._cursor, name)
 
@@ -739,6 +752,7 @@ async def init_db():
                             raise ValueError("Invalid ICAR PYQ seed set metadata")
                         slug = re.sub(r"[^A-Za-z0-9]+", "_", topic).strip("_").lower()[:48]
                         base_created = datetime.datetime.now(IST_TZ)
+                        prepared_pyq_rows = []
                         for position, source_question in enumerate(seed_set.get("questions", [])):
                             question = str(source_question.get("question") or "").strip()
                             options = source_question.get("options") if isinstance(source_question.get("options"), list) else []
@@ -759,9 +773,14 @@ async def init_db():
                             }
                             question_id = "icar_pyq_" + str(year) + "_" + slug + "_" + str(position + 1)
                             created_at = (base_created + datetime.timedelta(microseconds=position)).isoformat()
-                            c.execute(
+                            prepared_pyq_rows.append((
+                                question_id, topic, exam, year, "mcq",
+                                json.dumps(item, ensure_ascii=False), created_at, access_tier, 0,
+                            ))
+                        if prepared_pyq_rows:
+                            c.executemany(
                                 "INSERT OR IGNORE INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",
-                                (question_id, topic, exam, year, "mcq", json.dumps(item, ensure_ascii=False), created_at, access_tier, 0),
+                                prepared_pyq_rows,
                             )
                         imported_sets += 1
                     if seed_sets and imported_sets == len(seed_sets):
