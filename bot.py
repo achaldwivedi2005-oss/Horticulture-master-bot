@@ -14669,7 +14669,10 @@ createEffects();loadHome();
                     except Exception: pass
             for qz in quizzes.values(): existing_questions.extend(qz.get("questions",[]))
             duplicate_skipped=0; unique_questions=[]
-            if handbook_import:
+            # A normal edit submits the complete saved question list. Preserve it
+            # exactly; cross-bank duplicate checks apply only to new imports/additions.
+            preserve_existing_list=path.endswith("/update") and not body.get("append_questions")
+            if handbook_import or preserve_existing_list:
                 unique_questions=list(questions)
             else:
                 for q in questions:
@@ -15450,9 +15453,12 @@ createEffects();loadHome();
                 existing.append(duplicate_probe)
             if preview_only:
                 self._json(200,{"preview":True,"topic":topic,"question_type":qtype,"preview_count":len(ready),"parsed_count":len(qs),"valid_count":len(ready),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"rejected":rejected,"questions":ready,"access_tier":tier,"is_golden":bool(mark_golden),"book_tag":book_tag,"chapter_tag":chapter_tag,"usage_categories":usage_categories}); return
-            if rejected:
-                self._json(422,{"error":"question_validation_failed","message":"Some questions are invalid or duplicates. Review the draft and preview again before publishing.","parsed_count":len(qs),"valid_count":len(ready),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"rejected":rejected}); return
+            blocking_rejected=[item for item in rejected if item.get("reason")!="Duplicate question/card."]
+            if blocking_rejected:
+                self._json(422,{"error":"question_validation_failed","message":"Some questions are invalid. Correct the rejected items before publishing; duplicates are skipped automatically.","parsed_count":len(qs),"valid_count":len(ready),"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count,"rejected":blocking_rejected}); return
             if not ready:
+                if duplicate_skipped:
+                    self._json(409,{"error":"all_questions_duplicate","message":"All imported questions already exist. Nothing was added.","parsed_count":len(qs),"valid_count":0,"duplicate_skipped":duplicate_skipped,"missing_answers_skipped":missing_answer_count}); return
                 self._json(400,{"error":"no_valid_questions","message":"No valid questions are ready to publish."}); return
             now=str(int(time.time())); saved=0; question_ids=[]
             with self._db() as db:
