@@ -1233,10 +1233,45 @@ async def init_db():
         conn.close()
         logger.info("STARTUP_DB: init_db complete")
 
+def harden_public_schema():
+    """Keep Supabase's exposed public schema private to the trusted backend."""
+    if not USE_POSTGRES:
+        return
+    conn = connect_database(DB_FILE, timeout=20.0)
+    try:
+        c = conn.cursor()
+        c.execute("""
+            DO $
+            DECLARE item record;
+            BEGIN
+                FOR item IN
+                    SELECT tablename FROM pg_tables WHERE schemaname = 'public'
+                LOOP
+                    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', item.tablename);
+                    EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE public.%I FROM anon, authenticated', item.tablename);
+                END LOOP;
+            END
+            $;
+        """)
+        c.execute("REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, anon, authenticated")
+        c.execute("REVOKE ALL PRIVILEGES ON SCHEMA public FROM PUBLIC, anon, authenticated")
+        c.execute("ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated")
+        c.execute("ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated")
+        conn.commit()
+        logger.info("STARTUP_SECURITY: public tables have RLS enabled; client grants and future default grants revoked")
+    except Exception:
+        conn.rollback()
+        logger.exception("STARTUP_SECURITY: public schema hardening failed")
+        raise
+    finally:
+        conn.close()
+
+
 async def load_all_data():
     global quizzes, saved_groups, users_data, banned_users, approved_users, system_data, group_sessions, active_polls, premium_members, needs_save
     logger.info("STARTUP_DB: load_all_data begin")
     await init_db()
+    harden_public_schema()
     logger.info("STARTUP_DB: init_db returned; loading persisted data")
     async with db_lock:
         logger.info("STARTUP_DB: load_all_data connecting")
@@ -12821,6 +12856,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
     def _ensure_discussion_schema(self, db):
         db.execute("CREATE TABLE IF NOT EXISTS discussion_messages (message_id TEXT PRIMARY KEY, uid TEXT NOT NULL, display_name TEXT NOT NULL, message_text TEXT NOT NULL DEFAULT '', image_data TEXT NOT NULL DEFAULT '', image_mime TEXT NOT NULL DEFAULT '', question_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS discussion_reports (report_id TEXT PRIMARY KEY, message_id TEXT NOT NULL, reporter_uid TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL)")
+        if USE_POSTGRES:
+            db.execute("ALTER TABLE discussion_messages ENABLE ROW LEVEL SECURITY")
+            db.execute("ALTER TABLE discussion_reports ENABLE ROW LEVEL SECURITY")
     def _discussion_cutoff(self):
         return str(int(time.time()) - 7 * 24 * 60 * 60)
     def _ensure_question_report_schema(self, db):
