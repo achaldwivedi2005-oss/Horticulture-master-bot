@@ -241,6 +241,19 @@ class _PostgresCursor:
         self._cursor.execute(sql, params or ())
         return self
 
+    def executemany(self, statement, seq_of_params):
+        """Batch parameterized writes while preserving the SQLite SQL adapter."""
+        sql = str(statement).strip()
+        sql = re.sub(r"\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b", "BIGSERIAL PRIMARY KEY", sql, flags=re.I)
+        if re.match(r"\s*INSERT\s+OR\s+IGNORE\s+INTO\b", sql, flags=re.I):
+            sql = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", sql, count=1, flags=re.I)
+            sql = sql.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+        sql = re.sub(r"\b(FROM|INTO|UPDATE|JOIN|TABLE IF NOT EXISTS)\s+groups\b", r'\1 "groups"', sql, flags=re.I)
+        sql = sql.replace("?", "%s")
+        from psycopg2.extras import execute_batch
+        execute_batch(self._cursor, sql, seq_of_params, page_size=100)
+        return self
+
     def __getattr__(self, name):
         return getattr(self._cursor, name)
 
@@ -739,6 +752,7 @@ async def init_db():
                             raise ValueError("Invalid ICAR PYQ seed set metadata")
                         slug = re.sub(r"[^A-Za-z0-9]+", "_", topic).strip("_").lower()[:48]
                         base_created = datetime.datetime.now(IST_TZ)
+                        prepared_pyq_rows = []
                         for position, source_question in enumerate(seed_set.get("questions", [])):
                             question = str(source_question.get("question") or "").strip()
                             options = source_question.get("options") if isinstance(source_question.get("options"), list) else []
@@ -759,9 +773,14 @@ async def init_db():
                             }
                             question_id = "icar_pyq_" + str(year) + "_" + slug + "_" + str(position + 1)
                             created_at = (base_created + datetime.timedelta(microseconds=position)).isoformat()
-                            c.execute(
+                            prepared_pyq_rows.append((
+                                question_id, topic, exam, year, "mcq",
+                                json.dumps(item, ensure_ascii=False), created_at, access_tier, 0,
+                            ))
+                        if prepared_pyq_rows:
+                            c.executemany(
                                 "INSERT OR IGNORE INTO practice_questions(question_id,topic,exam,year,question_type,question_json,created_at,access_tier,is_golden) VALUES(?,?,?,?,?,?,?,?,?)",
-                                (question_id, topic, exam, year, "mcq", json.dumps(item, ensure_ascii=False), created_at, access_tier, 0),
+                                prepared_pyq_rows,
                             )
                         imported_sets += 1
                     if seed_sets and imported_sets == len(seed_sets):
@@ -1214,10 +1233,40 @@ async def init_db():
         conn.close()
         logger.info("STARTUP_DB: init_db complete")
 
+def harden_public_schema():
+    """Keep Supabase's exposed public schema private to the trusted backend."""
+    if not USE_POSTGRES:
+        return
+    conn = connect_database(DB_FILE, timeout=20.0)
+    try:
+        c = conn.cursor()
+        c.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+        for item in c.fetchall():
+            table_name = str(item["tablename"])
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", table_name):
+                raise RuntimeError("Unexpected public table identifier during security hardening")
+            quoted_table = '"' + table_name.replace('"', '""') + '"'
+            c.execute("ALTER TABLE public." + quoted_table + " ENABLE ROW LEVEL SECURITY")
+            c.execute("REVOKE ALL PRIVILEGES ON TABLE public." + quoted_table + " FROM anon, authenticated")
+        c.execute("REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, anon, authenticated")
+        c.execute("REVOKE ALL PRIVILEGES ON SCHEMA public FROM PUBLIC, anon, authenticated")
+        c.execute("ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated")
+        c.execute("ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated")
+        conn.commit()
+        logger.info("STARTUP_SECURITY: public tables have RLS enabled; client grants and future default grants revoked")
+    except Exception:
+        conn.rollback()
+        logger.exception("STARTUP_SECURITY: public schema hardening failed")
+        raise
+    finally:
+        conn.close()
+
+
 async def load_all_data():
     global quizzes, saved_groups, users_data, banned_users, approved_users, system_data, group_sessions, active_polls, premium_members, needs_save
     logger.info("STARTUP_DB: load_all_data begin")
     await init_db()
+    harden_public_schema()
     logger.info("STARTUP_DB: init_db returned; loading persisted data")
     async with db_lock:
         logger.info("STARTUP_DB: load_all_data connecting")
@@ -12620,44 +12669,84 @@ def load_icar_pyq_matching_overrides():
 
 
 def load_icar_pyq_catalog():
-    global _ICAR_PYQ_CATALOG_CACHE
-    if _ICAR_PYQ_CATALOG_CACHE is None:
-        catalog_path = os.path.join(ICAR_PYQ_DATA_DIR, "catalog.json")
-        with open(catalog_path, "r", encoding="utf-8") as source_file:
-            catalog = json.load(source_file)
-        if not isinstance(catalog, dict) or not isinstance(catalog.get("tests"), list):
-            raise ValueError("Invalid ICAR Ph.D. JRF/SRF catalog")
-        _ICAR_PYQ_CATALOG_CACHE = catalog
-    return _ICAR_PYQ_CATALOG_CACHE
+    """Return the ICAR Ph.D. PYQ catalog from Supabase-backed mock_tests."""
+    tests = []
+    total_questions = 0
+    with connect_database() as db:
+        rows = db.execute(
+            "SELECT test_id, status, data FROM mock_tests "
+            "WHERE test_id LIKE ? AND status IN ('published','active','upcoming') "
+            "ORDER BY test_id",
+            ("icar_phd_jrf_srf__%",),
+        ).fetchall()
+    for row in rows:
+        try:
+            test = json.loads(row["data"] or "{}")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            logger.warning("Skipping invalid Supabase ICAR PYQ row: %s", row["test_id"])
+            continue
+        questions = test.get("questions") if isinstance(test, dict) else None
+        if not isinstance(questions, list):
+            logger.warning("Skipping ICAR PYQ row without question list: %s", row["test_id"])
+            continue
+        question_count = len(questions)
+        total_questions += question_count
+        tests.append({
+            "test_id": str(row["test_id"]),
+            "title": str(test.get("title") or ""),
+            "subject": str(test.get("subject") or test.get("series_category") or "Horticulture"),
+            "year": int(test.get("year") or 0),
+            "exam": str(test.get("exam") or "ICAR Ph.D. JRF/SRF"),
+            "question_count": question_count,
+            "duration_minutes": int(test.get("duration_minutes") or 120),
+            "marking": test.get("marking") if isinstance(test.get("marking"), dict) else {"correct": 4, "incorrect": 1},
+            "access_tier": str(test.get("access_tier") or "premium"),
+            "prime_only": bool(test.get("prime_only", True)),
+            "question_formats": test.get("question_formats") if isinstance(test.get("question_formats"), dict) else {},
+            "unscored_questions": test.get("unscored_questions") if isinstance(test.get("unscored_questions"), list) else [],
+            "status": str(row["status"] or "published"),
+        })
+    subjects = sorted({item["subject"] for item in tests if item.get("subject")})
+    return {
+        "series_name": "ICAR Ph.D. JRF/SRF Previous Year Questions",
+        "source_brand": "Horticulture Master",
+        "access_tier": "premium",
+        "prime_only": True,
+        "total_papers": len(tests),
+        "total_questions": total_questions,
+        "subjects": subjects,
+        "tests": tests,
+    }
 
 
 def load_icar_pyq_static_test(test_id):
+    """Read an ICAR Ph.D. paper from Supabase; no repository-file fallback."""
     test_id = str(test_id or "").strip()
     if not test_id.startswith("icar_phd_jrf_srf__"):
         return None
-    if test_id in _ICAR_PYQ_TEST_CACHE:
-        return _ICAR_PYQ_TEST_CACHE[test_id]
-    catalog = load_icar_pyq_catalog()
-    entry = next((item for item in catalog["tests"] if str(item.get("test_id")) == test_id), None)
-    if not entry:
+    with connect_database() as db:
+        row = db.execute(
+            "SELECT status, data FROM mock_tests WHERE test_id=? "
+            "AND status IN ('published','active','upcoming')",
+            (test_id,),
+        ).fetchone()
+    if not row:
         return None
-    filename = os.path.basename(str(entry.get("file") or ""))
-    if not filename.endswith(".json") or filename != entry.get("file"):
-        raise ValueError("Invalid ICAR PYQ catalog filename")
-    path = os.path.join(ICAR_PYQ_DATA_DIR, filename)
-    with open(path, "r", encoding="utf-8") as source_file:
-        test = json.load(source_file)
-    if not isinstance(test, dict) or str(test.get("test_id")) != test_id:
-        raise ValueError("ICAR PYQ static paper identity mismatch")
+    try:
+        test = json.loads(row["data"] or "{}")
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError("The Supabase ICAR PYQ paper contains invalid JSON.") from exc
+    if not isinstance(test, dict) or str(test.get("test_id") or test_id) != test_id:
+        raise ValueError("Supabase ICAR PYQ paper identity mismatch.")
     questions = test.get("questions")
-    if not isinstance(questions, list) or len(questions) != int(entry.get("question_count") or 120):
-        raise ValueError("ICAR PYQ static paper question count mismatch")
-
-    # Restore authoritative two-column matching lists extracted from the original
-    # uploaded PDFs/DOCX files. Question IDs and answer keys remain unchanged.
+    if not isinstance(questions, list) or not questions:
+        raise ValueError("Supabase ICAR PYQ paper has no valid question list.")
+    # Keep the version-controlled matching-question corrections that were
+    # previously applied to repository-backed papers. The Supabase rows remain
+    # untouched; corrections are applied only to the response copy.
     paper_key = test_id.replace("icar_phd_jrf_srf__", "", 1)
     paper_overrides = load_icar_pyq_matching_overrides().get(paper_key, {})
-    if paper_overrides:
+    if isinstance(paper_overrides, dict):
         for question in questions:
             if not isinstance(question, dict):
                 continue
@@ -12682,7 +12771,8 @@ def load_icar_pyq_static_test(test_id):
             question["list2_title"] = "List II"
             question["matching_rows"] = []
 
-    _ICAR_PYQ_TEST_CACHE[test_id] = test
+    test["question_count"] = len(questions)
+    test["status"] = str(row["status"] or "published")
     return test
 
 
@@ -12761,6 +12851,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
     def _ensure_discussion_schema(self, db):
         db.execute("CREATE TABLE IF NOT EXISTS discussion_messages (message_id TEXT PRIMARY KEY, uid TEXT NOT NULL, display_name TEXT NOT NULL, message_text TEXT NOT NULL DEFAULT '', image_data TEXT NOT NULL DEFAULT '', image_mime TEXT NOT NULL DEFAULT '', question_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS discussion_reports (report_id TEXT PRIMARY KEY, message_id TEXT NOT NULL, reporter_uid TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL)")
+        if USE_POSTGRES:
+            db.execute("ALTER TABLE discussion_messages ENABLE ROW LEVEL SECURITY")
+            db.execute("ALTER TABLE discussion_reports ENABLE ROW LEVEL SECURITY")
     def _discussion_cutoff(self):
         return str(int(time.time()) - 7 * 24 * 60 * 60)
     def _ensure_question_report_schema(self, db):
@@ -13842,7 +13935,7 @@ createEffects();loadHome();
             is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
             for row in rows:
                 item=json.loads(row["data"]); kind=item.get("test_type","full_mock"); category=item.get("series_category","")
-                if not admin_path and (kind!=wanted or (kind=="test_series" and locks.get(category,False))): continue
+                if not admin_path and (item.get("is_icar_pyq") or kind!=wanted or (kind=="test_series" and locks.get(category,False))): continue
                 if not admin_path and item.get("source_quiz_id") and item.get("is_locked",False): continue
                 item["id"]=row["test_id"]; item["status"]=row["status"]; item["test_type"]=kind
                 if admin_path:
@@ -13884,7 +13977,7 @@ createEffects();loadHome();
             is_prime=bool(prime_row and int(prime_row["expires_at"] or 0)>int(time.time()))
             for row in rows:
                 item=json.loads(row["data"])
-                if item.get("test_type")!="test_series" or locks.get(item.get("series_category",""),False): continue
+                if item.get("is_icar_pyq") or item.get("test_type")!="test_series" or locks.get(item.get("series_category",""),False): continue
                 if item.get("source_quiz_id") and item.get("is_locked",False): continue
                 item["id"]=row["test_id"]; item["status"]=row["status"]
                 if not item.get("is_handbook_series") and not item.get("access_tier_admin_set"): tier="premium"
@@ -14182,7 +14275,7 @@ createEffects();loadHome();
             if not identifier or len(identifier)>160:
                 self._json(400,{"error":"invalid_question_set_id"}); return
             if kind=="test":
-                if identifier.startswith(("basic_horticulture_jitendra_singh_2026_set_","icar_phd_jrf_srf__")):
+                if identifier.startswith("basic_horticulture_jitendra_singh_2026_set_"):
                     self._json(409,{"error":"static_set_delete_not_supported","message":"Repository-backed static question sets are protected from deletion."}); return
                 with self._db() as db:
                     row=db.execute("SELECT test_id FROM mock_tests WHERE test_id=?",(identifier,)).fetchone()
@@ -14406,6 +14499,40 @@ createEffects();loadHome();
                 db.execute("UPDATE gallery_entries SET visibility=?,status=?,updated_at=? WHERE entry_id=?",(visibility,status,time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),eid))
                 db.execute("INSERT INTO gallery_audit(entry_id,actor_uid,action,details,created_at) VALUES(?,?,?,?,?)",(eid,uid,"visibility_change",visibility,time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())))
             self._json(200,{"entry_id":eid,"visibility":visibility,"status":status}); return
+        if path == "/api/admin/mock-tests/details":
+            if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
+            test_id=str(body.get("test_id","")).strip()[:80]
+            title=str(body.get("title","")).strip()[:120]
+            if not test_id or not title:
+                self._json(400,{"error":"invalid_test_details","message":"Test ID and title are required."}); return
+            try:
+                duration=int(body.get("duration_minutes",120))
+            except (TypeError,ValueError):
+                self._json(400,{"error":"invalid_duration","message":"Duration must be between 1 and 600 minutes."}); return
+            if isinstance(body.get("duration_minutes"),bool) or not 1<=duration<=600:
+                self._json(400,{"error":"invalid_duration","message":"Duration must be between 1 and 600 minutes."}); return
+            with self._db() as db:
+                row=db.execute("SELECT data,status FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
+                if not row:
+                    self._json(404,{"error":"test_not_found"}); return
+                try:
+                    data=json.loads(row["data"] or "{}")
+                except (TypeError,ValueError,json.JSONDecodeError):
+                    self._json(409,{"error":"invalid_test_data","message":"Saved test data could not be read safely."}); return
+                if not isinstance(data,dict):
+                    self._json(409,{"error":"invalid_test_data","message":"Saved test data is not an object."}); return
+                data["title"]=title
+                data["duration_minutes"]=duration
+                for key,limit in (("heading",180),("subheading",2000),("section_layout",4000)):
+                    if key in body:
+                        data[key]=str(body.get(key) or "").strip()[:limit]
+                questions=data.get("questions",[])
+                data["question_count"]=len(questions) if isinstance(questions,list) else 0
+                db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",
+                           (json.dumps(data,ensure_ascii=False),str(int(time.time())),test_id))
+            self._json(200,{"updated":True,"test_id":test_id,"title":title,
+                            "duration_minutes":duration,"question_count":data["question_count"],
+                            "status":str(row["status"] or "")}); return
         if path in ("/api/admin/mock-tests","/api/admin/mock-tests/update"):
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             title=str(body.get("title", "")).strip()[:120]; questions=body.get("questions"); duration=body.get("duration_minutes"); marking=body.get("marking",{}); kind=str(body.get("test_type","full_mock")); category=str(body.get("series_category","")); access_tier=str(body.get("access_tier","public"))
@@ -14413,6 +14540,12 @@ createEffects();loadHome();
                 self._json(400,{"error":"invalid_test_type_or_category"}); return
             if not title or (duration is not None and (not isinstance(duration,int) or not 1<=duration<=600)): self._json(400,{"error":"invalid_test"}); return
             source_text=""
+            if body.get("manual_text") and questions is None:
+                try:
+                    source_text=str(body.get("manual_text") or "")[:200000]
+                    questions=parse_question_text(source_text, deduplicate=False).get("questions",[])
+                except Exception as exc:
+                    self._json(400,{"error":"manual_question_parse_failed","message":str(exc)[:180]}); return
             if body.get("file_base64"):
                 try:
                     raw=base64.b64decode(body["file_base64"],validate=True); name=str(body.get("file_name","upload.txt")).lower()
@@ -14472,7 +14605,7 @@ createEffects();loadHome();
                     if not row: self._json(404,{"error":"test_not_found"}); return
                     data=json.loads(row["data"] or "{}"); effective_duration=duration if duration is not None else int(data.get("duration_minutes",120) or 120); data.update({"title":title,"duration_minutes":effective_duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
                     if kind=="test_series": data["access_tier_admin_set"]=True
-                    for meta_key in ("heading","subheading","series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
+                    for meta_key in ("heading","subheading","section_layout","series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
                         if meta_key in body: data[meta_key]=body.get(meta_key)
                     db.execute("UPDATE mock_tests SET data=?,updated_at=? WHERE test_id=?",(json.dumps(data,ensure_ascii=False),str(int(time.time())),tid))
                 self._json(200,{"test_id":tid,"status":row["status"],"questions":len(data.get("questions",[]))}); return
@@ -14557,6 +14690,8 @@ createEffects();loadHome();
                 q["id"]=internal_id
                 q["question_id"]=internal_id
                 used_question_ids.add(internal_id)
+            if body.get("preview_only"):
+                self._json(200,{"preview":True,"test_id":str(body.get("test_id") or ""),"preview_count":len(questions),"questions":questions,"valid_count":len(questions),"missing_answers":0}); return
             now=str(int(time.time())); tid=str(body.get("test_id") or ""); existing_data={}
             if path.endswith("/update"):
                 with self._db() as db:
@@ -14564,12 +14699,24 @@ createEffects();loadHome();
                 if not existing_row: self._json(404,{"error":"test_not_found"}); return
                 existing_data=json.loads(existing_row["data"] or "{}")
                 if duration is None: duration=int(existing_data.get("duration_minutes",120) or 120)
+                if body.get("append_questions"):
+                    existing_questions=existing_data.get("questions",[]) if isinstance(existing_data.get("questions"),list) else []
+                    existing_ids={str(q.get("question_id") or q.get("id") or q.get("source_question_id") or "") for q in existing_questions if isinstance(q,dict)}
+                    for imported in questions:
+                        imported_id=str(imported.get("question_id") or imported.get("id") or imported.get("source_question_id") or "")
+                        if imported_id and imported_id in existing_ids:
+                            imported_id="HMQ-"+uuid.uuid4().hex[:12].upper()
+                            imported["id"]=imported_id; imported["question_id"]=imported_id
+                        if imported_id: existing_ids.add(imported_id)
+                    questions=existing_questions+questions
+                    if not 1<=len(questions)<=500:
+                        self._json(400,{"error":"invalid_test_questions","message":"A test may contain between 1 and 500 questions after adding the upload."}); return
             if duration is None: duration=120
             data=existing_data
             data.update({"title":title,"questions":questions,"duration_minutes":duration,"test_type":kind,"series_category":category,"access_tier":access_tier})
             if kind=="test_series": data["access_tier_admin_set"]=True
             data["marking"]={"correct":float(marking.get("correct",data.get("marking",{}).get("correct",4))),"incorrect":max(0,float(marking.get("incorrect",data.get("marking",{}).get("incorrect",1))))}
-            for meta_key in ("series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
+            for meta_key in ("heading","subheading","section_layout","series_name","series_code","series_group","series_order","set_number","difficulty_label","series_badge","brand_tag","source_mode","source_title","source_date","source_reference","is_handbook_series"):
                 if meta_key in body: data[meta_key]=body.get(meta_key)
             data["question_count"]=len(questions)
             with self._db() as db:
@@ -14783,13 +14930,20 @@ createEffects();loadHome();
         if path == "/api/admin/question-export":
             if not self._is_admin(user): self._json(403,{"error":"admin_only"}); return
             fmt=str(body.get("format","pdf")).lower(); target=str(body.get("target","private")); targets=body.get("targets"); topic=str(body.get("topic","")).strip()[:80]; test_id=str(body.get("test_id","")).strip(); quiz_id=str(body.get("quiz_id","")).strip()
-            if fmt not in ("pdf","word") or not BOT_TOKEN: self._json(400,{"error":"export_unavailable"}); return
+            if fmt not in ("pdf","word") or (not body.get("download_only") and not BOT_TOKEN): self._json(400,{"error":"export_unavailable"}); return
             title="Question Bank"; questions=[]; data={}
             if test_id:
                 with self._db() as db:
                     row=db.execute("SELECT data FROM mock_tests WHERE test_id=?",(test_id,)).fetchone()
-                if not row: self._json(404,{"error":"test_not_found"}); return
-                data=json.loads(row["data"] or "{}"); title=str(data.get("title") or "Test Series"); questions=data.get("questions",[])
+                if row:
+                    data=json.loads(row["data"] or "{}")
+                else:
+                    try: data=load_icar_pyq_static_test(test_id) or {}
+                    except Exception:
+                        logger.exception("Static ICAR PYQ export failed: %s",test_id)
+                        data={}
+                    if not data: self._json(404,{"error":"test_not_found"}); return
+                title=str(data.get("title") or "Test Series"); questions=data.get("questions",[])
             elif topic:
                 with self._db() as db:
                     rows=db.execute("SELECT question_json FROM practice_questions WHERE topic=? AND question_type='mcq' ORDER BY created_at ASC",(topic,)).fetchall()
@@ -14804,6 +14958,17 @@ createEffects();loadHome();
             else:
                 self._json(400,{"error":"select_question_set"}); return
             if not questions: self._json(400,{"error":"no_questions"}); return
+            selected_ids=body.get("question_ids")
+            if selected_ids is not None:
+                if not isinstance(selected_ids,list) or not selected_ids or any(not isinstance(x,str) or not x.strip() for x in selected_ids):
+                    self._json(400,{"error":"invalid_question_selection"}); return
+                selected_ids=list(dict.fromkeys(x.strip() for x in selected_ids))
+                by_id={str(q.get("question_id") or q.get("id") or q.get("source_question_id") or ""):q for q in questions if isinstance(q,dict)}
+                missing=[qid for qid in selected_ids if qid not in by_id]
+                if missing: self._json(404,{"error":"selected_questions_not_found","question_ids":missing[:20]}); return
+                questions=[by_id[qid] for qid in selected_ids]
+            include_answers=bool(body.get("include_answers",True))
+            include_explanations=bool(body.get("include_explanations",include_answers))
             questions.sort(key=lambda q:q.get("order_index",1000000000))
             requested_targets=targets if isinstance(targets,list) and targets else [target]
             destinations=[]
@@ -14867,8 +15032,9 @@ createEffects();loadHome();
                         if isinstance(correct,int): answer=chr(65+correct) if 0<=correct<len(q.get("options",[])) else "Not set"
                         elif isinstance(correct,list): answer=", ".join(chr(65+x) for x in correct if isinstance(x,int) and 0<=x<len(q.get("options",[]))) or "Not set"
                         else: answer=str(correct or "Not set")
-                        p=document.add_paragraph(); p.add_run("Correct Answer: ").bold=True; p.add_run(answer)
-                        if q.get("explanation"):
+                        if include_answers:
+                            p=document.add_paragraph(); p.add_run("Correct Answer: ").bold=True; p.add_run(answer)
+                        if include_explanations and q.get("explanation"):
                             p=document.add_paragraph(); p.add_run("Explanation: ").bold=True; p.add_run(str(q["explanation"]))
                         reference_text=str(q.get("reference") or q.get("book_reference") or "").strip()
                         if reference_text: document.add_paragraph("Reference: "+reference_text)
@@ -14953,8 +15119,9 @@ createEffects();loadHome();
                         if isinstance(correct,int): answer=chr(65+correct) if 0<=correct<len(q.get("options",[])) else "Not set"
                         elif isinstance(correct,list): answer=", ".join(chr(65+x) for x in correct if isinstance(x,int) and 0<=x<len(q.get("options",[]))) or "Not set"
                         else: answer=str(correct or "Not set")
-                        block.append(Paragraph("<b>Correct Answer:</b> "+escape(answer),styles["HMAnswer"]))
-                        if q.get("explanation"): block.append(Paragraph("<b>Explanation:</b> "+escape(str(q["explanation"])),styles["BodyText"]))
+                        if include_answers:
+                            block.append(Paragraph("<b>Correct Answer:</b> "+escape(answer),styles["HMAnswer"]))
+                        if include_explanations and q.get("explanation"): block.append(Paragraph("<b>Explanation:</b> "+escape(str(q["explanation"])),styles["BodyText"]))
                         reference_text=str(q.get("reference") or q.get("book_reference") or q.get("page_reference") or "").strip()
                         if reference_text: block.append(Paragraph("<b>Reference:</b> "+escape(reference_text),styles["Italic"]))
                         for meta_key,meta_label in (("book_tag","Book"),("book_author","Author"),("book_edition","Edition"),("chapter_tag","Chapter"),("source_tag","Source")):
@@ -14962,8 +15129,6 @@ createEffects();loadHome();
                         story.append(KeepTogether(block))
                     SimpleDocTemplate(output,pagesize=A4,title=title).build(story); filename=safe_title+"_Question_Bank.pdf"; mime="application/pdf"
                 if body.get("download_only"):
-                    if fmt != "word":
-                        self._json(400,{"error":"docx_download_only"}); return
                     payload=output.getvalue()
                     self.send_response(200)
                     self.send_header("Content-Type",mime)
@@ -14999,6 +15164,17 @@ createEffects();loadHome();
             tier=str(body.get("access_tier","premium")).lower()
             if tier not in ("public","premium"): self._json(400,{"error":"invalid_access_tier"}); return
             with self._db() as db:
+                if action=="rename_topic":
+                    old_topic=str(body.get("topic","")).strip()[:80]
+                    new_topic=str(body.get("new_topic","")).strip()[:80]
+                    if not old_topic or not new_topic or old_topic==new_topic:
+                        self._json(400,{"error":"invalid_topic_name"}); return
+                    if db.execute("SELECT 1 FROM practice_questions WHERE topic=? LIMIT 1",(new_topic,)).fetchone():
+                        self._json(409,{"error":"topic_name_exists","message":"A question folder with this name already exists."}); return
+                    cur=db.execute("UPDATE practice_questions SET topic=? WHERE topic=?",(new_topic,old_topic))
+                    if not cur.rowcount:
+                        self._json(404,{"error":"question_set_not_found"}); return
+                    self._json(200,{"renamed":True,"old_topic":old_topic,"topic":new_topic,"questions":cur.rowcount}); return
                 if action=="bulk_edit":
                     topic=str(body.get("topic","")).strip()[:80]
                     question_ids=body.get("question_ids")
@@ -15057,6 +15233,42 @@ createEffects();loadHome();
                     else: q.pop("tag",None)
                     cur=db.execute("UPDATE practice_questions SET question_json=? WHERE question_id=?",(json.dumps(q,ensure_ascii=False),qid))
                     self._json(200,{"updated":cur.rowcount,"question_id":qid,"tag":tag}); return
+                if action=="replace":
+                    old_id=str(body.get("question_id","")).strip()[:80]
+                    if not old_id: self._json(400,{"error":"question_id_required"}); return
+                    row=db.execute("SELECT question_json,question_type FROM practice_questions WHERE question_id=?",(old_id,)).fetchone()
+                    if not row: self._json(404,{"error":"question_not_found"}); return
+                    saved_type=str(row["question_type"] or "mcq")
+                    try: q=json.loads(row["question_json"] or "{}")
+                    except Exception: q={}
+                    if saved_type=="flashcard":
+                        front=str(body.get("front",body.get("question",""))).strip()[:5000]
+                        back=str(body.get("back","")).strip()[:8000]
+                        if not front or not back:
+                            self._json(400,{"error":"invalid_flashcard_replace"}); return
+                        q.update({"front":front,"back":back,"question":front,"explanation":str(body.get("explanation","")).strip()[:8000]})
+                    else:
+                        question=str(body.get("question","")).strip()[:5000]
+                        options=body.get("options")
+                        correct=body.get("correct")
+                        valid_correct=(isinstance(correct,int) and not isinstance(correct,bool) and isinstance(options,list) and 0<=correct<len(options))
+                        if isinstance(correct,list) and isinstance(options,list) and correct:
+                            valid_correct=all(isinstance(value,int) and not isinstance(value,bool) and 0<=value<len(options) for value in correct) and len(set(correct))==len(correct)
+                        if not question or not isinstance(options,list) or len(options)<2 or not valid_correct:
+                            self._json(400,{"error":"invalid_question_replace","message":"Question, at least two options and valid answer positions are required."}); return
+                        q.update({"question":question,"options":[str(x).strip() for x in options],"correct":correct,"explanation":str(body.get("explanation","")).strip()[:8000]})
+                    for key in ("source_question_id","book_tag","book_author","book_edition","chapter_tag","source_tag","tag","reference","book_reference","page_reference","source_reference"):
+                        if key in body:
+                            value=str(body.get(key) or "").strip()[:300]
+                            if value: q[key]=value
+                            else: q.pop(key,None)
+                    new_id="HMQ-"+uuid.uuid4().hex[:12].upper()
+                    q["question_id"]=new_id
+                    q["id"]=new_id
+                    cur=db.execute("UPDATE practice_questions SET question_id=?,question_json=? WHERE question_id=?",(new_id,json.dumps(q,ensure_ascii=False),old_id))
+                    if cur.rowcount!=1:
+                        self._json(409,{"error":"question_replace_conflict"}); return
+                    self._json(200,{"replaced":True,"old_question_id":old_id,"question_id":new_id,"question":str(q.get("question") or q.get("front") or "")[:180]}); return
                 if action=="edit":
                     qid=str(body.get("question_id","")).strip()[:80]
                     qtype=str(body.get("question_type","mcq")).strip().lower()
@@ -15086,8 +15298,11 @@ createEffects();loadHome();
                         options=body.get("options")
                         correct=body.get("correct")
                         if saved_type=="truefalse" and not options: options=["True","False"]
-                        if not question or not isinstance(options,list) or len(options)<2 or not isinstance(correct,int) or isinstance(correct,bool) or not 0<=correct<len(options):
-                            self._json(400,{"error":"invalid_question_edit","message":"Question, at least two options and one valid answer are required."}); return
+                        valid_correct=(isinstance(correct,int) and not isinstance(correct,bool) and isinstance(options,list) and 0<=correct<len(options))
+                        if isinstance(correct,list) and isinstance(options,list) and correct:
+                            valid_correct=all(isinstance(value,int) and not isinstance(value,bool) and 0<=value<len(options) for value in correct) and len(set(correct))==len(correct)
+                        if not question or not isinstance(options,list) or len(options)<2 or not valid_correct:
+                            self._json(400,{"error":"invalid_question_edit","message":"Question, at least two options and one or more valid answer positions are required."}); return
                         q.update({"question":question,"options":[str(x).strip() for x in options],"correct":correct,"explanation":str(body.get("explanation","")).strip()[:8000]})
                     for key in ("source_question_id","book_tag","book_author","book_edition","chapter_tag","source_tag","tag","reference","book_reference","page_reference","source_reference"):
                         if key in body:
@@ -15559,6 +15774,30 @@ def main():
     disable_polling = str(os.getenv("DISABLE_TELEGRAM_POLLING", "")).strip().lower() in ("1", "true", "yes")
     if disable_polling:
         logger.warning("STAGING_API_ONLY: Telegram polling disabled; Mini App API remains available.")
+        # Render's outbound network is IPv4-only. Require the Supabase shared
+        # Session pooler (IPv4, port 5432) and verify its project-scoped username
+        # before creating or changing any staging database objects.
+        try:
+            expected_project_ref = str(os.getenv("STAGING_SUPABASE_PROJECT_REF", "")).strip().lower()
+            if not USE_POSTGRES or not DATABASE_URL:
+                raise RuntimeError("STAGING_API_ONLY requires DATABASE_URL; refusing to initialize a local SQLite database.")
+            database_uri = urlparse(DATABASE_URL)
+            database_host = (database_uri.hostname or "").lower()
+            database_user = (database_uri.username or "").lower()
+            if not expected_project_ref:
+                raise RuntimeError("STAGING_SUPABASE_PROJECT_REF is missing; database initialization is blocked.")
+            if not database_host.endswith(".pooler.supabase.com"):
+                raise RuntimeError("Render staging requires the Supabase shared Session pooler URI (IPv4), not the direct IPv6 database host.")
+            if database_uri.port != 5432 or database_user != "postgres." + expected_project_ref:
+                raise RuntimeError("DATABASE_URL must use the Session pooler on port 5432 with the matching staging project username.")
+            logger.info("STAGING_API_ONLY: verified Supabase Session pooler target for staging project %s", expected_project_ref)
+            logger.info("STAGING_API_ONLY: initializing Supabase schema and stored data")
+            asyncio.run(load_all_data())
+            seed_result = seed_jitendra_series(connect_database)
+            logger.info("STAGING_JITENDRA_SEED: %s", seed_result)
+            logger.info("STAGING_API_ONLY: Supabase database and question seed initialization complete")
+        except Exception:
+            logger.exception("STAGING_API_ONLY: Supabase initialization failed; no SQLite fallback was attempted")
         try:
             while True:
                 time.sleep(60)
