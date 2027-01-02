@@ -15722,6 +15722,30 @@ def main():
     disable_polling = str(os.getenv("DISABLE_TELEGRAM_POLLING", "")).strip().lower() in ("1", "true", "yes")
     if disable_polling:
         logger.warning("STAGING_API_ONLY: Telegram polling disabled; Mini App API remains available.")
+        # Render's outbound network is IPv4-only. Require the Supabase shared
+        # Session pooler (IPv4, port 5432) and verify its project-scoped username
+        # before creating or changing any staging database objects.
+        try:
+            expected_project_ref = str(os.getenv("STAGING_SUPABASE_PROJECT_REF", "")).strip().lower()
+            if not USE_POSTGRES or not DATABASE_URL:
+                raise RuntimeError("STAGING_API_ONLY requires DATABASE_URL; refusing to initialize a local SQLite database.")
+            database_uri = urlparse(DATABASE_URL)
+            database_host = (database_uri.hostname or "").lower()
+            database_user = (database_uri.username or "").lower()
+            if not expected_project_ref:
+                raise RuntimeError("STAGING_SUPABASE_PROJECT_REF is missing; database initialization is blocked.")
+            if not database_host.endswith(".pooler.supabase.com"):
+                raise RuntimeError("Render staging requires the Supabase shared Session pooler URI (IPv4), not the direct IPv6 database host.")
+            if database_uri.port != 5432 or database_user != "postgres." + expected_project_ref:
+                raise RuntimeError("DATABASE_URL must use the Session pooler on port 5432 with the matching staging project username.")
+            logger.info("STAGING_API_ONLY: verified Supabase Session pooler target for staging project %s", expected_project_ref)
+            logger.info("STAGING_API_ONLY: initializing Supabase schema and stored data")
+            asyncio.run(load_all_data())
+            seed_result = seed_jitendra_series(connect_database)
+            logger.info("STAGING_JITENDRA_SEED: %s", seed_result)
+            logger.info("STAGING_API_ONLY: Supabase database and question seed initialization complete")
+        except Exception:
+            logger.exception("STAGING_API_ONLY: Supabase initialization failed; no SQLite fallback was attempted")
         try:
             while True:
                 time.sleep(60)
