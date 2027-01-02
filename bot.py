@@ -244,11 +244,11 @@ class _PostgresCursor:
     def executemany(self, statement, seq_of_params):
         """Batch parameterized writes while preserving the SQLite SQL adapter."""
         sql = str(statement).strip()
-        sql = re.sub(r"\\bINTEGER\\s+PRIMARY\\s+KEY\\s+AUTOINCREMENT\\b", "BIGSERIAL PRIMARY KEY", sql, flags=re.I)
-        if re.match(r"\\s*INSERT\\s+OR\\s+IGNORE\\s+INTO\\b", sql, flags=re.I):
-            sql = re.sub(r"\\bINSERT\\s+OR\\s+IGNORE\\s+INTO\\b", "INSERT INTO", sql, count=1, flags=re.I)
+        sql = re.sub(r"\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b", "BIGSERIAL PRIMARY KEY", sql, flags=re.I)
+        if re.match(r"\s*INSERT\s+OR\s+IGNORE\s+INTO\b", sql, flags=re.I):
+            sql = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", sql, count=1, flags=re.I)
             sql = sql.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
-        sql = re.sub(r"\\b(FROM|INTO|UPDATE|JOIN|TABLE IF NOT EXISTS)\\s+groups\\b", r'\\1 "groups"', sql, flags=re.I)
+        sql = re.sub(r"\b(FROM|INTO|UPDATE|JOIN|TABLE IF NOT EXISTS)\s+groups\b", r'\1 "groups"', sql, flags=re.I)
         sql = sql.replace("?", "%s")
         from psycopg2.extras import execute_batch
         execute_batch(self._cursor, sql, seq_of_params, page_size=100)
