@@ -1240,19 +1240,14 @@ def harden_public_schema():
     conn = connect_database(DB_FILE, timeout=20.0)
     try:
         c = conn.cursor()
-        c.execute("""
-            DO $
-            DECLARE item record;
-            BEGIN
-                FOR item IN
-                    SELECT tablename FROM pg_tables WHERE schemaname = 'public'
-                LOOP
-                    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', item.tablename);
-                    EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE public.%I FROM anon, authenticated', item.tablename);
-                END LOOP;
-            END
-            $;
-        """)
+        c.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+        for item in c.fetchall():
+            table_name = str(item["tablename"])
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", table_name):
+                raise RuntimeError("Unexpected public table identifier during security hardening")
+            quoted_table = '"' + table_name.replace('"', '""') + '"'
+            c.execute("ALTER TABLE public." + quoted_table + " ENABLE ROW LEVEL SECURITY")
+            c.execute("REVOKE ALL PRIVILEGES ON TABLE public." + quoted_table + " FROM anon, authenticated")
         c.execute("REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, anon, authenticated")
         c.execute("REVOKE ALL PRIVILEGES ON SCHEMA public FROM PUBLIC, anon, authenticated")
         c.execute("ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated")
