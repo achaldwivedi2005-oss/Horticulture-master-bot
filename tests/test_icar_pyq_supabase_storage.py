@@ -50,6 +50,7 @@ def load_functions(database):
     namespace = {
         "connect_database": lambda: database,
         "json": json,
+        "load_icar_pyq_matching_overrides": lambda: {},
         "logger": type("Logger", (), {"warning": staticmethod(lambda *a, **k: None)})(),
     }
     module = ast.Module(body=functions, type_ignores=[])
@@ -98,6 +99,34 @@ class IcarPyqSupabaseStorageTests(unittest.TestCase):
         self.assertEqual(paper["title"], self.test["title"])
         self.assertEqual(paper["questions"][0]["id"], "Q1")
         self.assertEqual(paper["question_count"], 1)
+
+    def test_matching_overrides_are_applied_to_response_without_mutating_database(self):
+        original_data = self.rows[0]["data"]
+        self.functions["load_icar_pyq_matching_overrides"] = lambda: {
+            "2024_fruit_science": {
+                "Q1": [
+                    ["Arka", "Pusa", "Kashi", "Hisar"],
+                    ["Mango", "Guava", "Banana", "Papaya"],
+                ]
+            }
+        }
+        paper = self.functions["load_icar_pyq_static_test"](self.test["test_id"])
+        question = paper["questions"][0]
+        self.assertEqual(question["list1"], [
+            {"label": "A", "text": "Arka"},
+            {"label": "B", "text": "Pusa"},
+            {"label": "C", "text": "Kashi"},
+            {"label": "D", "text": "Hisar"},
+        ])
+        self.assertEqual(question["list2"], [
+            {"label": "I", "text": "Mango"},
+            {"label": "II", "text": "Guava"},
+            {"label": "III", "text": "Banana"},
+            {"label": "IV", "text": "Papaya"},
+        ])
+        self.assertEqual(question["matching_rows"], [])
+        self.assertEqual(self.rows[0]["data"], original_data)
+        self.assertTrue(all(sql.lstrip().upper().startswith("SELECT") for sql, _ in self.db.queries))
 
     def test_non_icar_id_is_rejected_without_database_access(self):
         self.assertIsNone(self.functions["load_icar_pyq_static_test"]("other_test"))
